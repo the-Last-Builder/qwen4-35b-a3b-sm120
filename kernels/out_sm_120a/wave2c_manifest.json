@@ -1280,9 +1280,9 @@
       "variant": "paged",
       "symbol": "vk_qsa_attention",
       "cubin": "vk_qsa_attention.cubin",
-      "cubin_sha256": "f3475406a035156f79a715de5ff852cbbb8a0efb821a0cd95627e1d820d39efe",
+      "cubin_sha256": "f10682dfbf610b0ebc08c016a45e2554797c6e0267f5dc4a0c32edd2a8722ac2",
       "vkcert": "vk_qsa_attention.cubin.vkcert.json",
-      "vkcert_sha256": "3096a4f665077df529db74a28ae00d501ba4a0bc72f2109ee1f0c760432da0d7",
+      "vkcert_sha256": "5d47165fdba876c8d36e67e2819a844cadf88baeb70feea860f9c313ad5f30de",
       "candidate": "vk_qsa_attention.candidate.json",
       "params": [
         "q",

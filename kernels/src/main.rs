@@ -40,6 +40,7 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const DOMAINS: [&str; 5] = ["contract", "memory", "sync", "functional", "numerics"];
 const GROUPED: &str = "grouped_moe_manifest.json";
+const QSA_VEC_SMEM: &str = "qsa_vec_smem_manifest.json";
 const PREVIOUS: &str = "wave2c_manifest.json";
 const UNIFIED: &str = "wave2d_manifest.json";
 
@@ -441,6 +442,10 @@ fn included(name: &str, op: &str) -> bool {
         return matches!(name, GROUPED | "manifest.json");
     }
     match name {
+        QSA_VEC_SMEM => matches!(
+            op,
+            "qsa_attention" | "qsa_attention_split" | "qsa_attention_reduce_gate"
+        ),
         PREVIOUS => !matches!(inventory(op), UNIFIED | "manifest.json"),
         UNIFIED => inventory(op) != "manifest.json",
         "manifest.json" => !matches!(
@@ -481,7 +486,7 @@ fn main() -> Result<()> {
         {
             return Err("unified manifests require a full build; use a separate manifest for filtered builds".into());
         }
-        name @ (PREVIOUS | UNIFIED | "manifest.json") => {
+        name @ (PREVIOUS | UNIFIED | "manifest.json" | QSA_VEC_SMEM) => {
             kernels.retain(|k| included(name, &k.spec.op_name))
         }
         "candidates_manifest.json" => kernels.retain(|k| k.variant != "reference"),
@@ -844,10 +849,20 @@ mod tests {
         assert_eq!(split.launch.grid, ["2", "tokens", "16"]);
         assert_eq!(split.launch.block, attention.launch.block);
         assert_eq!(split.spec.math[0]["out_lse"], "lse");
+        for kernel in [attention, split] {
+            assert_eq!(kernel.ptx.matches("ld.global.v4.b32").count(), 3);
+            assert_eq!(kernel.ptx.matches("st.global.v4.f32").count(), 2);
+            assert_eq!(kernel.ptx.matches("bar.sync 0;").count(), 2);
+            assert_eq!(kernel.ptx.matches("st.shared.u32").count(), 8);
+            assert_eq!(kernel.ptx.matches("ld.shared.u32").count(), 32);
+        }
         let merge = generated
             .iter()
             .find(|k| k.spec.op_name == "qsa_attention_reduce_gate")
             .unwrap();
+        assert_eq!(merge.launch.block, attention.launch.block);
+        assert_eq!(merge.ptx.matches("ld.global.v4.f32").count(), 2);
+        assert_eq!(merge.ptx.matches("ld.global.v4.b32").count(), 1);
         assert!(merge.spec.math.ends_with(&[
             common::pw("attn", "cast_bf16", &["normalized"]),
             common::slice("z", "qg", 2, 256, 512),
@@ -909,6 +924,7 @@ mod tests {
     #[test]
     fn unified_manifest_binds_all_generated_inputs_and_cubins() {
         assert_inventory(GROUPED);
+        assert_inventory(QSA_VEC_SMEM);
         assert_inventory(PREVIOUS);
         assert_inventory(UNIFIED);
         assert_inventory("manifest.json");
