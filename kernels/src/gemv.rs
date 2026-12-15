@@ -2,7 +2,70 @@ use crate::common::*;
 use serde_json::json;
 
 pub fn kernels() -> Vec<Kernel> {
-    [256, 512, 2048, 4096, 8192].map(decode).into()
+    [256, 512, 2048, 4096, 8192]
+        .into_iter()
+        .flat_map(|width| [decode(width), decode_one_row(width)])
+        .collect()
+}
+
+fn decode_one_row(width: u32) -> Kernel {
+    let (mut s, mut k) = OpSpec::new(&format!("decode_gemv_bf16_k{width}_1r"));
+    let size = width.to_string();
+    let x = s.bf16(&mut k, "x", &["m", &size], "in");
+    let w = s.bf16(&mut k, "w", &["n", &size], "in");
+    let out = s.bf16(&mut k, "out", &["m", "n"], "out");
+    let n = s.dim(&mut k, "n", 1, VOCAB);
+    s.dim(&mut k, "m", 1, 8);
+    let row = k.ctaid_x();
+    let token = k.ctaid_y();
+    let threads = width / 8;
+    let tid = if threads == 32 {
+        k.laneid()
+    } else {
+        reduction_thread(&mut k)
+    };
+    let xp = k.global_addr_2d(x, token, 2 * width, tid, 16);
+    let wp = k.global_addr_2d(w, row, 2 * width, tid, 16);
+    let a = load8(&mut k, xp, 0);
+    let b = load8(&mut k, wp, 0);
+    let mut partial = k.const_f32(0.);
+    for i in 0..8 {
+        partial = k.fma_f32(a[i], b[i], partial);
+    }
+    // Only warp sums cross shared memory. The one-warp case needs no barrier.
+    let thread = k.tid_x();
+    let leader = k.setp_eq_u32_imm(thread, 0);
+    let write = |k: &mut KernelBuilder, total| {
+        let stride = k.mul_lo_u32_imm(n, 2);
+        let dst = k.mad_wide_u32(token, stride, out);
+        store(k, dst, row, total);
+    };
+    if threads == 32 {
+        let total = k.warp_reduce_sum_f32(partial);
+        k.if_then(leader, |k| write(k, total));
+    } else {
+        let base = write_partials(&mut k, partial, threads);
+        k.if_then(leader, |k| {
+            let total = read_partials(k, base, threads, false);
+            write(k, total);
+        });
+    }
+    s.math = vec![
+        reshape("input", "x", &["m", "1", &size]),
+        pw("products", "mul", &["input", "w"]),
+        reshape(
+            "vectors",
+            "products",
+            &["m", "n", &threads.to_string(), "8"],
+        ),
+    ];
+    let lanes = sum_slices(&mut s, "vectors", 3, 8);
+    s.math.extend([
+        json!({"op":"reduce","out":"dots","input":lanes,"kind":"sum","axis":2}),
+        reshape("rows", "dots", &["m", "n"]),
+        pw("out", "cast_bf16", &["rows"]),
+    ]);
+    s.finish(k, "decode_opt", ["n", "m", "1"], threads)
 }
 
 fn decode(width: u32) -> Kernel {
@@ -104,6 +167,25 @@ fn sum_slices(s: &mut OpSpec, input: &str, axis: u32, count: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decode_one_row_reads_one_vector_per_operand_and_shares_only_warp_sums() {
+        for width in [256, 512, 2048, 4096, 8192] {
+            let kernel = decode_one_row(width);
+            assert_eq!(kernel.spec.dims["m"], json!({"min":1,"max":8}));
+            assert_eq!(kernel.launch.grid, ["n", "m", "1"]);
+            assert_eq!(kernel.launch.block, [width / 8, 1, 1]);
+            assert_eq!(kernel.ptx.matches("ld.global.v4.b32").count(), 2);
+            assert_eq!(kernel.ptx.matches("shfl.sync.bfly.b32").count(), 5);
+            let shared = usize::from(width > 256);
+            assert_eq!(kernel.ptx.matches("bar.sync").count(), shared);
+            assert_eq!(kernel.ptx.matches("st.shared.f32").count(), shared);
+            assert_eq!(
+                kernel.ptx.matches("ld.shared.f32").count(),
+                shared * width as usize / 256
+            );
+        }
+    }
 
     #[test]
     fn decode_gemv_stages_one_input_row_and_reads_w_by_aligned_vectors() {

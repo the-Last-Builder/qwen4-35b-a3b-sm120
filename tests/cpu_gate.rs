@@ -22,8 +22,8 @@ use makos::serve::TextFrontend;
 use makos::step::{Access, DimExpr, KernelArg, ModuleKind, OpId, StepGraph, sha256_hex, verify};
 use makos::weights::RankAssignment;
 use makos_testing::opt::{
-    GraphRoleBindings, LaunchAction, LaunchSpec, ModuleDecl, OpParam, ProfileKind, WeightPlan,
-    resolve_profile,
+    CallArg, GraphRoleBindings, LaunchAction, LaunchSpec, ModuleDecl, OpParam, ProfileKind,
+    WeightPlan, resolve_profile,
 };
 use makos_testing::pool::{
     KeyNamespace, PAGED_ARENA, PER_SEQ_ARENA, Pool, PoolConfig, close_cpu_test_cache,
@@ -68,6 +68,7 @@ struct Program {
 #[derive(Deserialize)]
 struct Call {
     op: OpId,
+    args: Vec<CallArg>,
     lane: u32,
 }
 
@@ -414,7 +415,7 @@ fn audit_verikernel_certificates() {
             }
         }
     }
-    assert_eq!(kernels.len(), 92);
+    assert_eq!(kernels.len(), 93);
     assert_eq!(graph.modules.len(), kernels.len());
 }
 
@@ -676,11 +677,20 @@ fn ple_placement_preserves_bindings_and_state() {
 }
 
 #[test]
-fn gemm_supports_when_tiling_on_packed_rows() {
+fn gemm_selects_static_output_width_and_tiles_packed_rows() {
     let graph = package(Qwen4Config::default()).reference_graph();
     let view = inspect(&graph);
-    for k in [256, 512, 2048, 4096, 8192] {
-        let op = &view.ops[graph.op_id(&format!("gemm_bf16_k{k}")).unwrap().index()];
+    for (k, one_row) in [
+        (2048, true),
+        (4096, true),
+        (8192, true),
+        (256, false),
+        (512, false),
+        (2048, false),
+    ] {
+        let suffix = if one_row { "_1r" } else { "" };
+        let name = format!("gemm_bf16_k{k}{suffix}");
+        let op = &view.ops[graph.op_id(&name).unwrap().index()];
         let [gemv, packed] = op.launches.as_slice() else {
             panic!("expected GEMV/GEMM pair")
         };
@@ -689,15 +699,42 @@ fn gemm_supports_when_tiling_on_packed_rows() {
         assert_eq!(op.params[small.param.index()].name, "m");
         assert_eq!(small.param, many.param);
         assert_eq!((small.min, small.max, many.min, many.max), (1, 8, 9, 32768));
+        let n = DimExpr::param(makos::step::ParamIdx(3));
+        let (blocks, threads) = if one_row {
+            (n, k as u32 / 8)
+        } else {
+            (n.ceil_div(8), 256)
+        };
         assert!(
             matches!(&gemv.action, LaunchAction::Kernel { entry, block, grid, .. }
-                if entry == &format!("vk_decode_gemv_bf16_k{k}")
-                    && *block == [256, 1, 1]
-                    && *grid == [DimExpr::param(makos::step::ParamIdx(3)).ceil_div(8), small.param.into(), 1.into()])
+                if entry == &format!("vk_decode_gemv_bf16_k{k}{suffix}")
+                    && *block == [threads, 1, 1]
+                    && *grid == [blocks, small.param.into(), 1.into()])
         );
         assert!(
             matches!(packed.action, LaunchAction::Gemm { trans_b: true, k: DimExpr::Const(width), .. } if width == k)
         );
+    }
+    for program in &view.programs {
+        let mut projections = 0;
+        for call in &program.calls {
+            let op = &view.ops[call.op.index()];
+            if !op.name.starts_with("gemm_bf16_k") {
+                continue;
+            }
+            let CallArg::Buffer { buf, .. } = call.args[1] else {
+                panic!("expected weight")
+            };
+            let [DimExpr::Const(n), DimExpr::Const(k)] = view.buffers[buf.index()].shape.as_slice()
+            else {
+                panic!("expected a fixed weight matrix")
+            };
+            assert_eq!(call.args[3], CallArg::Dim((*n).into()));
+            let suffix = if *n <= 1024 || *k >= 4096 { "_1r" } else { "" };
+            assert_eq!(op.name, format!("gemm_bf16_k{k}{suffix}"), "n={n}");
+            projections += 1;
+        }
+        assert_eq!(projections, 645, "{}", program.name);
     }
 }
 

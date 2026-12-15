@@ -1,0 +1,15 @@
+{
+  "entry": "vk_decode_gemv_bf16_k256_1r",
+  "target_sm": "sm_120a",
+  "grid": [
+    "n",
+    "m",
+    "1"
+  ],
+  "block": [
+    32,
+    1,
+    1
+  ],
+  "static_smem_bytes": 0
+}

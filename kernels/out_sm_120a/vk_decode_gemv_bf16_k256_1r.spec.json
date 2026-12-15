@@ -1,0 +1,255 @@
+{
+  "op_name": "decode_gemv_bf16_k256_1r",
+  "dims": {
+    "m": {
+      "max": 8,
+      "min": 1
+    },
+    "n": {
+      "max": 248320,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "x",
+      "shape": [
+        "m",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "w",
+      "shape": [
+        "n",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "out",
+      "shape": [
+        "m",
+        "n"
+      ]
+    },
+    {
+      "binds_dim": "n",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "n",
+      "positive": true
+    },
+    {
+      "binds_dim": "m",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "m",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "input": "x",
+      "op": "reshape",
+      "out": "input",
+      "shape": [
+        "m",
+        "1",
+        "256"
+      ]
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "input",
+        "w"
+      ],
+      "op": "pointwise",
+      "out": "products"
+    },
+    {
+      "input": "products",
+      "op": "reshape",
+      "out": "vectors",
+      "shape": [
+        "m",
+        "n",
+        "32",
+        "8"
+      ]
+    },
+    {
+      "axis": 3,
+      "end": "1",
+      "input": "vectors",
+      "op": "slice",
+      "out": "vectors_0",
+      "start": "0"
+    },
+    {
+      "axis": 3,
+      "end": "2",
+      "input": "vectors",
+      "op": "slice",
+      "out": "vectors_1",
+      "start": "1"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "vectors_0",
+        "vectors_1"
+      ],
+      "op": "pointwise",
+      "out": "vectors_sum1"
+    },
+    {
+      "axis": 3,
+      "end": "3",
+      "input": "vectors",
+      "op": "slice",
+      "out": "vectors_2",
+      "start": "2"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "vectors_sum1",
+        "vectors_2"
+      ],
+      "op": "pointwise",
+      "out": "vectors_sum2"
+    },
+    {
+      "axis": 3,
+      "end": "4",
+      "input": "vectors",
+      "op": "slice",
+      "out": "vectors_3",
+      "start": "3"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "vectors_sum2",
+        "vectors_3"
+      ],
+      "op": "pointwise",
+      "out": "vectors_sum3"
+    },
+    {
+      "axis": 3,
+      "end": "5",
+      "input": "vectors",
+      "op": "slice",
+      "out": "vectors_4",
+      "start": "4"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "vectors_sum3",
+        "vectors_4"
+      ],
+      "op": "pointwise",
+      "out": "vectors_sum4"
+    },
+    {
+      "axis": 3,
+      "end": "6",
+      "input": "vectors",
+      "op": "slice",
+      "out": "vectors_5",
+      "start": "5"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "vectors_sum4",
+        "vectors_5"
+      ],
+      "op": "pointwise",
+      "out": "vectors_sum5"
+    },
+    {
+      "axis": 3,
+      "end": "7",
+      "input": "vectors",
+      "op": "slice",
+      "out": "vectors_6",
+      "start": "6"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "vectors_sum5",
+        "vectors_6"
+      ],
+      "op": "pointwise",
+      "out": "vectors_sum6"
+    },
+    {
+      "axis": 3,
+      "end": "8",
+      "input": "vectors",
+      "op": "slice",
+      "out": "vectors_7",
+      "start": "7"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "vectors_sum6",
+        "vectors_7"
+      ],
+      "op": "pointwise",
+      "out": "vectors_sum7"
+    },
+    {
+      "axis": 2,
+      "input": "vectors_sum7",
+      "kind": "sum",
+      "op": "reduce",
+      "out": "dots"
+    },
+    {
+      "input": "dots",
+      "op": "reshape",
+      "out": "rows",
+      "shape": [
+        "m",
+        "n"
+      ]
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "rows"
+      ],
+      "op": "pointwise",
+      "out": "out"
+    }
+  ]
+}

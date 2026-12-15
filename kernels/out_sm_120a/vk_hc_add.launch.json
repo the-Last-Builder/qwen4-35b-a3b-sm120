@@ -2,7 +2,7 @@
   "entry": "vk_hc_add",
   "target_sm": "sm_120a",
   "grid": [
-    "32*tokens",
+    "4*tokens",
     "1",
     "1"
   ],

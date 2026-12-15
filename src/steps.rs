@@ -19,8 +19,8 @@ pub fn build(
     let mut b = StepBuilder::new();
     let batch = Batch::declare(&mut b, options);
     let state = State::declare(&mut b);
-    let ops = Ops::declare(&mut b, manifest)?;
     let (weights, bindings) = weights::declare(&mut b, options.ple_on_host);
+    let ops = Ops::declare(&mut b, manifest, &weights.projection_shapes)?;
     let scratch = Workspace::declare(&mut b, &batch);
     for name in [PREFILL, DECODE, PREFILL_GROUPED] {
         let decode = name == DECODE;
@@ -417,7 +417,8 @@ impl Step<'_> {
     }
 
     fn project(&mut self, input: BufId, projection: Linear, output: BufId, rows: VarId) {
-        self.program.call(self.ops.gemm[&projection.k], |c| {
+        let op = self.ops.gemm(projection.k, projection.n);
+        self.program.call(op, |c| {
             c.buf(input)
                 .buf(projection.weight)
                 .buf(output)

@@ -2,6 +2,7 @@
 use crate::config::{EXPERTS, HIDDEN, LAYERS, PLE_LAYER, VOCAB, WIDTH, is_qsa};
 use makos::step::{BufId, DType, StepBuilder};
 use makos::weights::{WeightBind, WeightBindings};
+use std::collections::BTreeSet;
 
 const LM: &str = "model.language_model";
 const EP: &str = "ep";
@@ -93,11 +94,13 @@ pub struct Weights {
     pub layers: Vec<Layer>,
     pub mixer: Mixer,
     pub head: Linear,
+    pub projection_shapes: BTreeSet<[u64; 2]>,
 }
 
 struct Checkpoint<'a> {
     graph: &'a mut StepBuilder,
     bindings: WeightBindings,
+    projection_shapes: BTreeSet<[u64; 2]>,
 }
 
 impl Checkpoint<'_> {
@@ -115,8 +118,13 @@ impl Checkpoint<'_> {
     }
 
     fn linear(&mut self, prefix: &str, projection: &str, n: u64, k: u64) -> Linear {
+        self.linear_weight(prefix, &format!("{projection}.weight"), n, k)
+    }
+
+    fn linear_weight(&mut self, prefix: &str, suffix: &str, n: u64, k: u64) -> Linear {
+        self.projection_shapes.insert([n, k]);
         Linear {
-            weight: self.bf16(prefix, &format!("{projection}.weight"), &[n, k]),
+            weight: self.bf16(prefix, suffix, &[n, k]),
             n,
             k,
         }
@@ -245,17 +253,15 @@ pub fn declare(graph: &mut StepBuilder, ple_on_host: bool) -> (Weights, WeightBi
     let mut c = Checkpoint {
         graph,
         bindings: WeightBindings::new(),
+        projection_shapes: BTreeSet::new(),
     };
     let weights = Weights {
         embedding: c.bf16(LM, "embed_tokens.weight", &[VOCAB, HIDDEN]),
         ple: c.ple(ple_on_host),
         layers: (0..LAYERS).map(|i| c.layer(i)).collect(),
         mixer: c.mixer(&format!("{LM}.hyper_connection_mixer")),
-        head: Linear {
-            weight: c.bf16("lm_head", "weight", &[VOCAB, HIDDEN]),
-            n: VOCAB,
-            k: HIDDEN,
-        },
+        head: c.linear_weight("lm_head", "weight", VOCAB, HIDDEN),
+        projection_shapes: c.projection_shapes,
     };
     (weights, c.bindings)
 }

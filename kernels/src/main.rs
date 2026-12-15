@@ -40,6 +40,7 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const DOMAINS: [&str; 5] = ["contract", "memory", "sync", "functional", "numerics"];
 const GROUPED: &str = "grouped_moe_manifest.json";
+const SMALL_N: &str = "gemv_smalln_manifest.json";
 const PREVIOUS: &str = "wave2c_manifest.json";
 const UNIFIED: &str = "wave2d_manifest.json";
 
@@ -404,6 +405,7 @@ fn build(options: &Options, stage: &Path, kernels: &[Kernel]) -> Result<()> {
 
 fn inventory(name: &str) -> &'static str {
     match name.strip_prefix("vk_").unwrap_or(name) {
+        op if op.starts_with("decode_gemv_bf16_") && op.ends_with("_1r") => SMALL_N,
         op if op.starts_with("moe_group_") => GROUPED,
         "moe_pack_e4m3"
         | "moe_unpack_bf16"
@@ -437,8 +439,14 @@ fn inventory(name: &str) -> &'static str {
 }
 
 fn included(name: &str, op: &str) -> bool {
+    if name == SMALL_N {
+        return inventory(op) == SMALL_N || matches!(op, "hc_add" | "hc_mix");
+    }
     if inventory(op) == GROUPED {
         return matches!(name, GROUPED | "manifest.json");
+    }
+    if inventory(op) == SMALL_N && name != "manifest.json" {
+        return false;
     }
     match name {
         PREVIOUS => !matches!(inventory(op), UNIFIED | "manifest.json"),
@@ -446,6 +454,10 @@ fn included(name: &str, op: &str) -> bool {
         "manifest.json" => !matches!(
             op,
             "add_sigmoid_gated"
+                | "decode_gemv_bf16_k256_1r"
+                | "decode_gemv_bf16_k512_1r"
+                | "decode_gemv_bf16_k4096"
+                | "decode_gemv_bf16_k8192"
                 | "embed_lookup"
                 | "expand_4stream"
                 | "fused_gated_shared_hc_combine"
@@ -481,7 +493,7 @@ fn main() -> Result<()> {
         {
             return Err("unified manifests require a full build; use a separate manifest for filtered builds".into());
         }
-        name @ (PREVIOUS | UNIFIED | "manifest.json") => {
+        name @ (SMALL_N | PREVIOUS | UNIFIED | "manifest.json") => {
             kernels.retain(|k| included(name, &k.spec.op_name))
         }
         "candidates_manifest.json" => kernels.retain(|k| k.variant != "reference"),
@@ -908,6 +920,7 @@ mod tests {
 
     #[test]
     fn unified_manifest_binds_all_generated_inputs_and_cubins() {
+        assert_inventory(SMALL_N);
         assert_inventory(GROUPED);
         assert_inventory(PREVIOUS);
         assert_inventory(UNIFIED);
