@@ -2,7 +2,7 @@
   "op_name": "moe_pack_e4m3",
   "dims": {
     "tokens": {
-      "max": 32768,
+      "max": 4096,
       "min": 1
     }
   },
@@ -46,7 +46,7 @@
         "8"
       ],
       "value_range": {
-        "max": 270335.0,
+        "max": 40959.0,
         "min": 0.0
       }
     },
@@ -56,7 +56,7 @@
       "kind": "buffer",
       "name": "sorted",
       "shape": [
-        "270336",
+        "40960",
         "2048"
       ]
     },
@@ -66,7 +66,7 @@
       "kind": "buffer",
       "name": "scales",
       "shape": [
-        "270336",
+        "40960",
         "16"
       ],
       "value_range": {

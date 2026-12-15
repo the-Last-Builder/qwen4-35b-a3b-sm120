@@ -1,5 +1,7 @@
 # Ranked selection and logits · sm_120a
 
+> **Historical report.** The figures and signatures below describe the original build. Use the [deployed ABI](../KERNEL_ABI.md) for current indexed capacities, sentinel rows and launch bindings.
+
 [Inventory](out_sm_120a/wave2b_manifest.json) · [Rust DSL source](src/topk.rs) · [Reference ABI](../KERNEL_ABI.md) · [QSA state layout](WAVE2A_REPORT.md)
 
 All five entries passed `compile` and a separate `verify --solver dual` on the published inputs for **contract, memory, sync, functional and numerics** (Z3 and CVC5). Spill bytes are zero. `verify_ms` is the independent verifier's `duration_ms`, not GPU latency. The original `vk_logits_argmax`, `wave1_manifest.json` and `wave2a_manifest.json` are unchanged. There is no complete `manifest.json`.

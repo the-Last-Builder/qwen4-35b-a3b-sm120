@@ -561,11 +561,11 @@ fn kv_scatter() -> Kernel {
 
 fn ik_scatter() -> Kernel {
     let (mut s, mut k) = OpSpec::new("qsa_ik_scatter");
-    let ik = s.bf16(&mut k, "ik", &["32768", "128"], "in");
-    let completed = s.ids(&mut k, "completed", &["groups"], 32768);
+    let ik = s.bf16(&mut k, "ik", &[&MAX_BATCH_TOKENS.to_string(), "128"], "in");
+    let completed = s.ids(&mut k, "completed", &["groups"], MAX_BATCH_TOKENS);
     let rows = s.destinations(&mut k, "rows", &["groups"], INDEX_ROWS, false);
     let plane = s.bf16(&mut k, "plane", &[&INDEX_ROWS.to_string(), "128"], "in_out");
-    s.dim(&mut k, "groups", 1, 32768);
+    s.dim(&mut k, "groups", 1, MAX_BATCH_TOKENS);
     let t = k.ctaid_x();
     let tid = k.tid_x();
     let src = id_at(&mut k, completed, t);
@@ -685,12 +685,17 @@ fn index_decode() -> Kernel {
     s.finish(k, "decode", ["tokens", "1", "1"], 128)
 }
 
-// One independent block per touched four-token group. Row 32768 of the
+// One independent block per touched four-token group. Row MAX_BATCH_TOKENS of the
 // index workspace is a zero row for incomplete prefixes and suffixes.
 fn index_prefill() -> Kernel {
     let (mut s, mut k) = OpSpec::new("qsa_index_prefill");
-    let index = s.bf16(&mut k, "index", &["32769", "5", "128"], "in");
-    let rows = s.ids(&mut k, "rows", &["groups", "4"], 32769);
+    let index = s.bf16(
+        &mut k,
+        "index",
+        &[&(MAX_BATCH_TOKENS + 1).to_string(), "5", "128"],
+        "in",
+    );
+    let rows = s.ids(&mut k, "rows", &["groups", "4"], MAX_BATCH_TOKENS + 1);
     let sources = s.ids(&mut k, "sources", &["groups"], TAIL_ROWS);
     let tail = s.buffer(
         &mut k,
@@ -702,7 +707,7 @@ fn index_prefill() -> Kernel {
     );
     let sums = s.buffer(&mut k, "sums", "f32", &["groups", "128"], "out", None);
     let mean = s.bf16(&mut k, "mean", &["groups", "128"], "out");
-    s.dim(&mut k, "groups", 1, 32768);
+    s.dim(&mut k, "groups", 1, MAX_BATCH_TOKENS);
     let t = k.ctaid_x();
     let tid = k.tid_x();
     let row = id_at(&mut k, sources, t);
@@ -718,7 +723,7 @@ fn index_prefill() -> Kernel {
         reshape("valid", "sources", &["groups", "1"]),
         masked("carry", "valid", "prev"),
         slice("ik", "index", 1, 4, 5),
-        reshape("keys", "ik", &["32769", "128"]),
+        reshape("keys", "ik", &[&(MAX_BATCH_TOKENS + 1).to_string(), "128"]),
         gather("values", "keys", "rows"),
     ];
     let mut prior = String::from("carry");
@@ -762,11 +767,11 @@ fn index_commit() -> Kernel {
         &mut k,
         "sums",
         "f32",
-        &["32768", "128"],
+        &[&MAX_BATCH_TOKENS.to_string(), "128"],
         "in",
         Some((-262144., 262144.)),
     );
-    let last = s.ids(&mut k, "last", &["seqs"], 32768);
+    let last = s.ids(&mut k, "last", &["seqs"], MAX_BATCH_TOKENS);
     let ids = s.destinations(&mut k, "tail_rows", &["seqs"], TAIL_ROWS, true);
     let tail = s.state(
         &mut k,
@@ -775,7 +780,7 @@ fn index_commit() -> Kernel {
         &[&TAIL_ROWS.to_string(), "128"],
         262144.,
     );
-    s.dim(&mut k, "seqs", 1, 32768);
+    s.dim(&mut k, "seqs", 1, MAX_BATCH_TOKENS);
     let t = k.ctaid_x();
     let tid = k.tid_x();
     let slot = id_at(&mut k, ids, t);

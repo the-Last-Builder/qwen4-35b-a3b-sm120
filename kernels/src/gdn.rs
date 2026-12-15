@@ -395,9 +395,9 @@ fn conv_silu() -> Kernel {
 fn conv_prefill() -> Kernel {
     let (mut s, mut k) = OpSpec::new("gdn_conv_prefill");
     let shape = ["tokens", "8192"];
-    let rows = s.bf16(&mut k, "rows", &["65536", "8192"], "in");
+    let rows = s.bf16(&mut k, "rows", &[&CONV_ROWS.to_string(), "8192"], "in");
     let weight = s.bf16(&mut k, "weight", &["8192", "4"], "in");
-    let taps = s.ids(&mut k, "taps", &["tokens", "4"], 65536);
+    let taps = s.ids(&mut k, "taps", &["tokens", "4"], CONV_ROWS);
     let out = s.buffer(&mut k, "conv", "f32", &shape, "out", None);
     s.tokens(&mut k);
     let t = k.ctaid_x();

@@ -37,8 +37,13 @@ pub fn load(op: &str, rows_per_slot: u32) -> Kernel {
 pub fn commit(op: &str, rows_per_slot: u32) -> Kernel {
     let (mut s, mut k) = OpSpec::new(op);
     let chunks = history_chunks(rows_per_slot);
-    let rows = s.bf16(&mut k, "rows", &["131072", "4096"], "in");
-    let tail = s.ids(&mut k, "tail", &["chunks"], 131072);
+    let rows = s.bf16(
+        &mut k,
+        "rows",
+        &[&(2 * CONV_ROWS).to_string(), "4096"],
+        "in",
+    );
+    let tail = s.ids(&mut k, "tail", &["chunks"], 2 * CONV_ROWS);
     let ids = s.destinations(&mut k, "destinations", &["chunks"], chunks, true);
     let state = s.state(
         &mut k,

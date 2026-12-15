@@ -134,8 +134,8 @@ fn graph_roles_profiles_and_layer_counts() {
         let grouped = program.name == "prefill_grouped";
         let calls = match program.name.as_str() {
             "prefill" => 5945,
-            "prefill_grouped" => 6385,
-            "decode" => 1731,
+            "prefill_grouped" => 6425,
+            "decode" => 1501,
             name => panic!("unexpected program {name}"),
         };
         assert_eq!(program.calls.len(), calls);
@@ -151,20 +151,22 @@ fn graph_roles_profiles_and_layer_counts() {
         }
         assert_eq!(count("rope_trig_eval"), 2);
         assert_eq!(count("gdn_conv_prefill"), if prefill { 31 } else { 1 });
-        assert_eq!(count("gdn_conv_decode"), if prefill { 0 } else { 30 });
+        for op in [
+            "gdn_conv_decode_direct",
+            "fused_gdn_silu_qk_norm",
+            "gdn_recurrent_decode_direct",
+            "gdn_gates",
+        ] {
+            assert_eq!(count(op), if prefill { 0 } else { 30 }, "{op}");
+        }
+        assert_eq!(count("gdn_output_bf16"), 30);
+        assert_eq!(count("gdn_matrix_load"), if prefill { 33 } else { 0 });
         for op in [
             "gdn_conv_silu",
             "gdn_conv_commit",
             "gdn_qk_norm",
             "gdn_matrix_commit",
-            "gdn_output_bf16",
-        ] {
-            assert_eq!(count(op), 30, "{op}");
-        }
-        assert_eq!(count("gdn_conv_load"), 30);
-        assert_eq!(count("gdn_matrix_load"), if prefill { 33 } else { 30 });
-        assert_eq!(count("gdn_gates"), if prefill { 0 } else { 30 });
-        for op in [
+            "gdn_conv_load",
             "gdn_log_gates",
             "gdn_wy_prefix",
             "gdn_wy_pack_chunk",
@@ -190,7 +192,6 @@ fn graph_roles_profiles_and_layer_counts() {
         ] {
             assert_eq!(count(op), if prefill { 30 * 32 } else { 0 }, "{op}");
         }
-        assert_eq!(count("gdn_recurrent_decode"), if prefill { 0 } else { 30 });
         for op in [
             "qsa_q_rope",
             "qsa_k_rope",
@@ -217,7 +218,7 @@ fn graph_roles_profiles_and_layer_counts() {
         assert_eq!(count("qsa_index_prefill"), if prefill { 10 } else { 0 });
         assert_eq!(count("qsa_index_commit"), if prefill { 10 } else { 0 });
         assert_eq!(count("qsa_index_decode"), if prefill { 0 } else { 10 });
-        for op in ["moe_route", "swiglu", "moe_merge"] {
+        for op in ["moe_route", "swiglu"] {
             assert_eq!(count(op), 40, "{op}");
         }
         for op in ["moe_fp8_gate_up_decode", "moe_fp8_down_decode"] {
@@ -231,6 +232,7 @@ fn graph_roles_profiles_and_layer_counts() {
             assert_eq!(count(op), if grouped { 80 } else { 0 }, "{op}");
         }
         for op in [
+            "moe_pad_experts_16",
             "moe_group_histogram",
             "moe_group_prefix",
             "moe_group_counts",
@@ -246,7 +248,13 @@ fn graph_roles_profiles_and_layer_counts() {
         ] {
             assert_eq!(count(op), if grouped { 40 } else { 0 }, "{op}");
         }
-        assert_eq!(count("hc_add"), 80);
+        for op in ["fused_hc_add_norm", "fused_moe_merge_hc_add"] {
+            assert_eq!(count(op), if prefill { 0 } else { 40 }, "{op}");
+        }
+        assert_eq!(count("moe_merge"), if prefill { 40 } else { 0 });
+        assert_eq!(count("hc_add"), if prefill { 80 } else { 0 });
+        assert_eq!(count("hc_norm"), if prefill { 84 } else { 0 });
+        assert_eq!(count("hc_norm_v4"), if prefill { 0 } else { 44 });
         assert_eq!(count("hc_mix"), 81);
         assert_eq!(count("gather_tail_masked"), if prefill { 11 } else { 0 });
         assert!(program.calls.iter().all(|call| call.lane == 0));
@@ -415,8 +423,151 @@ fn audit_verikernel_certificates() {
             }
         }
     }
-    assert_eq!(kernels.len(), 93);
+    assert_eq!(kernels.len(), 98);
     assert_eq!(graph.modules.len(), kernels.len());
+    if strict {
+        let deployed: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(deployed["kernels"].as_array().unwrap().len(), kernels.len());
+    }
+}
+
+#[test]
+fn decode_addresses_the_physical_gdn_planes_and_skips_the_reserved_codes() {
+    let graph = package(Qwen4Config::default()).reference_graph();
+    let view = inspect(&graph);
+    let decode = view.programs.iter().find(|p| p.name == "decode").unwrap();
+    for (name, codes, arg, chunks, offset) in [
+        (
+            "gdn_conv_decode_direct",
+            "gdn_destinations",
+            2,
+            6u64,
+            62_914_560,
+        ),
+        (
+            "gdn_recurrent_decode_direct",
+            "matrix_destinations",
+            4,
+            256,
+            0,
+        ),
+    ] {
+        let calls = decode
+            .calls
+            .iter()
+            .filter(|c| view.ops[c.op.index()].name == name);
+        for (layer, call) in calls.enumerate() {
+            assert_eq!(
+                call.args[arg],
+                CallArg::Buffer {
+                    buf: graph.buf_id(codes).unwrap(),
+                    byte_offset: (chunks * 4).into(),
+                }
+            );
+            assert_eq!(
+                call.args[arg + 2],
+                CallArg::State {
+                    state: graph.state_id(state::SEQUENCE).unwrap(),
+                    byte_offset: (offset + layer as u64 * chunks * 8192).into(),
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn full_batch_workspace_and_state_fit_the_serving_budget() {
+    let opts = RuntimeOptions {
+        max_model_len: 16384,
+        max_batch_tokens: 4096,
+        max_batch_seqs: 31,
+        ..Default::default()
+    };
+    let pkg = package(Qwen4Config::weightless(opts));
+    let verified = verify(pkg.reference_graph()).unwrap();
+    let graph = verified.graph();
+    let view = inspect(graph);
+    for (name, calls) in [
+        ("prefill", 9785),
+        ("prefill_grouped", 10265),
+        ("decode", 1501),
+    ] {
+        assert_eq!(
+            view.programs
+                .iter()
+                .find(|p| p.name == name)
+                .unwrap()
+                .calls
+                .len(),
+            calls
+        );
+    }
+    for (name, rows) in [
+        ("conv_rows_0", 8192),
+        ("gdn_qk", 4097),
+        ("mixed", 4096),
+        ("wy_w_0", 96),
+        ("moe_down_0", 40960),
+        ("moe_sorted_0", 40960),
+        ("moe_sorted_scales", 40960),
+    ] {
+        assert_eq!(
+            view.buffers[graph.buf_id(name).unwrap().index()].shape[0],
+            DimExpr::Const(rows),
+            "{name}"
+        );
+    }
+    // Only the CLI exports the planner's arena size. The offline graph-only
+    // harness can omit the production manifest, but the CLI cannot.
+    if !root()
+        .join(ARTIFACTS)
+        .join("manifest.json")
+        .try_exists()
+        .unwrap()
+    {
+        return;
+    }
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_makos"))
+        .args([
+            "verify",
+            "--profile",
+            "profiles/reference_sm120a.toml",
+            "--check-artifacts",
+            "--json",
+        ])
+        .env("MAKOS_MAX_MODEL_LEN", opts.max_model_len.to_string())
+        .env("MAKOS_MAX_BATCH_TOKENS", opts.max_batch_tokens.to_string())
+        .env("MAKOS_MAX_BATCH_SEQS", opts.max_batch_seqs.to_string())
+        .env("QWEN4_PLE_ON_HOST", "0")
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    let workspace = report["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["section"] == "workspace")
+        .unwrap();
+    let arena: u64 = workspace["fields"]["arena_bytes"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let weights: u64 = WeightPlan::from_verified(&verified, &pkg.weight_bindings())
+        .weights
+        .values()
+        .map(|w| w.size_bytes)
+        .sum();
+    let kv = graph.paged_frame_bytes().unwrap().unwrap() * u64::from(opts.kv_pool_pages);
+    let slots = graph.per_seq_frame_bytes().unwrap().unwrap() * u64::from(opts.per_seq_slots);
+    let base = weights + kv + slots + arena;
+    eprintln!(
+        "workspace_arena_bytes={arena} weights_bytes={weights} kv_bytes={kv} seq_state_bytes={slots} base_bytes={base}"
+    );
+    assert!(arena * 10 <= 22 * (1 << 30), "workspace: {arena} bytes");
+    assert!(base <= 90 * (1 << 30), "base: {base} bytes");
 }
 
 #[test]
@@ -475,14 +626,14 @@ fn packed_chunk_mixed_and_decode_dispatch() {
             );
         }
         let decode = expected == "decode";
-        assert_eq!(inputs.buffers.len(), if decode { 33 } else { 45 });
+        assert_eq!(inputs.buffers.len(), if decode { 29 } else { 45 });
         assert_eq!(word(&inputs, "kv_rows", 0), 42 * 660 + 31);
         assert_eq!(word(&inputs, "kv_rows", 1), 42 * 660 + 63);
         assert_eq!(word(&inputs, "tail_rows", 0), 126064 * 2);
         if !decode {
             assert_eq!(word(&inputs, "index_sources", 0), 126064 * 2);
             assert_eq!(word(&inputs, "index_rows", 0), 0);
-            assert_eq!(word(&inputs, "index_rows", 1), 32768);
+            assert_eq!(word(&inputs, "index_rows", 1), 4096);
         }
         assert_eq!(word(&inputs, "completed", 0), 0);
         assert_eq!(word(&inputs, "ik_rows", 0), 42 * 2640 + 7);
@@ -499,11 +650,12 @@ fn packed_chunk_mixed_and_decode_dispatch() {
             assert_eq!(word(&inputs, "kv_lens", 0), 32);
             assert_eq!(word(&inputs, "kv_lens", second), 201);
         }
-        assert_eq!(word(&inputs, "matrix_sources", 256), 2 * 7879);
         assert_eq!(word(&inputs, "matrix_destinations", 767), 5 * 7879 + 255);
         assert_eq!(word(&inputs, "ple_sources", 18), 2 * 7879);
-        assert_eq!(word(&inputs, "gdn_sources", 11), 2 * 7879 + 5);
+        assert_eq!(word(&inputs, "gdn_destinations", 11), 2 * 7879 + 5);
         if !decode {
+            assert_eq!(word(&inputs, "matrix_sources", 256), 2 * 7879);
+            assert_eq!(word(&inputs, "gdn_sources", 11), 2 * 7879 + 5);
             assert_eq!(word(&inputs, "gdn_chunk_rows", 64), second as u32);
             assert_eq!(inputs.vars["gdn_chunks"], 2);
             assert_eq!(inputs.vars["gdn_num_chunks"], 1);
@@ -698,7 +850,7 @@ fn gemm_selects_static_output_width_and_tiles_packed_rows() {
         let many = packed.when.unwrap();
         assert_eq!(op.params[small.param.index()].name, "m");
         assert_eq!(small.param, many.param);
-        assert_eq!((small.min, small.max, many.min, many.max), (1, 8, 9, 32768));
+        assert_eq!((small.min, small.max, many.min, many.max), (1, 8, 9, 4096));
         let n = DimExpr::param(makos::step::ParamIdx(3));
         let (blocks, threads) = if one_row {
             (n, k as u32 / 8)
@@ -800,10 +952,11 @@ fn ple_and_gdn_chunk_boundaries_reset_and_advance_history() {
     assert_eq!(word(&out, "in_ple_rows", 0), 9458220);
     assert_eq!(word(&out, "in_ple_rows", 8), 86700434);
     assert_eq!(word(&out, "in_ple_rows", 15), 152055654);
-    assert_eq!(word(&out, "gdn_sources", 7), 0);
-    assert_eq!(word(&out, "gdn_sources", 8), 31 * 7879 + 2);
-    assert_eq!(word(&out, "gdn_tail", 6), 6);
-    assert_eq!(word(&out, "gdn_tail", 11), 11);
+    assert_eq!(word(&out, "gdn_destinations", 6), 31 * 7879);
+    assert_eq!(word(&out, "matrix_destinations", 256), 31 * 7879);
+    for key in ["gdn_sources", "gdn_tail", "matrix_sources", "compact_slots"] {
+        assert!(!out.buffers.contains_key(key));
+    }
     assert_eq!(word(&out, "ple_sources", 31), 0);
     assert_eq!(word(&out, "ple_sources", 32), 31 * 7879 + 14);
     assert_eq!(
@@ -932,7 +1085,7 @@ fn qsa_upper_bounds_sparse_selection_and_empty_segment() {
     assert_eq!(word(&out, "tails", 1), 0);
     assert_eq!(word(&out, "kv_lens", 0), 2051);
     assert_eq!(word(&out, "kv_lens", 1), 2048);
-    assert_eq!(word(&out, "tail_indices", 1), 32768);
+    assert_eq!(word(&out, "tail_indices", 1), 4096);
     assert_eq!(word(&out, "tail_rows", 1), 0);
     assert!(!out.buffers.contains_key("compact_slots"));
     assert_eq!(word(&out, "matrix_destinations", 512), 0);
@@ -960,7 +1113,10 @@ fn wy_mixed_tail_scatter_and_absolute_reset() {
     batch.seq_custom_inputs.resize_with(3, || {
         std::sync::Arc::new(BTreeMap::from([("ple_prev_ids".into(), vec![0; 8])]))
     });
-    assert_eq!(pkg.plan_step(&batch, &mut out).program_name, "prefill");
+    assert_eq!(
+        pkg.plan_step(&batch, &mut out).program_name,
+        "prefill_grouped"
+    );
     assert_eq!(out.vars["gdn_chunks"], 5);
     assert_eq!(out.vars["gdn_num_chunks"], 3);
     assert_eq!(word(&out, "gdn_sentinel", 0), 195);
@@ -1008,6 +1164,7 @@ fn wy_full_batch_uses_exactly_sixty_four_depths() {
     let pkg = package(Qwen4Config::weightless(RuntimeOptions {
         max_model_len: 16384,
         max_batch_tokens: 4096,
+        max_batch_seqs: 31,
         ..Default::default()
     }));
     let graph = inspect(&pkg.reference_graph());
@@ -1044,14 +1201,17 @@ fn wy_full_batch_uses_exactly_sixty_four_depths() {
 
 #[test]
 fn padded_decode_and_all_pad_graph_warmup_isolate_mutable_state() {
-    let pkg = package(Qwen4Config::default());
+    let pkg = package(Qwen4Config::weightless(RuntimeOptions {
+        max_batch_seqs: 31,
+        ..Default::default()
+    }));
     let mut out = StepInputs::default();
     let stride = state::PAGES_PER_SEQUENCE as usize;
-    for slots in [vec![1, 0, 0, 0], vec![0; 16]] {
+    for slots in [vec![1, 0, 0, 0], vec![0; 16], (1..=31).collect()] {
         let seqs = slots.len();
         let mut pages = vec![0; seqs * stride];
         for (s, &slot) in slots.iter().enumerate() {
-            pages[s * stride] = if slot == 0 { 49151 } else { 5 };
+            pages[s * stride] = if slot == 0 { 49151 } else { 4 + slot };
         }
         let mut batch = StepBatch {
             tokens: vec![0; seqs],
@@ -1068,7 +1228,7 @@ fn padded_decode_and_all_pad_graph_warmup_isolate_mutable_state() {
         assert_eq!(out.vars["seqs"], seqs as u64);
         assert_eq!(out.vars["completed_groups"], 0);
         assert_eq!(out.buffers["group_rows"].len(), 65536);
-        assert_eq!(out.buffers.len(), 33);
+        assert_eq!(out.buffers.len(), 29);
         assert!(!out.vars.contains_key("gdn_chunks"));
         for name in [
             "index_rows",
@@ -1076,6 +1236,10 @@ fn padded_decode_and_all_pad_graph_warmup_isolate_mutable_state() {
             "gdn_indices",
             "gdn_chunk_rows",
             "gdn_taps",
+            "gdn_sources",
+            "gdn_tail",
+            "matrix_sources",
+            "compact_slots",
             "moe_ids",
             "ceil_tiles",
             "tail_indices",
@@ -1093,7 +1257,6 @@ fn padded_decode_and_all_pad_graph_warmup_isolate_mutable_state() {
             assert_eq!(decode_len(&out, s), 1);
             assert_eq!(word(&out, "tails", s), 165 * page);
             assert_eq!(word(&out, "tail_rows", s), 126064 * slot);
-            assert_eq!(word(&out, "compact_slots", s), slot);
             assert_eq!(word(&out, "active", s), f32::from(slot != 0).to_bits());
             assert_eq!(
                 &out.buffers["in_ple_rows"][64 * s..64 * (s + 1)],
@@ -1102,9 +1265,11 @@ fn padded_decode_and_all_pad_graph_warmup_isolate_mutable_state() {
             for (prefix, chunks) in [("matrix", 256), ("ple", 18), ("gdn", 6)] {
                 for i in 0..chunks {
                     let index = (s + 1) * chunks + i;
-                    assert_eq!(word(&out, &format!("{prefix}_sources"), index), 0);
+                    if prefix == "ple" {
+                        assert_eq!(word(&out, "ple_sources", index), 0);
+                    }
                     let dst = word(&out, &format!("{prefix}_destinations"), index);
-                    assert_eq!(dst, if slot == 0 { 0 } else { 7879 + i as u32 });
+                    assert_eq!(dst, if slot == 0 { 0 } else { 7879 * slot + i as u32 });
                 }
             }
         }
@@ -1170,26 +1335,85 @@ fn prefix_tail_tokens_hydrate_ple_after_a_vericache_block() {
 }
 
 #[test]
+fn grouped_prefill_pads_routing_but_packs_only_real_destinations() {
+    let graph = package(Qwen4Config::default()).reference_graph();
+    let view = inspect(&graph);
+    let grouped = view
+        .programs
+        .iter()
+        .find(|p| p.name == "prefill_grouped")
+        .unwrap();
+    let tokens = DimExpr::var(graph.var_id("tokens").unwrap());
+    let chunks = tokens.clone().ceil_div(16);
+    let tiles = chunks.clone() * 4 + 256;
+    let buffer = |name| CallArg::Buffer {
+        buf: graph.buf_id(name).unwrap(),
+        byte_offset: 0u64.into(),
+    };
+    let padded = buffer("moe_experts_pad");
+    let destinations = buffer("moe_destinations");
+    for name in ["moe_experts_pad", "moe_destinations"] {
+        let id = graph.buf_id(name).unwrap();
+        assert_eq!(view.buffers[id.index()].shape, [chunks.clone(), 128.into()]);
+    }
+    for call in &grouped.calls {
+        let args = &call.args;
+        let dim = match view.ops[call.op.index()].name.as_str() {
+            "moe_pad_experts_16" => {
+                assert_eq!(args[0], buffer("selected_experts"));
+                assert_eq!(args[1], padded);
+                assert_eq!(args[2], CallArg::Dim(tokens.clone()));
+                &chunks
+            }
+            "moe_group_histogram" | "moe_group_sort" => {
+                assert_eq!(args[0], padded);
+                &chunks
+            }
+            "moe_pack_e4m3" => {
+                assert_eq!(args[2], destinations);
+                &tokens
+            }
+            "moe_unpack_bf16" => {
+                assert_eq!(args[1], destinations);
+                &tokens
+            }
+            "moe_fp8_grouped_gate_up_mma" | "moe_fp8_grouped_down_mma" => &tiles,
+            _ => continue,
+        };
+        assert_eq!(args.last(), Some(&CallArg::Dim(dim.clone())));
+    }
+}
+
+#[test]
 fn grouped_prefill_dispatch_and_immutable_routing_tables() {
-    let pkg = package(Qwen4Config::default());
+    let pkg = package(Qwen4Config::weightless(RuntimeOptions {
+        max_batch_tokens: 4096,
+        ..Default::default()
+    }));
     let mut out = StepInputs::default();
     for (tokens, program) in [
         (15, "prefill"),
         (16, "prefill_grouped"),
-        (17, "prefill"),
+        (17, "prefill_grouped"),
+        (31, "prefill_grouped"),
         (32, "prefill_grouped"),
+        (458, "prefill_grouped"),
+        (1025, "prefill_grouped"),
+        (4095, "prefill_grouped"),
+        (4096, "prefill_grouped"),
+        (4097, "invalid_batch"),
         (1, "decode"),
     ] {
         let batch = one_slot(0, &vec![42; tokens]);
         assert_eq!(pkg.plan_step(&batch, &mut out).program_name, program);
         if program == "prefill_grouped" {
             assert_eq!(out.buffers.len(), 47);
-            assert_eq!(out.buffers["moe_ids"].len(), 8448 * 4);
-            assert_eq!(out.buffers["ceil_tiles"].len(), 262145 * 4);
-            for i in 0..8448 {
+            assert_eq!(out.buffers["moe_ids"].len(), 2048 * 4);
+            assert_eq!(out.buffers["ceil_tiles"].len(), 32769 * 4);
+            for i in 0..2048 {
                 assert_eq!(word(&out, "moe_ids", i), i as u32);
             }
-            for i in [0usize, 1, 31, 32, 33, 262143, 262144] {
+            for i in [0usize, 1, 31, 32, 33, 32767, 32768] {
                 assert_eq!(
                     word(&out, "ceil_tiles", i),
                     (i.div_ceil(32) as f32).to_bits()

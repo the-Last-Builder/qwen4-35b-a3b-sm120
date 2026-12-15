@@ -113,7 +113,7 @@ fn kernel(
         // indices cross the native ABI, which ends before these role parameters.
         if name == "qsa_kv_scatter" {
             op.buf("page_table", U32, Access::In);
-        } else if name == "gdn_conv_load" {
+        } else if matches!(name, "gdn_conv_load" | "gdn_conv_decode_direct") {
             op.buf("slot_ids", U32, Access::In);
             op.buf("seq_lens", U32, Access::In);
             op.buf("query_lens", U32, Access::In);
@@ -154,7 +154,7 @@ fn kernel(
         if let Some(active) = depth_active {
             launch.when(active, 1, 1);
         } else if name == "qsa_ik_scatter" {
-            launch.when(ParamIdx(4), 1, 32768);
+            launch.when(ParamIdx(4), 1, crate::config::MAX_BATCH_TOKENS);
         }
     }))
 }
@@ -231,7 +231,7 @@ fn dense(
             k,
         )
         .trans_b(true)
-        .when(m, 9, 32768);
+        .when(m, 9, crate::config::MAX_BATCH_TOKENS);
     }))
 }
 
@@ -270,6 +270,8 @@ macro_rules! declare_ops {
 declare_ops! {
     embed ["4*tokens", "1", "1"; 256] (ids: Read(U32), weight: Read(BF16), h: Write(BF16), tokens: Dim);
     hc_norm ["4*tokens", "1", "1"; 256] (x: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
+    hc_norm_v4 ["4*tokens", "1", "1"; 256] (x: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
+    fused_hc_add_norm ["4*tokens", "1", "1"; 256] (h: Update(BF16), y: Read(BF16), inject: Read(BF16), weight: Read(BF16), norm: Write(BF16), tokens: Dim);
     hc_silu ["tokens", "1", "1"; 256] (x: Update(BF16), tokens: Dim);
     hc_mix ["tokens", "1", "1"; 256] (norm: Read(BF16), up: Read(BF16), x: Write(BF16), tokens: Dim);
     hc_add ["4*tokens", "1", "1"; 256] (h: Update(BF16), y: Read(BF16), inject: Read(BF16), tokens: Dim);
@@ -281,14 +283,15 @@ declare_ops! {
     ple_silu_add_bf16 ["32*tokens", "1", "1"; 256] (gate: Read(BF16), conv: Read(F32), h: Update(BF16), tokens: Dim);
 
     gdn_conv_load ["chunks", "1", "1"; 512] (history: State(BF16), sources: Read(U32), rows: Write(BF16), chunks: Dim);
-    gdn_conv_decode ["tokens", "32", "1"; 256] (raw: Read(BF16), weight: Read(BF16), slot_ids: Read(U32), positions: Read(U32), history: Update(BF16), conv: Write(F32), tokens: Dim, slots: Dim);
+    gdn_conv_decode_direct ["tokens", "16", "2"; 256] (raw: Read(BF16), weight: Read(BF16), destinations: Read(U32), positions: Read(U32), history: MutState(BF16), conv: Write(F32), tokens: Dim);
+    fused_gdn_silu_qk_norm ["32", "tokens", "1"; 128] (conv: Read(F32), active: Read(F32), qkv: Write(BF16), qk: Write(F32), tokens: Dim);
     gdn_conv_prefill ["tokens", "32", "1"; 256] (rows: Read(BF16), weight: Read(BF16), taps: Read(U32), conv: Write(F32), tokens: Dim);
     gdn_conv_commit ["chunks", "1", "1"; 512] (rows: Read(BF16), tail: Read(U32), destinations: Read(U32), history: MutState(BF16), chunks: Dim);
     gdn_conv_silu ["tokens", "32", "1"; 256] (conv: Read(F32), active: Read(F32), qkv: Write(BF16), tokens: Dim);
     gdn_qk_norm ["32", "tokens", "1"; 128] (qkv: Read(BF16), qk: Write(F32), tokens: Dim);
     gdn_gates ["tokens", "1", "1"; 32] (a: Read(BF16), b: Read(BF16), a_log: Read(BF16), dt_bias: Read(BF16), decay: Write(F32), beta: Write(F32), tokens: Dim);
     gdn_matrix_load ["chunks", "1", "1"; 512] (state: State(F32), sources: Read(U32), matrix: Write(F32), chunks: Dim);
-    gdn_recurrent_decode ["32", "tokens", "1"; 128] (qk: Read(F32), qkv: Read(BF16), decay: Read(F32), beta: Read(F32), slot_ids: Read(U32), positions: Read(U32), matrix: Update(F32), o: Write(F32), tokens: Dim);
+    gdn_recurrent_decode_direct ["32", "tokens", "1"; 128] (qk: Read(F32), qkv: Read(BF16), decay: Read(F32), beta: Read(F32), destinations: Read(U32), positions: Read(U32), matrix: MutState(F32), o: Write(F32), tokens: Dim);
     gdn_log_gates ["tokens", "1", "1"; 32] (a: Read(BF16), b: Read(BF16), a_log: Read(BF16), dt_bias: Read(BF16), g: Write(F32), beta: Write(F32), tokens: Dim);
     gdn_wy_prefix ["chunks", "64", "1"; 32] (g: Read(F32), beta: Read(F32), chunk_rows: Read(U32), tril: Read(F32), prefix: Write(F32), beta_chunk: Write(F32), sentinel: Read(U32), chunks: Dim);
     gdn_wy_pack_chunk ["chunks", "32", "64"; 128] (qk: Read(F32), qkv: Read(BF16), chunk_rows: Read(U32), prefix: Read(F32), beta_chunk: Read(F32), q_chunk: Write(F32), k_chunk: Write(F32), w_raw: Write(F32), u_raw: Write(F32), q_scaled: Write(F32), k_scaled: Write(F32), chunk_decay: Write(F32), sentinel: Read(U32), chunks: Dim);
@@ -335,6 +338,7 @@ declare_ops! {
     moe_fp8_down_decode ["tokens", "8", "64"; 256] (act: Read(BF16), experts: Read(U32), act_scale: Read(F32), down: Read(FP8E4M3), down_scale: Read(F32), routed: Write(BF16), tokens: Dim);
 
     moe_fp8_quant_act_e4m3 ["tokens", "16", "1"; 32] (x: Read(BF16), x_q: Write(FP8E4M3), x_scale: Write(F32), tokens: Dim);
+    moe_pad_experts_16 ["chunks", "1", "1"; 128] (experts: Read(U32), experts_pad: Write(U32), tokens: Dim, chunks: Dim);
     moe_group_histogram ["chunks", "1", "1"; 256] (experts: Read(U32), expert_ids: Read(U32), hist: Write(F32), chunks: Dim);
     moe_group_prefix ["chunks", "1", "1"; 256] (hist: Read(F32), chunk_ids: Read(U32), prefix: Write(F32), chunks: Dim);
     moe_group_counts ["1", "1", "1"; 256] (hist: Read(F32), counts: Write(U32), chunks: Dim);
@@ -350,6 +354,7 @@ declare_ops! {
     moe_unpack_bf16 ["tokens", "8", "1"; 256] (sorted: Read(BF16), destinations: Read(U32), routed: Write(BF16), tokens: Dim);
 
     swiglu ["2*tokens", "1", "1"; 256] (gate: Read(BF16), up: Read(BF16), act: Write(BF16), tokens: Dim);
+    fused_moe_merge_hc_add ["tokens", "8", "1"; 256] (routed: Read(BF16), weights: Read(BF16), shared: Read(BF16), shared_gate: Read(BF16), h: Update(BF16), inject: Read(BF16), tokens: Dim);
     moe_merge ["8*tokens", "1", "1"; 256] (routed: Read(BF16), weights: Read(BF16), shared: Read(BF16), shared_gate: Read(BF16), y: Write(BF16), tokens: Dim);
     gather_tail_masked ["seqs", "1", "1"; 256] (x: Read(BF16), tail_indices: Read(U32), tail: Write(BF16), seqs: Dim);
     logits_argmax_parallel ["seqs", "1", "1"; 512] (raw: Read(BF16), logits: Write(F32), sampled: Write(U32), seqs: Dim);

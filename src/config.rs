@@ -15,6 +15,7 @@ pub const WIDTH: u64 = HIDDEN * STREAMS;
 pub const LAYERS: usize = 40;
 pub const PLE_LAYER: usize = 1;
 pub const EXPERTS: u64 = 256;
+pub(crate) const MAX_BATCH_TOKENS: u64 = 4096;
 pub const CONTEXT: usize = 1_048_576;
 pub const EOS_IDS: [u32; 2] = [248_044, 248_046];
 
@@ -141,11 +142,11 @@ impl Qwen4Config {
         }
         if r.max_batch_seqs == 0
             || r.max_batch_seqs > r.max_batch_tokens
-            || r.max_batch_tokens > 32768
+            || r.max_batch_tokens > MAX_BATCH_TOKENS as usize
         {
             return Err(Diagnostic::verify(
                 "batch limits",
-                "1 <= seqs <= tokens <= 32768",
+                format!("1 <= seqs <= tokens <= {MAX_BATCH_TOKENS}"),
                 format!("seqs={}, tokens={}", r.max_batch_seqs, r.max_batch_tokens),
                 "invalid packed batch limits",
             ));
@@ -261,6 +262,16 @@ mod tests {
         ] {
             assert!(errors.diagnostics.iter().any(|d| d.subject == name));
         }
+    }
+
+    #[test]
+    fn batch_limit_respects_certified_indexed_views() {
+        let mut cfg = Qwen4Config::default();
+        cfg.runtime.max_batch_tokens = 4096;
+        cfg.runtime.max_batch_seqs = 31;
+        cfg.validate().unwrap();
+        cfg.runtime.max_batch_tokens += 1;
+        assert!(cfg.validate().is_err());
     }
 
     #[test]

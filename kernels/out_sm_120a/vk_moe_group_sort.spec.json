@@ -2,7 +2,7 @@
   "op_name": "moe_group_sort",
   "dims": {
     "chunks": {
-      "max": 2048,
+      "max": 256,
       "min": 1
     }
   },
@@ -31,7 +31,7 @@
         "256"
       ],
       "value_range": {
-        "max": 262144.0,
+        "max": 32768.0,
         "min": 0.0
       }
     },
@@ -44,7 +44,7 @@
         "256"
       ],
       "value_range": {
-        "max": 8448.0,
+        "max": 1280.0,
         "min": 0.0
       }
     },

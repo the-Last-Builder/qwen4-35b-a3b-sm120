@@ -1,10 +1,12 @@
 //! Build one reference topology with eager packed prefill and captured single-query decode.
-use crate::config::{HIDDEN, LAYERS, PLE_LAYER, RuntimeOptions, VOCAB, WIDTH};
+use crate::config::{
+    EXPERTS, HIDDEN, LAYERS, MAX_BATCH_TOKENS, PLE_LAYER, RuntimeOptions, VOCAB, WIDTH,
+};
 use crate::manifest::KernelManifest;
 use crate::ops::Ops;
 use crate::plan::{
-    Batch, ConvInputs, DECODE, DEPTH_ROWS, DEPTH_SLOTS, PREFILL, PREFILL_GROUPED, QSA_SPLIT_GROUPS,
-    QSA_SPLITS,
+    Batch, CHUNK, ConvInputs, DECODE, DEPTH_ROWS, DEPTH_SLOTS, PREFILL, PREFILL_GROUPED,
+    QSA_SPLIT_GROUPS, QSA_SPLITS,
 };
 use crate::state::{self, State};
 use crate::weights::{self, Attention, Connection, Gdn, Linear, Mixer, Moe, Ple, Qsa, Weights};
@@ -27,21 +29,44 @@ pub fn build(
         b.step_program(name, decode, |program| {
             let mut step = Step {
                 program,
+                decode,
                 batch: &batch,
                 state: &state,
                 ops: &ops,
                 scratch: &scratch,
             };
-            step.forward(&weights, decode, name == PREFILL_GROUPED);
+            step.forward(&weights, name == PREFILL_GROUPED);
         });
     }
     Ok((b.build(), bindings))
 }
 
 // A workspace ID stays live from its first through its last call. Give the
-// large indexed views layer-local IDs so the planner can overlay them with
-// QSA scores and the grouped projections between consecutive WY layers.
+// largest scratch buffers layer-local IDs so the planner can overlay the
+// convolution, WY products, QSA scores and routed projections.
+struct ConvWorkspace {
+    rows: BufId,
+    sum: BufId,
+}
+
+impl ConvWorkspace {
+    fn declare(b: &mut StepBuilder, tokens: VarId, name: &str) -> Self {
+        Self {
+            rows: b.workspace(format!("conv_rows_{name}"), DType::BF16, [8192, WIDTH]),
+            sum: b.workspace(
+                format!("conv_sum_{name}"),
+                DType::F32,
+                [DimExpr::var(tokens), WIDTH.into()],
+            ),
+        }
+    }
+}
+
 struct WyViews {
+    q: BufId,
+    k: BufId,
+    kk: BufId,
+    qk: BufId,
     q_scaled: BufId,
     k_scaled: BufId,
     a_qk: BufId,
@@ -53,13 +78,9 @@ struct WyWorkspace {
     views: [WyViews; state::GDN_LAYERS as usize],
     prefix: BufId,
     beta: BufId,
-    q: BufId,
-    k: BufId,
     w_raw: BufId,
     u_raw: BufId,
     decay: BufId,
-    kk: BufId,
-    qk: BufId,
     a_kk: BufId,
     inverses: [BufId; 6],
     left: BufId,
@@ -71,6 +92,7 @@ struct WyWorkspace {
 
 impl WyWorkspace {
     fn declare(b: &mut StepBuilder, batch: &Batch) -> Self {
+        const MAX_CHUNKS: u64 = MAX_BATCH_TOKENS.div_ceil(CHUNK as u64) + DEPTH_SLOTS as u64;
         let mut chunk = |name: &str, elements: u64| {
             b.workspace(
                 name,
@@ -81,24 +103,27 @@ impl WyWorkspace {
         Self {
             prefix: chunk("wy_prefix", 64),
             beta: chunk("wy_beta", 64),
-            q: chunk("wy_q", 64 * 128),
-            k: chunk("wy_k", 64 * 128),
             w_raw: chunk("wy_w_raw", 64 * 128),
             u_raw: chunk("wy_u_raw", 64 * 128),
-            kk: chunk("wy_kk", 64 * 64),
-            qk: chunk("wy_qk", 64 * 64),
             a_kk: chunk("wy_a_kk", 64 * 64),
             inverses: [2, 4, 8, 16, 32, 64]
                 .map(|width| chunk(&format!("wy_inv{width}"), 64 * width)),
             left: chunk("wy_left", 32 * 32),
             right: chunk("wy_right", 32 * 32),
             mid: chunk("wy_mid", 32 * 32),
-            // Step-local gathers have fixed physical views, even for one active chunk.
             views: std::array::from_fn(|i| {
                 let mut view = |name: &str, cols: u64| {
-                    b.workspace(format!("wy_{name}_{i}"), DType::F32, [544, 32, 64, cols])
+                    b.workspace(
+                        format!("wy_{name}_{i}"),
+                        DType::F32,
+                        [MAX_CHUNKS, 32, 64, cols],
+                    )
                 };
                 WyViews {
+                    q: view("q", 128),
+                    k: view("k", 128),
+                    kk: view("kk", 64),
+                    qk: view("qk", 64),
                     q_scaled: view("q_scaled", 128),
                     k_scaled: view("k_scaled", 128),
                     a_qk: view("a_qk", 64),
@@ -106,7 +131,7 @@ impl WyWorkspace {
                     u: view("u", 128),
                 }
             }),
-            decay: b.workspace("wy_decay", DType::F32, [544u64, 32]),
+            decay: b.workspace("wy_decay", DType::F32, [MAX_CHUNKS, 32]),
             v_new: b.workspace(
                 "wy_v_new",
                 DType::F32,
@@ -120,6 +145,7 @@ impl WyWorkspace {
 struct GroupedWorkspace {
     chunks: DimExpr,
     tiles: DimExpr,
+    experts_pad: BufId,
     hist: BufId,
     prefix: BufId,
     counts: BufId,
@@ -145,26 +171,28 @@ impl GroupedWorkspace {
         let t = DimExpr::var(batch.tokens);
         let chunks = t.clone().ceil_div(16);
         // Eight ranks per token, 32 rows per tile and one rounding tile per expert.
-        let tiles = t.clone().ceil_div(4) + 256;
+        let tiles = chunks.clone() * 4 + EXPERTS;
+        const MAX_ROWS: u64 = (4 * MAX_BATCH_TOKENS.div_ceil(16) + EXPERTS) * 32;
         let rows = tiles.clone() * 32;
         let intermediate = [rows.clone(), 512.into()];
         Self {
+            experts_pad: b.workspace("moe_experts_pad", U32, [chunks.clone(), 128.into()]),
             hist: b.workspace("moe_hist", F32, [chunks.clone(), 256.into()]),
             prefix: b.workspace("moe_prefix", F32, [chunks.clone(), 256.into()]),
             counts: b.workspace("moe_counts", U32, [256u64]),
             sizes: b.workspace("moe_sizes", F32, [256u64]),
             offsets: b.workspace("moe_offsets", F32, [256u64]),
             ends: b.workspace("moe_ends", F32, [256u64]),
-            destinations: b.workspace("moe_destinations", U32, [t.clone(), 8.into()]),
+            destinations: b.workspace("moe_destinations", U32, [chunks.clone(), 128.into()]),
             tile_experts: b.workspace("moe_tile_experts", U32, [tiles.clone()]),
             x: b.workspace("moe_x", FP8E4M3, [t, HIDDEN.into()]),
             // Indexed pack/unpack require the full physical views, not just live rows.
             sorted: std::array::from_fn(|i| {
-                b.workspace(format!("moe_sorted_{i}"), FP8E4M3, [270336, HIDDEN])
+                b.workspace(format!("moe_sorted_{i}"), FP8E4M3, [MAX_ROWS, HIDDEN])
             }),
-            scales: b.workspace("moe_sorted_scales", F32, [270336u64, 16]),
+            scales: b.workspace("moe_sorted_scales", F32, [MAX_ROWS, 16]),
             down: std::array::from_fn(|i| {
-                b.workspace(format!("moe_down_{i}"), BF16, [270336, HIDDEN])
+                b.workspace(format!("moe_down_{i}"), BF16, [MAX_ROWS, HIDDEN])
             }),
             gate: b.workspace("moe_gate", BF16, intermediate.clone()),
             up: b.workspace("moe_up", BF16, intermediate.clone()),
@@ -193,8 +221,8 @@ struct Workspace {
     ple_kn: BufId,
     ple_qn: BufId,
     ple_gate: BufId,
-    rows: BufId,
-    conv: BufId,
+    ple_conv: ConvWorkspace,
+    gdn_conv: [ConvWorkspace; state::GDN_LAYERS as usize],
     raw: BufId,
     qk: BufId,
     decay: BufId,
@@ -230,7 +258,7 @@ struct Workspace {
     act: BufId,
     quantized: BufId,
     scales: BufId,
-    routed: BufId,
+    routed: [BufId; LAYERS],
     shared_gate: BufId,
     shared_up: BufId,
     shared_act: BufId,
@@ -273,7 +301,7 @@ impl Workspace {
             weights: bf16("routing_weights", 8),
             act: bf16("expert_act", 8 * 512),
             quantized: bf16("expert_quantized", 8 * 512),
-            routed: bf16("expert_out", 8 * HIDDEN),
+            routed: std::array::from_fn(|i| bf16(&format!("expert_out_{i}"), 8 * HIDDEN)),
             shared_gate: bf16("shared_gate", 512),
             shared_up: bf16("shared_up", 512),
             shared_act: bf16("shared_act", 512),
@@ -281,15 +309,17 @@ impl Workspace {
             shared_router: bf16("shared_router", 1),
             rotated_k: bf16("qsa_rotated_key", 512),
             // Indexed kernels require the entire certified view, even for small batches.
-            x: b.workspace("mixed", DType::BF16, [32768, HIDDEN]),
-            rows: b.workspace("conv_rows", DType::BF16, [65536, WIDTH]),
-            conv: b.workspace("conv_sum", DType::F32, [t.clone(), WIDTH.into()]),
+            x: b.workspace("mixed", DType::BF16, [MAX_BATCH_TOKENS, HIDDEN]),
+            ple_conv: ConvWorkspace::declare(b, batch.tokens, "ple"),
+            gdn_conv: std::array::from_fn(|i| {
+                ConvWorkspace::declare(b, batch.tokens, &i.to_string())
+            }),
             wy: WyWorkspace::declare(b, batch),
             grouped: GroupedWorkspace::declare(b, batch),
-            qk: b.workspace("gdn_qk", DType::F32, [32769u64, 4096]),
+            qk: b.workspace("gdn_qk", DType::F32, [MAX_BATCH_TOKENS + 1, 4096]),
             // The zeroing adapter stores a full 2048-float tile starting at row tokens.
-            decay: b.workspace("gdn_decay", DType::F32, [32768u64 + 64, 32]),
-            beta: b.workspace("gdn_beta", DType::F32, [32768u64 + 64, 32]),
+            decay: b.workspace("gdn_decay", DType::F32, [MAX_BATCH_TOKENS + 64, 32]),
+            beta: b.workspace("gdn_beta", DType::F32, [MAX_BATCH_TOKENS + 64, 32]),
             matrix: b.workspace("compact_matrix", DType::F32, [32u64, 32, 128, 128]),
             o: b.workspace(
                 "attention_accumulator",
@@ -302,14 +332,18 @@ impl Workspace {
                 DType::F32,
                 [DimExpr::var(batch.groups), 64.into()],
             ),
-            index: b.workspace("qsa_index_qk", DType::BF16, [32768 * 640 + HIDDEN]),
-            sums: b.workspace("qsa_index_sums", DType::F32, [32768u64, 128]),
+            index: b.workspace(
+                "qsa_index_qk",
+                DType::BF16,
+                [MAX_BATCH_TOKENS * 640 + HIDDEN],
+            ),
+            sums: b.workspace("qsa_index_sums", DType::F32, [MAX_BATCH_TOKENS, 128]),
             mean: b.workspace(
                 "qsa_index_mean",
                 DType::BF16,
                 [DimExpr::var(batch.groups), 128.into()],
             ),
-            ik: b.workspace("qsa_index_key", DType::BF16, [32768u64, 128]),
+            ik: b.workspace("qsa_index_key", DType::BF16, [MAX_BATCH_TOKENS, 128]),
             index_scores: std::array::from_fn(|i| {
                 b.workspace(
                     format!("qsa_scores_{i}"),
@@ -350,6 +384,7 @@ impl Workspace {
 }
 
 struct Step<'a> {
+    decode: bool,
     program: &'a mut ProgramBuilder,
     batch: &'a Batch,
     state: &'a State,
@@ -358,9 +393,9 @@ struct Step<'a> {
 }
 
 impl Step<'_> {
-    fn forward(&mut self, weights: &Weights, decode: bool, grouped: bool) {
+    fn forward(&mut self, weights: &Weights, grouped: bool) {
         let (w, b, ops) = (self.scratch, self.batch, self.ops);
-        if !decode {
+        if !self.decode {
             self.wy_sentinels();
         }
         self.rows(ops.embed, &[b.ids, weights.embedding, w.h], b.tokens);
@@ -371,25 +406,23 @@ impl Step<'_> {
             if i == PLE_LAYER {
                 self.ple(&weights.ple);
             }
-            self.read(&layer.attn_connection);
+            self.read(&layer.attn_connection, false);
             match &layer.attention {
                 Attention::Gdn(attn) => {
-                    self.gdn(attn, gdn, decode);
+                    self.gdn(attn, gdn);
                     gdn += 1;
                 }
                 Attention::Qsa(attn) => {
-                    self.qsa(attn, qsa, decode);
+                    self.qsa(attn, qsa);
                     qsa += 1;
                 }
             }
-            self.rows(ops.hc_add, &[w.h, w.y, w.inject], b.tokens);
-            self.read(&layer.mlp_connection);
+            self.read(&layer.mlp_connection, true);
             self.moe(&layer.moe, grouped, i);
-            self.rows(ops.hc_add, &[w.h, w.y, w.inject], b.tokens);
         }
         // The checkpoint's final hc_norm belongs to the read-only mixer, not a second norm.
-        self.mix(&weights.mixer);
-        let last = if decode {
+        self.mix(&weights.mixer, false);
+        let last = if self.decode {
             w.x
         } else {
             self.rows(
@@ -427,17 +460,38 @@ impl Step<'_> {
         });
     }
 
-    fn mix(&mut self, m: &Mixer) {
-        let (w, t) = (self.scratch, self.batch.tokens);
-        self.rows(self.ops.hc_norm, &[w.h, m.norm, w.norm], t);
-        self.project(w.norm, m.down, w.low_rank, t);
-        self.rows(self.ops.hc_silu, &[w.low_rank], t);
-        self.project(w.low_rank, m.up, w.up, t);
-        self.rows(self.ops.hc_mix, &[w.norm, w.up, w.x], t);
+    fn norm(&mut self, input: BufId, weight: BufId, output: BufId) {
+        let op = if self.decode {
+            self.ops.hc_norm_v4
+        } else {
+            self.ops.hc_norm
+        };
+        self.rows(op, &[input, weight, output], self.batch.tokens);
     }
 
-    fn read(&mut self, c: &Connection) {
-        self.mix(&c.mixer);
+    fn mix(&mut self, m: &Mixer, add_attention: bool) {
+        let (w, t, ops) = (self.scratch, self.batch.tokens, self.ops);
+        // Consume the attention injection before the MLP projection replaces it.
+        if self.decode && add_attention {
+            self.rows(
+                ops.fused_hc_add_norm,
+                &[w.h, w.y, w.inject, m.norm, w.norm],
+                t,
+            );
+        } else {
+            if add_attention {
+                self.rows(ops.hc_add, &[w.h, w.y, w.inject], t);
+            }
+            self.norm(w.h, m.norm, w.norm);
+        }
+        self.project(w.norm, m.down, w.low_rank, t);
+        self.rows(ops.hc_silu, &[w.low_rank], t);
+        self.project(w.low_rank, m.up, w.up, t);
+        self.rows(ops.hc_mix, &[w.norm, w.up, w.x], t);
+    }
+
+    fn read(&mut self, c: &Connection, add_attention: bool) {
+        self.mix(&c.mixer, add_attention);
         self.project(
             self.scratch.norm,
             c.inject,
@@ -455,68 +509,54 @@ impl Step<'_> {
         );
         self.project(w.ple_embedding, p.key, w.ple_key, b.tokens);
         self.project(w.ple_embedding, p.value, w.ple_value, b.tokens);
-        self.rows(ops.hc_norm, &[w.ple_key, p.key_norm, w.ple_kn], b.tokens);
-        self.rows(ops.hc_norm, &[w.h, p.query_norm, w.ple_qn], b.tokens);
+        self.norm(w.ple_key, p.key_norm, w.ple_kn);
+        self.norm(w.h, p.query_norm, w.ple_qn);
         self.rows(
             ops.ple_gate_bf16,
             &[w.ple_kn, w.ple_qn, w.ple_value, w.ple_gate],
             b.tokens,
         );
-        self.rows(ops.hc_norm, &[w.ple_gate, p.conv_norm, w.rows], b.tokens);
+        self.norm(w.ple_gate, p.conv_norm, w.ple_conv.rows);
         self.convolution(
             &b.ple,
+            &w.ple_conv,
             state::PLE_CONV,
             [ops.ple_conv_load, ops.ple_conv_commit],
             p.conv,
-            false,
         );
-        self.rows(ops.ple_silu_add_bf16, &[w.ple_gate, w.conv, w.h], b.tokens);
+        self.rows(
+            ops.ple_silu_add_bf16,
+            &[w.ple_gate, w.ple_conv.sum, w.h],
+            b.tokens,
+        );
     }
 
     fn convolution(
         &mut self,
         inputs: &ConvInputs,
+        scratch: &ConvWorkspace,
         offset: u64,
         [load, commit]: [OpId; 2],
         weight: BufId,
-        decode: bool,
     ) {
-        let (w, b, ops) = (self.scratch, self.batch, self.ops);
+        let (b, ops) = (self.batch, self.ops);
         // Parallel taps address the raw prefix and the loaded history in one allocation.
-        let byte_offset = if decode {
-            DimExpr::Const(0)
-        } else {
-            b.tokens * (WIDTH * 2)
-        };
         self.program.call(load, |c| {
             c.state_at(self.state.sequence, offset)
                 .buf(inputs.sources)
-                .buf_at(w.rows, byte_offset)
+                .buf_at(scratch.rows, b.tokens * (WIDTH * 2))
                 .dim(inputs.chunks.clone());
             if load == ops.gdn_conv_load {
                 c.buf(b.slots).buf(b.lengths).buf(b.queries);
             }
         });
-        if decode {
-            self.program.call(ops.gdn_conv_decode, |c| {
-                c.buf(w.raw)
-                    .buf(weight)
-                    .buf(b.compact)
-                    .buf(b.positions)
-                    .buf(w.rows)
-                    .buf(w.conv)
-                    .dim(b.tokens)
-                    .dim(b.seqs + 1);
-            });
-        } else {
-            self.rows(
-                ops.gdn_conv_prefill,
-                &[w.rows, weight, inputs.taps, w.conv],
-                b.tokens,
-            );
-        }
+        self.rows(
+            ops.gdn_conv_prefill,
+            &[scratch.rows, weight, inputs.taps, scratch.sum],
+            b.tokens,
+        );
         self.program.call(commit, |c| {
-            c.buf(w.rows)
+            c.buf(scratch.rows)
                 .buf(inputs.tail)
                 .buf(inputs.destinations)
                 .state_at(self.state.sequence, offset)
@@ -524,64 +564,85 @@ impl Step<'_> {
         });
     }
 
-    fn gdn(&mut self, g: &Gdn, layer: u64, decode: bool) {
+    fn gdn(&mut self, g: &Gdn, layer: u64) {
         let (w, b, ops) = (self.scratch, self.batch, self.ops);
-        self.project(w.x, g.qkv, if decode { w.raw } else { w.rows }, b.tokens);
+        let scratch = &w.gdn_conv[layer as usize];
+        self.project(
+            w.x,
+            g.qkv,
+            if self.decode { w.raw } else { scratch.rows },
+            b.tokens,
+        );
         self.project(w.x, g.z, w.z, b.tokens);
         self.project(w.x, g.a, w.a, b.tokens);
         self.project(w.x, g.b, w.b, b.tokens);
-        self.convolution(
-            &b.gdn,
-            state::CONV + layer * state::CONV_LAYER,
-            [ops.gdn_conv_load, ops.gdn_conv_commit],
-            g.conv,
-            decode,
-        );
-        // History is committed: reuse its allocation for QKV. In prefill the
-        // first zero-coded history row at tokens is also the WY padding row.
-        self.rows(ops.gdn_conv_silu, &[w.conv, b.active, w.rows], b.tokens);
-        self.rows(ops.gdn_qk_norm, &[w.rows, w.qk], b.tokens);
-        self.rows(
-            if decode {
-                ops.gdn_gates
-            } else {
-                ops.gdn_log_gates
-            },
-            &[w.a, w.b, g.a_log, g.dt_bias, w.decay, w.beta],
-            b.tokens,
-        );
-        let offset = layer * state::MATRIX_LAYER;
-        self.program.call(ops.gdn_matrix_load, |c| {
-            c.state_at(self.state.sequence, offset)
-                .buf(b.matrix_sources)
-                .buf(w.matrix)
-                .dim((b.seqs + 1) * 256);
-        });
-        if decode {
+        let conv = state::CONV + layer * state::CONV_LAYER;
+        let matrix = layer * state::MATRIX_LAYER;
+        let gates = [w.a, w.b, g.a_log, g.dt_bias, w.decay, w.beta];
+        let output = if self.decode {
+            // Skip the reserved row of 6 or 256 physical chunk codes, not the
+            // fresh-state rows: their destination slots must still be written.
+            self.program.call(ops.gdn_conv_decode_direct, |c| {
+                c.buf(w.raw)
+                    .buf(g.conv)
+                    .buf_at(b.gdn.destinations, 6u64 * 4)
+                    .buf(b.positions)
+                    .state_at(self.state.sequence, conv)
+                    .buf(scratch.sum)
+                    .dim(b.tokens)
+                    .buf(b.slots)
+                    .buf(b.lengths)
+                    .buf(b.queries);
+            });
             self.rows(
-                ops.gdn_recurrent_decode,
-                &[
-                    w.qk,
-                    w.rows,
-                    w.decay,
-                    w.beta,
-                    b.compact,
-                    b.positions,
-                    w.matrix,
-                    w.o,
-                ],
+                ops.fused_gdn_silu_qk_norm,
+                &[scratch.sum, b.active, scratch.rows, w.qk],
                 b.tokens,
             );
+            self.rows(ops.gdn_gates, &gates, b.tokens);
+            self.program.call(ops.gdn_recurrent_decode_direct, |c| {
+                c.buf(w.qk)
+                    .buf(scratch.rows)
+                    .buf(w.decay)
+                    .buf(w.beta)
+                    .buf_at(b.matrix_destinations, 256u64 * 4)
+                    .buf(b.positions)
+                    .state_at(self.state.sequence, matrix)
+                    .buf(w.o)
+                    .dim(b.tokens);
+            });
+            w.o
         } else {
+            self.convolution(
+                &b.gdn,
+                scratch,
+                conv,
+                [ops.gdn_conv_load, ops.gdn_conv_commit],
+                g.conv,
+            );
+            // Reuse committed history for QKV. Its first zero row pads WY.
+            self.rows(
+                ops.gdn_conv_silu,
+                &[scratch.sum, b.active, scratch.rows],
+                b.tokens,
+            );
+            self.rows(ops.gdn_qk_norm, &[scratch.rows, w.qk], b.tokens);
+            self.rows(ops.gdn_log_gates, &gates, b.tokens);
+            self.program.call(ops.gdn_matrix_load, |c| {
+                c.state_at(self.state.sequence, matrix)
+                    .buf(b.matrix_sources)
+                    .buf(w.matrix)
+                    .dim((b.seqs + 1) * 256);
+            });
             self.wy_prefill(layer as usize);
-        }
-        self.program.call(ops.gdn_matrix_commit, |c| {
-            c.buf(w.matrix)
-                .buf(b.matrix_destinations)
-                .state_at(self.state.sequence, offset)
-                .dim((b.seqs + 1) * 256);
-        });
-        let output = if decode { w.o } else { w.qk };
+            self.program.call(ops.gdn_matrix_commit, |c| {
+                c.buf(w.matrix)
+                    .buf(b.matrix_destinations)
+                    .state_at(self.state.sequence, matrix)
+                    .dim((b.seqs + 1) * 256);
+            });
+            w.qk
+        };
         self.rows(
             ops.gdn_output_bf16,
             &[output, w.z, g.norm, w.heads],
@@ -626,12 +687,12 @@ impl Step<'_> {
             ops.gdn_wy_pack_chunk,
             &[
                 w.qk,
-                w.rows,
+                w.gdn_conv[layer].rows,
                 a.chunk_rows,
                 x.prefix,
                 x.beta,
-                x.q,
-                x.k,
+                v.q,
+                v.k,
                 x.w_raw,
                 x.u_raw,
                 v.q_scaled,
@@ -641,10 +702,10 @@ impl Step<'_> {
             ],
             chunks,
         );
-        self.rows(ops.gdn_wy_gram, &[x.q, x.k, x.kk, x.qk], chunks);
+        self.rows(ops.gdn_wy_gram, &[v.q, v.k, v.kk, v.qk], chunks);
         self.rows(
             ops.gdn_wy_scale_tril,
-            &[x.kk, x.qk, x.prefix, x.beta, batch.ranks, x.a_kk, v.a_qk],
+            &[v.kk, v.qk, x.prefix, x.beta, batch.ranks, x.a_kk, v.a_qk],
             chunks,
         );
         for (level, (inverse, product)) in [
@@ -721,7 +782,7 @@ impl Step<'_> {
         }
     }
 
-    fn qsa(&mut self, q: &Qsa, layer: u64, decode: bool) {
+    fn qsa(&mut self, q: &Qsa, layer: u64) {
         let (w, b, ops) = (self.scratch, self.batch, self.ops);
         let plane = layer * state::KV_LAYER;
         let tail = state::INDEX_TAIL + layer * state::INDEX_LAYER;
@@ -748,7 +809,7 @@ impl Step<'_> {
                 .dim(b.tokens)
                 .buf(b.pages);
         });
-        if decode {
+        if self.decode {
             self.program.call(ops.qsa_index_decode, |c| {
                 c.buf(w.index)
                     .buf(b.positions)
@@ -758,11 +819,11 @@ impl Step<'_> {
                     .dim(b.tokens);
             });
         } else {
-            // A virtual masked tail yields a real BF16 zero row at index[32768].
+            // A virtual masked tail yields a real BF16 zero row just beyond the largest index projection.
             self.program.call(ops.gather_tail_masked, |c| {
                 c.buf(w.x)
                     .buf(b.zero_row)
-                    .buf_at(w.index, 32768u64 * 640 * 2)
+                    .buf_at(w.index, MAX_BATCH_TOKENS * 640 * 2)
                     .dim(1u64);
             });
             self.program.call(ops.qsa_index_prefill, |c| {
@@ -824,7 +885,7 @@ impl Step<'_> {
                 .dim(b.tokens)
                 .dim(b.max_groups);
         });
-        if decode {
+        if self.decode {
             self.rows(
                 ops.qsa_attention_pack,
                 &[
@@ -877,21 +938,37 @@ impl Step<'_> {
         if grouped {
             self.grouped_experts(m, layer);
         } else {
-            self.direct_experts(m);
+            self.direct_experts(m, layer);
         }
         self.project(w.x, m.shared_gate, w.shared_gate, t);
         self.project(w.x, m.shared_up, w.shared_up, t);
         self.rows(ops.swiglu, &[w.shared_gate, w.shared_up, w.shared_act], t);
         self.project(w.shared_act, m.shared_down, w.shared, t);
         self.project(w.x, m.shared_router, w.shared_router, t);
-        self.rows(
-            ops.moe_merge,
-            &[w.routed, w.weights, w.shared, w.shared_router, w.y],
-            t,
-        );
+        if self.decode {
+            self.rows(
+                ops.fused_moe_merge_hc_add,
+                &[
+                    w.routed[layer],
+                    w.weights,
+                    w.shared,
+                    w.shared_router,
+                    w.h,
+                    w.inject,
+                ],
+                t,
+            );
+        } else {
+            self.rows(
+                ops.moe_merge,
+                &[w.routed[layer], w.weights, w.shared, w.shared_router, w.y],
+                t,
+            );
+            self.rows(ops.hc_add, &[w.h, w.y, w.inject], t);
+        }
     }
 
-    fn direct_experts(&mut self, m: &Moe) {
+    fn direct_experts(&mut self, m: &Moe, layer: usize) {
         let (w, t, ops) = (self.scratch, self.batch.tokens, self.ops);
         self.rows(ops.moe_fp8_quant_act_bf16, &[w.x, w.quantized, w.scales], t);
         self.rows(
@@ -926,7 +1003,7 @@ impl Step<'_> {
                 w.scales,
                 m.down.weight,
                 m.down.scale,
-                w.routed,
+                w.routed[layer],
             ],
             t,
         );
@@ -938,10 +1015,16 @@ impl Step<'_> {
         let (chunks, tiles) = (&g.chunks, &g.tiles);
         // All immutable ID inputs are zero-based prefixes of the same iota.
         let ids = b.moe_ids;
+        self.program.call(ops.moe_pad_experts_16, |c| {
+            c.buf(w.experts)
+                .buf(g.experts_pad)
+                .dim(b.tokens)
+                .dim(chunks.clone());
+        });
         self.rows(ops.moe_fp8_quant_act_e4m3, &[w.x, g.x, w.scales], b.tokens);
         self.rows(
             ops.moe_group_histogram,
-            &[w.experts, ids, g.hist],
+            &[g.experts_pad, ids, g.hist],
             chunks.clone(),
         );
         self.rows(
@@ -958,7 +1041,7 @@ impl Step<'_> {
         });
         self.rows(
             ops.moe_group_sort,
-            &[w.experts, g.prefix, g.offsets, ids, g.destinations],
+            &[g.experts_pad, g.prefix, g.offsets, ids, g.destinations],
             chunks.clone(),
         );
         self.rows(
@@ -1011,7 +1094,7 @@ impl Step<'_> {
         );
         self.rows(
             ops.moe_unpack_bf16,
-            &[g.down[layer], g.destinations, w.routed],
+            &[g.down[layer], g.destinations, w.routed[layer]],
             b.tokens,
         );
     }

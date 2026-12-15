@@ -293,9 +293,9 @@
       "variant": "indexed",
       "symbol": "vk_gather_tail_masked",
       "cubin": "vk_gather_tail_masked.cubin",
-      "cubin_sha256": "0e12be3521ebcfb5fdd81d98271b0fa3adff3f1e850c21a98f64ec53b1209aca",
+      "cubin_sha256": "fb8ff7d64564e30a060aa797df4ea035a12947f48c73f4ffb1b835565f4d8bb3",
       "vkcert": "vk_gather_tail_masked.cubin.vkcert.json",
-      "vkcert_sha256": "7dcc7a6b9aaf638ae8c777924abbb8a1338fa0ace007b1c0f57db9a86c4c1d5c",
+      "vkcert_sha256": "6359074c50295ba8566b12b7f21a52c512d81fdb6c5194a4da05959a131598c4",
       "candidate": "vk_gather_tail_masked.candidate.json",
       "params": [
         "x",
@@ -351,7 +351,7 @@
       "cubin": "vk_gdn_conv_commit.cubin",
       "cubin_sha256": "ca73eb59f0bc90fade8a7550c337fb96263a0a853562333083d3d4097ceb873e",
       "vkcert": "vk_gdn_conv_commit.cubin.vkcert.json",
-      "vkcert_sha256": "10bde4c81ff6827e82abed2086fe7c13db5ad4c050d828a65460c9343d428f61",
+      "vkcert_sha256": "044c57e5eac8d2e2b89715e9a3bbfda04da05c101c03eafc8e605d7662a186c5",
       "candidate": "vk_gdn_conv_commit.candidate.json",
       "params": [
         "rows",
@@ -440,7 +440,7 @@
       "cubin": "vk_gdn_conv_prefill.cubin",
       "cubin_sha256": "24fe5af1d3400fc5bac31a6beffcae6ac168eb26bac5c9da8abbd59b859fa3ca",
       "vkcert": "vk_gdn_conv_prefill.cubin.vkcert.json",
-      "vkcert_sha256": "94130890833901e34fe89b5ef6ba89eeb47f4d0eae0fa7194273f7354d813df7",
+      "vkcert_sha256": "7ec140d2b18b029f92de2f1e3c940f7123025167f859ffceb40660fa5f0e7343",
       "candidate": "vk_gdn_conv_prefill.candidate.json",
       "params": [
         "rows",
@@ -768,7 +768,7 @@
       "cubin": "vk_gdn_wy_gram.cubin",
       "cubin_sha256": "1556bed324327dd8c7594cb1e0d4571087f3307a8dd7b24ed7c6b44e30f9a2c0",
       "vkcert": "vk_gdn_wy_gram.cubin.vkcert.json",
-      "vkcert_sha256": "7397ccdee48638f57cce2bfe4c3b2a19aac528f3f7ce2ae23e57b06f8bec355f",
+      "vkcert_sha256": "f082681e8ae3a01b68060cb482c5a482d2ff0f8d6cc39d33db05c62e4dada6fc",
       "candidate": "vk_gdn_wy_gram.candidate.json",
       "params": [
         "q_chunk",
@@ -797,7 +797,7 @@
       "cubin": "vk_gdn_wy_out.cubin",
       "cubin_sha256": "7bbf5e5caf3b7bad3a3e2afbb20b1588eba833dfe6c519a017de10712c76831f",
       "vkcert": "vk_gdn_wy_out.cubin.vkcert.json",
-      "vkcert_sha256": "1b6ff8f420a8892dd8e860df42639539adf531eb7804107821914cf2d8ff9413",
+      "vkcert_sha256": "a1a5605a9403275c428ba7cdeeeed6a530c36820f22f5f86280b4bde0c8511cf",
       "candidate": "vk_gdn_wy_out.candidate.json",
       "params": [
         "q_scaled",
@@ -830,7 +830,7 @@
       "cubin": "vk_gdn_wy_pack_chunk.cubin",
       "cubin_sha256": "d9800d3751ffc7e2d2296b8b1f021c4ac9039ed7f0ba1b0f3c197e9a235a9122",
       "vkcert": "vk_gdn_wy_pack_chunk.cubin.vkcert.json",
-      "vkcert_sha256": "af0d7e87fefeba97baf7c389881293fe6476522277df4438db07143c62a0b02f",
+      "vkcert_sha256": "bed4519cfb4f10134862ee4c374af2bd2b79ae27a068e03d9e906630733e9770",
       "candidate": "vk_gdn_wy_pack_chunk.candidate.json",
       "params": [
         "qk",
@@ -868,7 +868,7 @@
       "cubin": "vk_gdn_wy_prefix.cubin",
       "cubin_sha256": "0da0784abbffadb0f48a864db7fd7e75f66e37c6a78f2d71827e678673b9038e",
       "vkcert": "vk_gdn_wy_prefix.cubin.vkcert.json",
-      "vkcert_sha256": "8e73164e914df21328a9f437db92a604277f8f09c1f421ce3c43626e5ffdac89",
+      "vkcert_sha256": "efb8ad4fbfeb86cb81fafcb8a7548758c387eb1ac7bdb896279839bf9532e1d5",
       "candidate": "vk_gdn_wy_prefix.candidate.json",
       "params": [
         "g",
@@ -900,7 +900,7 @@
       "cubin": "vk_gdn_wy_scale_tril.cubin",
       "cubin_sha256": "e94caaaf141dc5023483897b1a5eb40357fcdfb2dfce9994ef52e9b78fb7531b",
       "vkcert": "vk_gdn_wy_scale_tril.cubin.vkcert.json",
-      "vkcert_sha256": "8593a8661e1ef0262fe32d866348e95641572ab680b073bc1c30365d94792f85",
+      "vkcert_sha256": "233e40b8009a69e954ed11fcca474497fbcd75bc285f1f6d19951b99453a008e",
       "candidate": "vk_gdn_wy_scale_tril.candidate.json",
       "params": [
         "kk",
@@ -932,7 +932,7 @@
       "cubin": "vk_gdn_wy_state_update.cubin",
       "cubin_sha256": "4e98a1329d6bd36521d67a0e608c612b89081d377a640dbf8ff3f51bf741dd2a",
       "vkcert": "vk_gdn_wy_state_update.cubin.vkcert.json",
-      "vkcert_sha256": "551e3c72a042cdbb7070089e5b6ef5b95c63556ebe6480ce3454f28f7c138dcd",
+      "vkcert_sha256": "b569ff315a02fc2070becd5237ec5c5cecfc3a0bc9bdda56e8e235294021078c",
       "candidate": "vk_gdn_wy_state_update.candidate.json",
       "params": [
         "k_scaled",
@@ -964,7 +964,7 @@
       "cubin": "vk_gdn_wy_transform.cubin",
       "cubin_sha256": "18ecb704d59d1c273eb0b3e27e81951013a968515c2dbd7f0edf144b8bf1b0b8",
       "vkcert": "vk_gdn_wy_transform.cubin.vkcert.json",
-      "vkcert_sha256": "38733a2ab91c41a112f7ddfc1d2c801f794dca4c505c0a1915cf72ccca944d15",
+      "vkcert_sha256": "8f8e079f5f41a5a808c9e4ec1004caba32345fe7aca55550f483830195b9bcd8",
       "candidate": "vk_gdn_wy_transform.candidate.json",
       "params": [
         "inverse",
@@ -994,7 +994,7 @@
       "cubin": "vk_gdn_wy_tril_inv16.cubin",
       "cubin_sha256": "df3f43dd088a6f1a21389492f05349eebff1d2c6fc07c1381f4b469afd51047b",
       "vkcert": "vk_gdn_wy_tril_inv16.cubin.vkcert.json",
-      "vkcert_sha256": "af77da92afb9364ea821c314d5c7183b2486fd7066c4bbd0e66d9043c504130f",
+      "vkcert_sha256": "9888df52c23aa1418f29405590ae840c910d0198f34645e6a5965c95441fcc5d",
       "candidate": "vk_gdn_wy_tril_inv16.candidate.json",
       "params": [
         "a_kk",
@@ -1023,7 +1023,7 @@
       "cubin": "vk_gdn_wy_tril_inv2.cubin",
       "cubin_sha256": "220e27e387ef7e266ab64935e61113ea9bf987d5c4043b583a0d135e5747dfec",
       "vkcert": "vk_gdn_wy_tril_inv2.cubin.vkcert.json",
-      "vkcert_sha256": "0b6c98abfe821914a5faed3fe4a4382fae70136d7d42a231f3d2a9da26d3eeef",
+      "vkcert_sha256": "dc5d92abeff44666241faf7b90952193487aa4a5a6d2f9db6b45f0dd1329b45b",
       "candidate": "vk_gdn_wy_tril_inv2.candidate.json",
       "params": [
         "a_kk",
@@ -1051,7 +1051,7 @@
       "cubin": "vk_gdn_wy_tril_inv32.cubin",
       "cubin_sha256": "ffea4c6155939683f554774c7152c4f3cb037755f0efbe5d62a7038cf6ccf794",
       "vkcert": "vk_gdn_wy_tril_inv32.cubin.vkcert.json",
-      "vkcert_sha256": "0d0fd136683c3c30de8ae751218e27bf7d425098a1be6dfe6edca165d8a8bc8f",
+      "vkcert_sha256": "a99ba0b8aeccfb9a0d5a822ee379e4b66741d7984865bd95637debe8472dbf0d",
       "candidate": "vk_gdn_wy_tril_inv32.candidate.json",
       "params": [
         "mid",
@@ -1080,7 +1080,7 @@
       "cubin": "vk_gdn_wy_tril_inv32_product.cubin",
       "cubin_sha256": "86999c7557b6843cba1f00704c34786e8ad4113f982233fb68210227d05eb148",
       "vkcert": "vk_gdn_wy_tril_inv32_product.cubin.vkcert.json",
-      "vkcert_sha256": "a5d12fd180e6cc140247605db190dc5630797570d09b1628e08e562fc91554f5",
+      "vkcert_sha256": "e47aa11e01ebeb4161c4518433ba8fc2a60a8a046e3ca8535f1bbe16deaecdbd",
       "candidate": "vk_gdn_wy_tril_inv32_product.candidate.json",
       "params": [
         "a_kk",
@@ -1111,7 +1111,7 @@
       "cubin": "vk_gdn_wy_tril_inv4.cubin",
       "cubin_sha256": "652f4eaecb65b5c76a968e20831ce73982fdaa67005fef883870fd95565c58d8",
       "vkcert": "vk_gdn_wy_tril_inv4.cubin.vkcert.json",
-      "vkcert_sha256": "605ee773bbd86fd1b89973a76be54a796bb8bc6f55aa3e24683768d8dae2916b",
+      "vkcert_sha256": "673e426af40102dd372d1b92214a426eb997829efeb3447c8e9f96d55b8382a5",
       "candidate": "vk_gdn_wy_tril_inv4.candidate.json",
       "params": [
         "a_kk",
@@ -1140,7 +1140,7 @@
       "cubin": "vk_gdn_wy_tril_inv64.cubin",
       "cubin_sha256": "f8de5f018fc77facdae3ac1d93d578f03cd04ccb7ec1f52374281eea631b8adb",
       "vkcert": "vk_gdn_wy_tril_inv64.cubin.vkcert.json",
-      "vkcert_sha256": "ee72ddfbacd9a89a92beff96b88a8a9d5e9cf7f9843a21438a183795dcc43962",
+      "vkcert_sha256": "3705c37c5c817548e1c9fcc28addfcd68acb528a06a482b9ec5cd7915ccecf56",
       "candidate": "vk_gdn_wy_tril_inv64.candidate.json",
       "params": [
         "mid",
@@ -1169,7 +1169,7 @@
       "cubin": "vk_gdn_wy_tril_inv64_product.cubin",
       "cubin_sha256": "e1240b5aaddedf96b9c74ffe0d61e2e0c11d2649525aca62883046649ead0066",
       "vkcert": "vk_gdn_wy_tril_inv64_product.cubin.vkcert.json",
-      "vkcert_sha256": "862ee07c77618c87b2d481ce5453b095d9aa29ac4ed3c20f9614abc0cc76d1b2",
+      "vkcert_sha256": "4fb1752bbb9299775263a18fba4f6175cba4b106022ec421bbf5e110bd1b40c1",
       "candidate": "vk_gdn_wy_tril_inv64_product.candidate.json",
       "params": [
         "a_kk",
@@ -1200,7 +1200,7 @@
       "cubin": "vk_gdn_wy_tril_inv8.cubin",
       "cubin_sha256": "dcc5901c844712eb2e156b990eaf0d1ae74bbfa4246b5fe7fb77ea87d2273631",
       "vkcert": "vk_gdn_wy_tril_inv8.cubin.vkcert.json",
-      "vkcert_sha256": "940d835c80d5df3bac16323a34f1fb8921f128f3fe499be2ff5c17a9ac662ed0",
+      "vkcert_sha256": "b0580ab670ffe0f5b3934485e23fb36dc18bf12fdf8216d8804c04abc0da1cc0",
       "candidate": "vk_gdn_wy_tril_inv8.candidate.json",
       "params": [
         "a_kk",
@@ -1229,7 +1229,7 @@
       "cubin": "vk_gdn_wy_unpack_out.cubin",
       "cubin_sha256": "96551ad6d1bdc5665748c8fd75a59792a5b192f84d5d804d650433487df8d809",
       "vkcert": "vk_gdn_wy_unpack_out.cubin.vkcert.json",
-      "vkcert_sha256": "aa30c6baade1a7e4f8dd0c5b05fd5363b8e1a210957ccfb7443e04a1a02732ab",
+      "vkcert_sha256": "a0ba814f54fa138da19ae869a545608900a3342ff4d047557334f139b8b18ba3",
       "candidate": "vk_gdn_wy_unpack_out.candidate.json",
       "params": [
         "o_chunk",
@@ -1258,7 +1258,7 @@
       "cubin": "vk_gdn_wy_vnew.cubin",
       "cubin_sha256": "f3b5ca3ffd80726fe981af2c2415c3e3d346cb65339eb5e7e7581f1277b046bb",
       "vkcert": "vk_gdn_wy_vnew.cubin.vkcert.json",
-      "vkcert_sha256": "031e4bb32aa3b54580a4d0e04c9bb0ce39c8576dba5e4a683d27a9ce5e9abc95",
+      "vkcert_sha256": "9afe90475c0fb27e1ceda786a45e1119c656d871b020511e221869bc29f1445e",
       "candidate": "vk_gdn_wy_vnew.candidate.json",
       "params": [
         "w",
@@ -1635,7 +1635,7 @@
       "cubin": "vk_ple_conv_commit.cubin",
       "cubin_sha256": "9f3de19bcf422ad735f2a145d89a9a35c9c3759ec09c664de2c315308806f36b",
       "vkcert": "vk_ple_conv_commit.cubin.vkcert.json",
-      "vkcert_sha256": "fbe2ce6bf5da212c335f2151669e3b9918d1db8bf5c7a430ca9a76a6a7811d61",
+      "vkcert_sha256": "be2234b74ec6fcb668c66cd67a061fb62ae4f548dea6ec2dabfca3cd96bcc7ed",
       "candidate": "vk_ple_conv_commit.candidate.json",
       "params": [
         "rows",
@@ -1955,7 +1955,7 @@
       "cubin": "vk_qsa_ik_scatter.cubin",
       "cubin_sha256": "5dc77b5ae6fbec9d166f867584bd993ace7294d9d13bb6ab0c0bab506e9b6b4e",
       "vkcert": "vk_qsa_ik_scatter.cubin.vkcert.json",
-      "vkcert_sha256": "242e5ccc0f16b8bbee9f8dfdcc29a70fb8ff5ca495d674a29557836c162b93b0",
+      "vkcert_sha256": "2b62fc17d15511511c6b57042b71915df6c8486ed360e269a7e540d2ef826248",
       "candidate": "vk_qsa_ik_scatter.candidate.json",
       "params": [
         "ik",
@@ -1984,7 +1984,7 @@
       "cubin": "vk_qsa_index_commit.cubin",
       "cubin_sha256": "082772b0f0a2ec9e719c8d8b209d0b88ece940a862f0ef77edc925ead168c034",
       "vkcert": "vk_qsa_index_commit.cubin.vkcert.json",
-      "vkcert_sha256": "564076927c6ca1c4bc3c678395887de3bbb89d9e4d3fb503c92212bbe2384376",
+      "vkcert_sha256": "215f8a92e79a04c69546f471f517b664524063672511dade99d9030552e25e3d",
       "candidate": "vk_qsa_index_commit.candidate.json",
       "params": [
         "sums",
@@ -2043,7 +2043,7 @@
       "cubin": "vk_qsa_index_prefill.cubin",
       "cubin_sha256": "527da13afd0faa2cc54b737dbea6beb90974959686099750770a48653e18244c",
       "vkcert": "vk_qsa_index_prefill.cubin.vkcert.json",
-      "vkcert_sha256": "3ba4a08344145e2a0e2272e6845aa867d7e564baac376c9e80d2760a1870e8eb",
+      "vkcert_sha256": "28aa929db9c4ed76f03bacdb1076d01cc9ba4275e72f90f9e373200ae585d484",
       "candidate": "vk_qsa_index_prefill.candidate.json",
       "params": [
         "index",

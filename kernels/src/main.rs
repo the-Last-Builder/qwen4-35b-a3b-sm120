@@ -458,7 +458,8 @@ fn included(name: &str, op: &str) -> bool {
     }
     match inventory(op) {
         GROUPED => return matches!(name, GROUPED | PAD16 | "manifest.json"),
-        LONGCTX | FUSION | PAD16 => return name == inventory(op),
+        LONGCTX => return name == LONGCTX,
+        FUSION | PAD16 => return name == "manifest.json" || name == inventory(op),
         _ => (),
     }
     if inventory(op) == SMALL_N && name != "manifest.json" {
@@ -486,6 +487,8 @@ fn included(name: &str, op: &str) -> bool {
                 | "ple_gate"
                 | "ple_silu_add"
                 | "qsa_attention_gate"
+                | "gdn_conv_decode"
+                | "gdn_recurrent_decode"
                 | "gdn_output_prefill"
                 | "gdn_recurrent_prefill"
                 | "logits_argmax"
@@ -513,9 +516,8 @@ fn main() -> Result<()> {
         {
             return Err("unified manifests require a full build; use a separate manifest for filtered builds".into());
         }
-        name @ (GROUPED | PAD16 | FUSION | LONGCTX | SMALL_N | PREVIOUS | UNIFIED | "manifest.json" | QSA_VEC_SMEM) => {
-            kernels.retain(|k| included(name, &k.spec.op_name))
-        }
+        name @ (GROUPED | PAD16 | FUSION | LONGCTX | SMALL_N | PREVIOUS | UNIFIED
+        | "manifest.json" | QSA_VEC_SMEM) => kernels.retain(|k| included(name, &k.spec.op_name)),
         "candidates_manifest.json" => kernels.retain(|k| k.variant != "reference"),
         name @ ("wave1_manifest.json" | "wave2a_manifest.json" | "wave2b_manifest.json") => {
             kernels.retain(|k| inventory(&k.spec.op_name) == name)
@@ -1065,7 +1067,7 @@ mod tests {
     }
 
     #[test]
-    fn decode_fusion_inventory_is_certified_and_not_deployed() {
+    fn decode_fusion_inventory_is_certified_and_deployed() {
         let candidates: Vec<_> = kernels()
             .into_iter()
             .filter(|k| included(FUSION, &k.spec.op_name))
@@ -1073,7 +1075,7 @@ mod tests {
         assert_eq!(candidates.len(), 6);
         for k in candidates {
             assert_eq!(inventory(&k.launch.entry), FUSION);
-            assert!(!included("manifest.json", &k.spec.op_name));
+            assert!(included("manifest.json", &k.spec.op_name));
         }
         assert_inventory(FUSION);
     }

@@ -2,7 +2,7 @@
   "op_name": "moe_group_prefix",
   "dims": {
     "chunks": {
-      "max": 2048,
+      "max": 256,
       "min": 1
     }
   },
@@ -30,7 +30,7 @@
         "chunks"
       ],
       "value_range": {
-        "max": 2047.0,
+        "max": 255.0,
         "min": 0.0
       }
     },

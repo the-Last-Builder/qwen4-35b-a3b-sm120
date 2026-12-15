@@ -1,10 +1,10 @@
 # Grouped FP8 expert projections for `sm_120a` prefill
 
-[Candidate manifest](out_sm_120a/grouped_moe_manifest.json) SHA-256: `f5edbdf6e5b8daa74e13f5fa22c08b7b4d750cc1f2c1a6b2a5ec2b1151e87279`.
+[Deployment subset](out_sm_120a/grouped_moe_manifest.json) SHA-256: `98eadb109e91f90ff44a1a8dcde89129be18ce224ddf3b692ce220e8445c9b4b`.
 
-This 14-symbol recipe is for aligned lengths. For **all** prefill lengths from 16 to 32,768 use the [15-symbol padding recipe](PREFILL_PAD16_REPORT.md). Both inventories share the sentinel-safe histogram and sort.
+This 14-symbol recipe is for aligned lengths. For **all** prefill lengths from 16 to 4,096 use the [15-symbol padding recipe](PREFILL_PAD16_REPORT.md). Both inventories share the sentinel-safe histogram and sort.
 
-All **14** symbols passed `verikernel compile` and a separate `verify --solver dual` on the published PTX, launch bindings and specs. All **70** domain results passed (contract, memory, synchronization, functional and numerics; Z3 and CVC5), with **489** obligations and **zero spill bytes**. These are per-kernel proofs under the respective input contracts. Composition requirements and numerical checks are below.
+All **14** symbols passed `verikernel compile` and a separate `verify --solver dual` on the published PTX, launch bindings and specs. All **70** domain results passed (contract, memory, synchronization, functional and numerics; Z3 and CVC5), with **zero spill bytes**. These are per-kernel proofs under the respective input contracts. Composition requirements and numerical checks are below.
 
 The deployment manifest includes this inventory in the `prefill_grouped` program. There is no device timing here. The targets of <12 ms at 1,024 tokens and <45 ms at 4,096 tokens for routed projections across all layers have **not** been measured. Compare the entire sequence, including packing and epilogues, on an allocated RTX PRO 6000 before drawing performance conclusions.
 
@@ -33,9 +33,9 @@ The deployment manifest includes this inventory in the `prefill_grouped` program
 
 ## Binding and dispatch recipe
 
-Use this unpadded recipe only for prefill with `16 <= T <= 32768` and `T % 16 == 0`. Use the padding recipe for other in-range lengths and keep the scalar path for decode. Set `C`, `P` and `R=32P` from **T alone**; `P=512` at 1,024 tokens and `P=1280` at 4,096. No data-dependent launch grid, CPU readback or cross-CTA atomics. The last 256 tiles of capacity allow for per-expert rounding, not a per-expert token cap.
+Use this unpadded recipe only for prefill with `16 <= T <= 4096` and `T % 16 == 0`. The deployed graph uses the padding recipe even for aligned lengths and keeps the direct path for decode. Set `C`, `P` and `R=32P` from **T alone**; `P=512` at 1,024 tokens and `P=1280` at 4,096. No data-dependent launch grid, CPU readback or cross-CTA atomics. The last 256 tiles of capacity allow for per-expert rounding, not a per-expert token cap.
 
-Supply immutable device `u32` iotas `expert_ids[256]`, `chunk_ids[C]`, `slot_ids[128]`, `tile_ids[P]`, `row_ids[32]`, `column_ids[2048]` with value `i` at position `i`. `slot_ids` are **within-chunk positions**, not cache IDs. Supply `ceil_tiles: f32[262145]` with `ceil_tiles[n] = ((n+31)/32) as f32` using integer division for `0..=262144`. Prepare once per batch, not per layer. The full table covers even repeated selections of a single expert. VeriKernel currently cannot lift the integer `shr` in `(count+31)>>5` as a stored value; the verified `Gather` avoids that requirement. The iotas and lookup contents are caller obligations, not inferred from their range annotations.
+Supply immutable device `u32` iotas `expert_ids[256]`, `chunk_ids[C]`, `slot_ids[128]`, `tile_ids[P]`, `row_ids[32]`, `column_ids[2048]` with value `i` at position `i`. `slot_ids` are **within-chunk positions**, not cache IDs. Supply `ceil_tiles: f32[32769]` with `ceil_tiles[n] = ((n+31)/32) as f32` using integer division for `0..=32768`. Prepare once per batch, not per layer. The full table covers even repeated selections of a single expert. VeriKernel currently cannot lift the integer `shr` in `(count+31)>>5` as a stored value; the verified `Gather` avoids that requirement. The iotas and lookup contents are caller obligations, not inferred from their range annotations.
 
 Below are positional calls in dependency order, with the `vk_` prefix omitted. The final `T`, `C`, `P` or `8P` argument is a by-value `u32`; all other arguments are device pointers. Keep the ordinary router, rank weights, shared expert and rank-ordered `moe_merge`. Bind packed FP8 buffers as `FP8E4M3`, not `U32`. Keep inputs and outputs disjoint within each call, except the two explicitly updated buffers in `moe_pack_e4m3`.
 
@@ -59,8 +59,8 @@ moe_unpack_bf16(down, destinations, routed, T)
 ```
 
 - `x: bf16[T,2048]`, `x_q: e4m3[T,2048]`, `x_scale: f32[T,16]`. `experts` and `destinations` are `u32[T,8]` viewed as `[C,128]`. `hist` and `prefix` are `f32[C,256]`. `counts` is `u32[256]`; `sizes`, `offsets` and `ends` are `f32[256]` in units of tiles. `tile_expert_ids: u32[P]`.
-- Reserve the **full certified indexed views** for pack and unpack: `sorted: e4m3[270336,2048]`, `scales: f32[270336,16]`, `down: bf16[270336,2048]`. The package clears the active `R` rows of sorted codes and scales before each scatter and writes all `R` down rows before unpack. Only those rows are addressed. Workspace reuse does not initialize the unused suffix; per-kernel certificates are conditional on their OpSpec input contracts, not a proof of whole-arena initialization. Its three broadcast axes define a dense zero tensor; ptxas eliminates the index loads (zero `LDG` sites). All GEMMs use only the first `R` rows. `routed: bf16[T,8,2048]` is in original rank order.
-- `gate`, `up`, `act`: `bf16[R,512]`. Use separate BF16-rounded gate and up before `B(silu(gate)*up)`. `act_q: e4m3[R,512]`, `act_scale: f32[R,4]`. Four 512-element rows pack exactly into one quantizer row, so use `R/4=8P` (at most 67,584). The two quantizations both use `max(amax(abs(x)),1e-10)/448` and the rounded reciprocal. Two typed `cvt.rn.satfinite.e4m3x2.f32` / `st.global.b16` pairs preserve four packed bytes per lane and finite-store proofs; the `mov.b32`-packed variant lost its numeric envelope. Typed widening and repacking in the scatter preserve finite E4M3 values.
+- Reserve the **full certified indexed views** for pack and unpack: `sorted: e4m3[40960,2048]`, `scales: f32[40960,16]`, `down: bf16[40960,2048]`. The package clears the active `R` rows of sorted codes and scales before each scatter and writes all `R` down rows before unpack. Only those rows are addressed. Workspace reuse does not initialize the unused suffix; per-kernel certificates are conditional on their OpSpec input contracts, not a proof of whole-arena initialization. Its three broadcast axes define a dense zero tensor; ptxas eliminates the index loads (zero `LDG` sites). All GEMMs use only the first `R` rows. `routed: bf16[T,8,2048]` is in original rank order.
+- `gate`, `up`, `act`: `bf16[R,512]`. Use separate BF16-rounded gate and up before `B(silu(gate)*up)`. `act_q: e4m3[R,512]`, `act_scale: f32[R,4]`. Four 512-element rows pack exactly into one quantizer row, so use `R/4=8P` (at most 10,240). The two quantizations both use `max(amax(abs(x)),1e-10)/448` and the rounded reciprocal. Two typed `cvt.rn.satfinite.e4m3x2.f32` / `st.global.b16` pairs preserve four packed bytes per lane and finite-store proofs; the `mov.b32`-packed variant lost its numeric envelope. Typed widening and repacking in the scatter preserve finite E4M3 values.
 - Gate and up each use original row-major `e4m3[256,512,2048]`, `f32[256,4,16]`; down uses `e4m3[256,2048,512]`, `f32[256,16,4]`. The 2D weight ABI flattens only expert and output row. Each `Gather` selects one expert per tile. Every 128 columns, four unscaled `m16n8k32` operations form a fresh FP32 partial per fragment. FMA that partial times `activation_scale[m,b] * weight_scale[e,n/128,b]` into a **different** FP32 running total, then cast the final projection once. No MXFP8 or rescaling of prior blocks.
 
 ### Why the scatter has unique destinations
@@ -77,7 +77,7 @@ This argument depends on the specified tables, bounds and launch ordering. The s
 
 ```sh
 ./script/verify exec bash -ec '
-cd /workspace/models/wt-opt-prefill-pad16/kernels
+cd /workspace/models/qwen4-35b-a3b-sm120/kernels
 export VERIKERNEL=$PWD/target/release/verikernel CARGO_TARGET_DIR=$PWD/target
 cargo build --release --locked --offline
 bin=target/release/qwen4-vk-kernels

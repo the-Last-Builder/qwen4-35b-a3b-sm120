@@ -11,7 +11,7 @@
         "256"
       ],
       "value_range": {
-        "max": 262144.0,
+        "max": 32768.0,
         "min": 0.0
       }
     },
@@ -21,7 +21,7 @@
       "kind": "buffer",
       "name": "ceil_tiles",
       "shape": [
-        "262145"
+        "32769"
       ],
       "value_range": {
         "max": 8192.0,

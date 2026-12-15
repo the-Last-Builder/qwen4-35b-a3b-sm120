@@ -2,7 +2,14 @@ use crate::common::*;
 use serde_json::json;
 
 pub fn kernels() -> Vec<Kernel> {
-    vec![mix(), add(), fused_combine(), norm(false), norm(true), merge_add()]
+    vec![
+        mix(),
+        add(),
+        fused_combine(),
+        norm(false),
+        norm(true),
+        merge_add(),
+    ]
 }
 
 fn mix() -> Kernel {

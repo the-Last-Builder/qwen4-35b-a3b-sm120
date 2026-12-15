@@ -1,7 +1,7 @@
 //! Checked sequence-major packing and the row codes consumed by the certified stages.
 use crate::{
     Qwen4Config,
-    config::{CONTEXT, RuntimeOptions, VOCAB},
+    config::{CONTEXT, HIDDEN, MAX_BATCH_TOKENS, RuntimeOptions, VOCAB},
     ple::SlotHistory,
     state::{KV, SEQUENCE, TOKENS_PER_PAGE},
 };
@@ -24,8 +24,9 @@ const MAX_GROUPS: &str = "max_groups";
 const GROUP_STRIDE: &str = "group_stride";
 const MOE_IDS: &str = "moe_ids";
 const CEIL_TILES: &str = "ceil_tiles";
-const MAX_TILES: u64 = 8448;
-const TILE_COUNTS: u64 = 262145;
+// The longest iota is the column index for clearing a 2048-wide FP8 tile.
+const MOE_ID_COUNT: u64 = HIDDEN;
+const TILE_COUNTS: u64 = MAX_BATCH_TOKENS * 8 + 1;
 const COMPLETED: &str = "completed_groups";
 const PAGES: &str = "page_table";
 const SLOTS: &str = "slot_ids";
@@ -38,7 +39,7 @@ const LOGITS: &str = "logits";
 const SAMPLED: &str = "sampled_tokens";
 const GROUP_CAPACITY: usize = CONTEXT / 4;
 const CHUNK_STRIDE: u32 = 7879;
-const ZERO_ROW: u32 = 32768;
+const ZERO_ROW: u32 = MAX_BATCH_TOKENS as u32;
 const CHUNKS: &str = "gdn_chunks";
 const DEPTHS: &str = "gdn_num_chunks";
 pub const CHUNK: usize = 64;
@@ -140,7 +141,6 @@ pub struct Batch {
     pub lengths: BufId,
     pub queries: BufId,
     pub wy: WyInputs,
-    pub compact: BufId,
     pub tail_indices: BufId,
     pub ple_rows: BufId,
     pub ple: ConvInputs,
@@ -202,7 +202,6 @@ impl Batch {
             lengths: b.input(LENGTHS, U32, [seqs]),
             queries: b.input(QUERIES, U32, [seqs]),
             wy: WyInputs::declare(b, options),
-            compact: b.input("compact_slots", U32, [seqs]),
             tail_indices: b.input("tail_indices", U32, [seqs]),
             ple_rows: b.input("in_ple_rows", U32, [t.clone(), 16.into()]),
             ple: ConvInputs::declare(b, "ple", tokens, seqs, 9),
@@ -233,7 +232,7 @@ impl Batch {
             ),
             split_kv_lens: b.input("split_kv_lens", U32, [s.clone(), QSA_SPLITS.into()]),
             split_active: b.input("split_active", U32, [s.clone(), QSA_SPLITS.into()]),
-            moe_ids: b.input(MOE_IDS, U32, [MAX_TILES]),
+            moe_ids: b.input(MOE_IDS, U32, [MOE_ID_COUNT]),
             ceil_tiles: b.input(CEIL_TILES, F32, [TILE_COUNTS]),
             logits: b.output(LOGITS, F32, [s, VOCAB.into()]),
             sampled: b.output(SAMPLED, U32, [seqs]),
@@ -272,7 +271,6 @@ pub fn bindings() -> ServingBindings {
         "gdn_reset_mask",
         "gdn_source_rows",
         "gdn_rows",
-        "compact_slots",
         "tail_indices",
         "in_ple_rows",
         "active",
@@ -426,10 +424,23 @@ fn convolution(
         codes.resize((2 * depth) as usize, 0);
         codes
     };
+    let mut destinations = chunks();
+    for seg in segments {
+        destinations.extend((0..2 * depth).map(|i| {
+            if seg.slot == 0 {
+                0
+            } else {
+                seg.slot * CHUNK_STRIDE + i
+            }
+        }));
+    }
+    out.set_u32_slice(format!("{prefix}_destinations"), &destinations);
+    if decode {
+        return;
+    }
     let mut sources = chunks();
     let mut tail = chunks();
-    let mut destinations = chunks();
-    let mut taps = Vec::with_capacity(if decode { 0 } else { t as usize * 4 });
+    let mut taps = Vec::with_capacity(t as usize * 4);
     for (i, seg) in segments.iter().enumerate() {
         let compact = (i as u32 + 1) * depth;
         // j is shifted by depth, so negative relative indices do not underflow.
@@ -440,10 +451,8 @@ fn convolution(
                 seg.start + j - depth
             }
         };
-        if !decode {
-            for r in 0..seg.len {
-                taps.extend((0..4).map(|tap| row(r + tap * dilation)));
-            }
+        for r in 0..seg.len {
+            taps.extend((0..4).map(|tap| row(r + tap * dilation)));
         }
         for lag in 0..depth {
             for half in 0..2 {
@@ -453,64 +462,46 @@ fn convolution(
                 } else {
                     0
                 });
-                destinations.push(if seg.slot != 0 { code } else { 0 });
-                let source = if decode {
-                    compact + lag
-                } else {
-                    row(seg.len + lag)
-                };
-                tail.push(source * 2 + half);
+                tail.push(row(seg.len + lag) * 2 + half);
             }
         }
     }
-    for (suffix, values) in [
-        ("sources", sources),
-        ("tail", tail),
-        ("destinations", destinations),
-    ] {
-        out.set_u32_slice(format!("{prefix}_{suffix}"), &values);
-    }
-    if !decode {
-        out.set_u32_slice(format!("{prefix}_taps"), &taps);
-    }
+    out.set_u32_slice(format!("{prefix}_sources"), &sources);
+    out.set_u32_slice(format!("{prefix}_tail"), &tail);
+    out.set_u32_slice(format!("{prefix}_taps"), &taps);
 }
 
 fn recurrent(out: &mut StepInputs, segments: &[Segment<'_>], t: u32, decode: bool) {
-    let mut sources = vec![0; (segments.len() + 1) * 256];
-    let mut destinations = vec![0; sources.len()];
-    let mut indices = Vec::with_capacity(segments.len());
+    let mut destinations = vec![0; (segments.len() + 1) * 256];
     let mut active = Vec::with_capacity(t as usize);
     for (i, seg) in segments.iter().enumerate() {
         active.extend(std::iter::repeat_n(
             f32::from(seg.slot != 0),
             seg.len as usize,
         ));
-        indices.push(if decode {
-            if seg.slot == 0 { 0 } else { i as u32 + 1 }
-        } else if seg.len == 0 {
-            ZERO_ROW
-        } else {
-            seg.start + seg.len - 1
-        });
         if seg.slot != 0 {
             let start = (i + 1) * 256;
             for (c, dst) in destinations[start..start + 256].iter_mut().enumerate() {
                 *dst = seg.slot * CHUNK_STRIDE + c as u32;
             }
-            if seg.base != 0 {
-                sources[start..start + 256].copy_from_slice(&destinations[start..start + 256]);
-            }
         }
     }
-    out.set_u32_slice(
-        if decode {
-            "compact_slots"
-        } else {
-            "tail_indices"
-        },
-        &indices,
-    );
-    out.set_u32_slice("matrix_sources", &sources);
+    if !decode {
+        let mut sources = destinations.clone();
+        let mut indices = Vec::with_capacity(segments.len());
+        for (seg, row) in segments.iter().zip(sources[256..].as_chunks_mut::<256>().0) {
+            if seg.base == 0 {
+                row.fill(0);
+            }
+            indices.push(if seg.len == 0 {
+                ZERO_ROW
+            } else {
+                seg.start + seg.len - 1
+            });
+        }
+        out.set_u32_slice("tail_indices", &indices);
+        out.set_u32_slice("matrix_sources", &sources);
+    }
     out.set_u32_slice("matrix_destinations", &destinations);
     out.set_f32_slice("active", &active);
     convolution(out, segments, t, "ple", 3, false);
@@ -766,7 +757,7 @@ fn grouped_inputs(out: &mut StepInputs) {
     static TABLES: std::sync::OnceLock<(Vec<u32>, Vec<f32>)> = std::sync::OnceLock::new();
     let (ids, ceil_tiles) = TABLES.get_or_init(|| {
         (
-            (0..MAX_TILES as u32).collect(),
+            (0..MOE_ID_COUNT as u32).collect(),
             (0..TILE_COUNTS).map(|n| n.div_ceil(32) as f32).collect(),
         )
     });
@@ -815,7 +806,7 @@ pub fn plan_step(
             batch.tokens.len() as u32,
             config.runtime.max_batch_tokens,
         );
-        if batch.tokens.len().is_multiple_of(16) {
+        if batch.tokens.len() >= 16 {
             grouped_inputs(out);
             PREFILL_GROUPED
         } else {

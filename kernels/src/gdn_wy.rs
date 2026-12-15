@@ -2,7 +2,7 @@ use crate::{common::*, gdn};
 use serde_json::{Value, json};
 
 const C: u32 = 64;
-const CHUNKS: u32 = MAX_TOKENS / C + SLOT_COUNT;
+const CHUNKS: u32 = MAX_BATCH_TOKENS / C + SLOT_COUNT;
 const HALVES: [u32; 6] = [1, 2, 4, 8, 16, 32];
 const FUSED_HALF: u32 = 8;
 
@@ -243,7 +243,7 @@ fn prefix() -> Kernel {
         &mut k,
         "g",
         "f32",
-        &["32769", "32"],
+        &[&(MAX_BATCH_TOKENS + 1).to_string(), "32"],
         "in",
         Some((-2e12, 0.)),
     );
@@ -251,15 +251,20 @@ fn prefix() -> Kernel {
         &mut k,
         "beta",
         "f32",
-        &["32769", "32"],
+        &[&(MAX_BATCH_TOKENS + 1).to_string(), "32"],
         "in",
         Some((0., 1.)),
     );
-    let rows = s.ids(&mut k, "chunk_rows", &["chunks", "64"], MAX_TOKENS + 1);
+    let rows = s.ids(
+        &mut k,
+        "chunk_rows",
+        &["chunks", "64"],
+        MAX_BATCH_TOKENS + 1,
+    );
     let tril = s.buffer(&mut k, "tril", "f32", &["64", "64"], "in", Some((0., 1.)));
     let logs = output(&mut s, &mut k, "prefix", &GATES);
     let b = output(&mut s, &mut k, "beta_chunk", &GATES);
-    let sentinel = s.ids(&mut k, "sentinel", &["1"], MAX_TOKENS + 1);
+    let sentinel = s.ids(&mut k, "sentinel", &["1"], MAX_BATCH_TOKENS + 1);
     let offset = k.const_u32(0);
     let tokens = id_at(&mut k, sentinel, offset);
     s.dim(&mut k, "chunks", 1, CHUNKS);
@@ -307,9 +312,25 @@ fn prefix() -> Kernel {
 
 fn pack() -> Kernel {
     let (mut s, mut k) = OpSpec::new("gdn_wy_pack_chunk");
-    let qk = input(&mut s, &mut k, "qk", &["32769", "32", "128"], 1.01);
-    let qkv = s.bf16(&mut k, "qkv", &["32769", "64", "128"], "in");
-    let rows = s.ids(&mut k, "chunk_rows", &["chunks", "64"], MAX_TOKENS + 1);
+    let qk = input(
+        &mut s,
+        &mut k,
+        "qk",
+        &[&(MAX_BATCH_TOKENS + 1).to_string(), "32", "128"],
+        1.01,
+    );
+    let qkv = s.bf16(
+        &mut k,
+        "qkv",
+        &[&(MAX_BATCH_TOKENS + 1).to_string(), "64", "128"],
+        "in",
+    );
+    let rows = s.ids(
+        &mut k,
+        "chunk_rows",
+        &["chunks", "64"],
+        MAX_BATCH_TOKENS + 1,
+    );
     let logs = s.buffer(&mut k, "prefix", "f32", &GATES, "in", Some((-2e14, 0.)));
     let beta = s.buffer(&mut k, "beta_chunk", "f32", &GATES, "in", Some((0., 1.)));
     let outs = [
@@ -317,7 +338,7 @@ fn pack() -> Kernel {
     ]
     .map(|name| output(&mut s, &mut k, name, &VECTORS));
     let decay = output(&mut s, &mut k, "chunk_decay", &["chunks", "32"]);
-    let sentinel = s.ids(&mut k, "sentinel", &["1"], MAX_TOKENS + 1);
+    let sentinel = s.ids(&mut k, "sentinel", &["1"], MAX_BATCH_TOKENS + 1);
     let offset = k.const_u32(0);
     let tokens = id_at(&mut k, sentinel, offset);
     s.dim(&mut k, "chunks", 1, CHUNKS);
@@ -1008,12 +1029,12 @@ fn unpack() -> Kernel {
     let (mut s, mut k) = OpSpec::new("gdn_wy_unpack_out");
     let o = input(&mut s, &mut k, "o_chunk", &["32", "32", "64", "128"], 1e12);
     let src = s.ids(&mut k, "source_rows", &["valid"], 2048);
-    let dst = s.destinations(&mut k, "rows", &["valid"], MAX_TOKENS, false);
+    let dst = s.destinations(&mut k, "rows", &["valid"], MAX_BATCH_TOKENS, false);
     let packed = s.buffer(
         &mut k,
         "o",
         "f32",
-        &["32768", "32", "128"],
+        &[&MAX_BATCH_TOKENS.to_string(), "32", "128"],
         "in_out",
         Some((-1e12, 1e12)),
     );

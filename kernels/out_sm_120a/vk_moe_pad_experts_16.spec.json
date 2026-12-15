@@ -2,11 +2,11 @@
   "op_name": "moe_pad_experts_16",
   "dims": {
     "chunks": {
-      "max": 2048,
+      "max": 256,
       "min": 1
     },
     "tokens": {
-      "max": 32768,
+      "max": 4096,
       "min": 16
     }
   },

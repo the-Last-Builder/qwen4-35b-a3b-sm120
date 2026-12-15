@@ -1,12 +1,12 @@
 //! Stable, device-only counting sort. Each 128-slot chunk covers 16 tokens.
 //! All *_ids inputs other than routing data are immutable zero-based iotas.
-//! Counts and row offsets are exact integers in FP32 (at most 270336).
+//! Counts and row offsets are exact integers in FP32 (at most 40960).
 use crate::common::*;
 use crate::moe_mma::{MAX_ROWS, MAX_TILES};
 use serde_json::json;
 
-const MAX_CHUNKS: u32 = MAX_TOKENS / 16;
-const MAX_SLOTS: u32 = MAX_TOKENS * 8;
+const MAX_CHUNKS: u32 = MAX_BATCH_TOKENS / 16;
+const MAX_SLOTS: u32 = MAX_BATCH_TOKENS * 8;
 const PAD_EXPERT: u32 = 256;
 
 pub fn kernels() -> Vec<Kernel> {
@@ -39,7 +39,7 @@ fn pad_experts() -> Kernel {
         "out",
         None,
     );
-    let tokens = s.dim(&mut k, "tokens", 16, MAX_TOKENS);
+    let tokens = s.dim(&mut k, "tokens", 16, MAX_BATCH_TOKENS);
     s.dim(&mut k, "chunks", 1, MAX_CHUNKS);
     let chunk = k.ctaid_x();
     let tid = k.tid_x();
@@ -460,7 +460,7 @@ fn pack() -> Kernel {
         "in_out",
         Some((0., 147.)),
     );
-    s.tokens(&mut k);
+    s.dim(&mut k, "tokens", 1, MAX_BATCH_TOKENS);
     let t = k.ctaid_x();
     let rank = k.ctaid_y();
     let tid = k.tid_x();
@@ -515,7 +515,7 @@ fn unpack() -> Kernel {
     let sorted = s.bf16(&mut k, "sorted", &[&MAX_ROWS.to_string(), "2048"], "in");
     let ids = s.ids(&mut k, "destinations", &["tokens", "8"], MAX_ROWS);
     let routed = s.bf16(&mut k, "routed", &["tokens", "8", "2048"], "out");
-    s.tokens(&mut k);
+    s.dim(&mut k, "tokens", 1, MAX_BATCH_TOKENS);
     let t = k.ctaid_x();
     let rank = k.ctaid_y();
     let tid = k.tid_x();
@@ -637,7 +637,7 @@ mod tests {
 
     #[test]
     fn moe_pad_experts_16_preserves_real_routes_and_outputs_for_every_tail() {
-        for tokens in (17..32).chain([458, 513, 1001, 1025, 4095, 4554, 8396, 32767]) {
+        for tokens in (17..32).chain([458, 513, 1001, 1025, 2047, 4058, 4094, 4095]) {
             let ids: Vec<_> = (0..tokens * 8)
                 .map(|i| (i / 8 * 31 + i % 8 * 17) % 256)
                 .collect();

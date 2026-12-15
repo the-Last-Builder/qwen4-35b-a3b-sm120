@@ -16,7 +16,7 @@ const N: u32 = 64;
 const THREADS: u32 = 128;
 const LAYOUT: SwizzleLayout = SwizzleLayout::Xor64B;
 // A partial last tile costs fewer than M rows per nonempty expert.
-pub const MAX_TILES: u32 = MAX_TOKENS * 8 / M + 256;
+pub const MAX_TILES: u32 = MAX_BATCH_TOKENS.div_ceil(16) * 4 + 256;
 pub const MAX_ROWS: u32 = MAX_TILES * M;
 
 fn projection(name: &str, rows: u32, width: u32) -> Kernel {

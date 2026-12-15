@@ -13,7 +13,7 @@
       "kind": "buffer",
       "name": "rows",
       "shape": [
-        "65536",
+        "8192",
         "8192"
       ],
       "value_range": {
@@ -45,7 +45,7 @@
         "4"
       ],
       "value_range": {
-        "max": 65535.0,
+        "max": 8191.0,
         "min": 0.0
       }
     },

@@ -2,7 +2,7 @@
   "op_name": "qsa_ik_scatter",
   "dims": {
     "groups": {
-      "max": 32768,
+      "max": 4096,
       "min": 1
     }
   },
@@ -13,7 +13,7 @@
       "kind": "buffer",
       "name": "ik",
       "shape": [
-        "32768",
+        "4096",
         "128"
       ],
       "value_range": {
@@ -30,7 +30,7 @@
         "groups"
       ],
       "value_range": {
-        "max": 32767.0,
+        "max": 4095.0,
         "min": 0.0
       }
     },

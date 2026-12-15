@@ -2,7 +2,7 @@
   "op_name": "gdn_wy_prefix",
   "dims": {
     "chunks": {
-      "max": 544,
+      "max": 96,
       "min": 1
     }
   },
@@ -13,7 +13,7 @@
       "kind": "buffer",
       "name": "g",
       "shape": [
-        "32769",
+        "4097",
         "32"
       ],
       "value_range": {
@@ -27,7 +27,7 @@
       "kind": "buffer",
       "name": "beta",
       "shape": [
-        "32769",
+        "4097",
         "32"
       ],
       "value_range": {
@@ -45,7 +45,7 @@
         "64"
       ],
       "value_range": {
-        "max": 32768.0,
+        "max": 4096.0,
         "min": 0.0
       }
     },
@@ -94,7 +94,7 @@
         "1"
       ],
       "value_range": {
-        "max": 32768.0,
+        "max": 4096.0,
         "min": 0.0
       }
     },

@@ -1,10 +1,10 @@
 # Qwen4-35B-A3B-FP8 for Makos · sm_120a
 
-Standalone **text-only** model package for one NVIDIA RTX PRO 6000 Blackwell 96 GB. Both profiles select a VeriKernel BF16 GEMV for one to eight projection rows, cuBLASLt for larger projections, and one VeriKernel cubin per custom entry. See [KERNEL_ABI.md](KERNEL_ABI.md) for the 93 required symbols, argument order, launch geometry, state offsets and numerical contract. No vision tower, speculative head, weight conversion, or alternative kernel backend is required.
+Standalone **text-only** model package for one NVIDIA RTX PRO 6000 Blackwell 96 GB. Both profiles select a VeriKernel BF16 GEMV for one to eight projection rows, cuBLASLt for larger projections, and one VeriKernel cubin per custom entry. See [KERNEL_ABI.md](KERNEL_ABI.md) for the 98 required symbols, argument order, launch geometry, state offsets and numerical contract. No vision tower, speculative head, weight conversion, or alternative kernel backend is required.
 
 **An offline CPU pass is not a deployment certificate.** A complete `kernels/out_sm_120a/manifest.json` plus matching artifacts is required for CLI execution, including weightless `verify`. `--help` and argument errors are handled first. The CPU test harness alone can construct a graph with zero SHA-256s when the manifest is absent. A present but incomplete or invalid manifest always fails. Set `MAKOS_REQUIRE_VK_CERTS=1` to prohibit the offline path.
 
-The [deployment manifest](kernels/out_sm_120a/manifest.json) includes a parallel 256-to-8 router, four fixed-width bitonic group selectors and matching page gathers, full-context fallbacks, 16-way split decode attention, all 18 C=64 WY stages, direct FP8 projections and the [14 grouped prefill kernels](kernels/GROUPED_MOE_MMA_REPORT.md). The static weight scales cover 128×128 tiles; both the expert input and the post-SwiGLU activation use dynamic 1×128 E4M3 scaling. Intermediate rounding follows the checkpoint execution conventions, not a guarantee that another inference engine will return bit-identical logits.
+The [deployment manifest](kernels/out_sm_120a/manifest.json) includes a parallel 256-to-8 router, four fixed-width bitonic group selectors and matching page gathers, full-context fallbacks, [shared-memory GQA and 16-way split decode attention](kernels/QSA_VEC_SMEM_REPORT.md), [direct-state GDN and decode fusions](kernels/DECODE_FUSION_REPORT.md), all 18 C=64 WY stages, direct FP8 projections and the [15 grouped prefill kernels](kernels/PREFILL_PAD16_REPORT.md). The [hierarchical Top-512 kernels](kernels/LONGCTX_TOPK_REPORT.md) remain separate candidates, not part of the execution graph. The static weight scales cover 128×128 tiles; both the expert input and the post-SwiGLU activation use dynamic 1×128 E4M3 scaling. Intermediate rounding follows the checkpoint execution conventions, not a guarantee that another inference engine will return bit-identical logits.
 
 ## Package map
 
@@ -20,13 +20,13 @@ The [deployment manifest](kernels/out_sm_120a/manifest.json) includes a parallel
 | `src/main.rs` | Makos CLI, `TextFrontend` as the tokenizer, runtime bundle and HTTP/SSE serving with trace support. |
 | `tests/cpu_gate.rs` | Verify the graph and roles, profile resolution, `when` tiling, mixed batches, exact-boundary cache reuse, checkpoint metadata and the artifact policy. |
 
-The graph declares 51 inputs, two outputs and two state arenas. Each program stages only its own inputs and returns one FP32 logits row and one greedy token per sequence. All calls use lane zero. Counts include inactive WY guards.
+The graph declares 50 inputs, two outputs and two state arenas. Each program stages only its own inputs and returns one FP32 logits row and one greedy token per sequence. All calls use lane zero. Counts include inactive WY guards.
 
 | Program | Dispatch | Active inputs | Calls at 2,048 / 4,096 token limits |
 |---|---|---:|---:|
-| `decode` | Every query has length one; graph capture, recurrent GDN and split QSA | 33 | 1,731 / 1,731 |
-| `prefill_grouped` | Otherwise, packed token count is a multiple of 16; eager WY and grouped FP8 MMA | 47 | 6,385 / 10,225 |
-| `prefill` | Other packed or mixed queries; eager WY and the same direct FP8 projections as decode | 45 | 5,945 / 9,785 |
+| `decode` | Every query has length one; graph capture, direct GDN and split QSA | 29 | 1,501 / 1,501 |
+| `prefill_grouped` | Otherwise, 16–4,096 tokens; eager WY and sentinel-padded grouped FP8 MMA | 47 | 6,425 / 10,265 |
+| `prefill` | Other packed or mixed queries below 16 tokens; eager WY and the same direct FP8 projections as decode | 45 | 5,945 / 9,785 |
 
 `plan_step` checks token IDs, positions, sequence packing, slots and writable page ownership before computing PLE rows, convolution taps, matrix chunk codes, compressed-key group and tail indices, causal attention lengths and ranks. Invalid batches return an unbound `invalid_batch` dispatch with empty inputs. Text uses zero RoPE deltas: the CPU reduces angles in FP64, then two `vk_rope_trig_eval` launches generate per-step FP32 trig tables shared across QSA layers. PLE reuses the certified four-tap convolution with dilation-three indices instead of copying nine history rows per token.
 
@@ -51,7 +51,10 @@ To rebuild the complete deployment inventory using the pinned VeriKernel CLI, ve
 
 ```sh
 ./script/verify exec bash -ec '
-cd models/qwen4-35b-a3b-sm120/kernels
+cd /workspace/models/qwen4-35b-a3b-sm120/kernels
+export VERIKERNEL=$PWD/target/release/verikernel CARGO_TARGET_DIR=$PWD/target
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
 cargo build --release --offline --locked
 bin=target/release/qwen4-vk-kernels
 $bin build --out out_sm_120a --manifest-out manifest.json
@@ -66,7 +69,7 @@ The native compiler issues a sidecar only after all five domains pass. Its schem
 
 ## Capacity and serving
 
-The checkpoint headers account for **54.34 GiB** of text weights (19.07 GiB n-gram table, 35.27 GiB other tensors). The required 49,152 pages of 32 tokens occupy 30.94 GiB; 32 recurrent slots occupy 1.92 GiB. With workspace reuse enabled, layer-local WY, QSA and grouped expert views share an arena: **5,501,398,016 bytes** at defaults and **6,416,606,208 bytes** at 4,096 tokens, 31 sequences and 16,384 positions. The corresponding weights + state + workspace totals are 92.33 and 93.18 GiB, excluding I/O, CUDA libraries, graph capture and allocator overhead. Recheck the `verify` workspace report for other limits; the score workspace scales as `4*tokens*max_groups` bytes.
+The checkpoint headers account for **54.34 GiB** of text weights (19.07 GiB n-gram table, 35.27 GiB other tensors). The required 49,152 pages of 32 tokens occupy 30.94 GiB; 32 recurrent slots occupy 1.92 GiB. With workspace reuse enabled, layer-local convolution, WY, QSA and expert buffers share an arena. The CPU planner reports **2,907,229,184 bytes** at defaults and **1,829,159,936 bytes** (1.704 GiB) at 4,096 tokens, 31 sequences and 16,384 positions, down from 6,416,606,208 bytes at the latter limits. At those serving limits, weights + state + workspace total **95,464,762,626 bytes** (88.908 GiB), leaving **6.692 GiB** out of a nominal 95.6 GiB for I/O, CUDA libraries, graph capture and allocator overhead. This is a capacity estimate, not a measured GPU peak or a guarantee that all 24 graphs fit. Recheck the `verify` workspace report for other limits; the score workspace scales as `4*tokens*max_groups` bytes.
 
 QSA rounds the score stride up to a power of two between 512 and the configured group capacity. The page gather uses a certified stride of 512, 1024, 2048, 4096 or 262144. Its `group_rows` input costs 64 KiB at 2,048 positions and 512 KiB at 16,384 positions, instead of 32 MiB. A single request is limited to 1,048,576 positions and must also fit the available pool. Changing physical state capacities requires new certified views, not just an environment override. No device probe runs in package construction.
 
@@ -75,7 +78,7 @@ QSA rounds the score stride up to a power of two between 512 and the configured 
 | `MAKOS_MODEL_DIR` | `/models/Qwen4-35B-A3B-FP8` | HF checkpoint; use its `tokenizer.json` or `tokenizer-compat/` automatically. |
 | `QWEN4_PLE_ON_HOST` | `false` | `true` or `1` maps the table through pinned host memory instead of keeping it on GPU. This saves VRAM at the cost of PCIe traffic. |
 | `MAKOS_MAX_MODEL_LEN` | `1048576` | Serving context limit. Caps the page-table stride and score workspace, not the physical state arenas. |
-| `MAKOS_MAX_BATCH_TOKENS` | `2048` | Packed token limit, at most 32,768. |
+| `MAKOS_MAX_BATCH_TOKENS` | `2048` | Packed token limit, at most 4,096. |
 | `MAKOS_MAX_BATCH_SEQS` | `16` | Active sequence limit, at most 31 and no more than the token limit. |
 | `MAKOS_KV_POOL_PAGES` | `49152` | Fixed certified count of paged KV and compressed indexer K frames. |
 | `MAKOS_PER_SEQ_SLOTS` | `32` | Fixed certified slot count, including reserved slot zero. |
@@ -84,7 +87,7 @@ QSA rounds the score stride up to a power of two between 512 and the configured 
 In the package directory inside an **allocated** single-GPU container, after the deployment gate:
 
 ```sh
-export MAKOS_MAX_MODEL_LEN=16384 MAKOS_MAX_BATCH_TOKENS=4096 QWEN4_PLE_ON_HOST=0
+export MAKOS_MAX_MODEL_LEN=16384 MAKOS_MAX_BATCH_TOKENS=4096 MAKOS_MAX_BATCH_SEQS=31 QWEN4_PLE_ON_HOST=0
 cargo run --release --bin makos -- run --profile profiles/reference_sm120a.toml --prompt 'Hello' --max-tokens 16
 cargo run --release --bin makos -- serve --profile profiles/reference_sm120a.toml --host 127.0.0.1 --port 8080 --trace-dir /tmp/qwen4-traces
 ```

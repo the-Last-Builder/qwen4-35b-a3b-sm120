@@ -11,17 +11,17 @@ pub fn kernels() -> Vec<Kernel> {
     kernels
 }
 
-// Row MAX_TOKENS is a virtual zero row, not an allocation or a readable address.
+// Row MAX_BATCH_TOKENS is a virtual zero row, not an allocation or a readable address.
 fn gather_tail() -> Kernel {
     let (mut s, mut k) = OpSpec::new("gather_tail_masked");
-    let x = s.bf16(&mut k, "x", &["32768", "2048"], "in");
-    let indices = s.ids(&mut k, "tail_indices", &["seqs"], MAX_TOKENS + 1);
+    let x = s.bf16(&mut k, "x", &[&MAX_BATCH_TOKENS.to_string(), "2048"], "in");
+    let indices = s.ids(&mut k, "tail_indices", &["seqs"], MAX_BATCH_TOKENS + 1);
     let tail = s.bf16(&mut k, "tail", &["seqs", "2048"], "out");
-    s.dim(&mut k, "seqs", 1, MAX_TOKENS);
+    s.dim(&mut k, "seqs", 1, MAX_BATCH_TOKENS);
     let seq = k.ctaid_x();
     let tid = k.tid_x();
     let index = id_at(&mut k, indices, seq);
-    let valid = k.setp_lt_u32_imm(index, MAX_TOKENS);
+    let valid = k.setp_lt_u32_imm(index, MAX_BATCH_TOKENS);
     let values = std::array::from_fn(|_| k.const_f32(0.));
     k.if_then(valid, |k| {
         let src = k.global_addr_2d(x, index, 4096, tid, 16);
@@ -796,8 +796,8 @@ mod tests {
         let k = gather_tail();
         let x = &k.spec.params[0];
         let indices = &k.spec.params[1];
-        assert_eq!(x["shape"], json!(["32768", "2048"]));
-        assert_eq!(indices["value_range"]["max"], f64::from(MAX_TOKENS));
+        assert_eq!(x["shape"], json!(["4096", "2048"]));
+        assert_eq!(indices["value_range"]["max"], f64::from(MAX_BATCH_TOKENS));
         assert!(
             k.spec
                 .math

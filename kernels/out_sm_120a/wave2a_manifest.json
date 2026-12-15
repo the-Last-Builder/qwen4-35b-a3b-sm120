@@ -8,7 +8,7 @@
       "cubin": "vk_gdn_conv_commit.cubin",
       "cubin_sha256": "ca73eb59f0bc90fade8a7550c337fb96263a0a853562333083d3d4097ceb873e",
       "vkcert": "vk_gdn_conv_commit.cubin.vkcert.json",
-      "vkcert_sha256": "10bde4c81ff6827e82abed2086fe7c13db5ad4c050d828a65460c9343d428f61",
+      "vkcert_sha256": "044c57e5eac8d2e2b89715e9a3bbfda04da05c101c03eafc8e605d7662a186c5",
       "candidate": "vk_gdn_conv_commit.candidate.json",
       "params": [
         "rows",
@@ -97,7 +97,7 @@
       "cubin": "vk_gdn_conv_prefill.cubin",
       "cubin_sha256": "24fe5af1d3400fc5bac31a6beffcae6ac168eb26bac5c9da8abbd59b859fa3ca",
       "vkcert": "vk_gdn_conv_prefill.cubin.vkcert.json",
-      "vkcert_sha256": "94130890833901e34fe89b5ef6ba89eeb47f4d0eae0fa7194273f7354d813df7",
+      "vkcert_sha256": "7ec140d2b18b029f92de2f1e3c940f7123025167f859ffceb40660fa5f0e7343",
       "candidate": "vk_gdn_conv_prefill.candidate.json",
       "params": [
         "rows",
@@ -514,7 +514,7 @@
       "cubin": "vk_qsa_ik_scatter.cubin",
       "cubin_sha256": "5dc77b5ae6fbec9d166f867584bd993ace7294d9d13bb6ab0c0bab506e9b6b4e",
       "vkcert": "vk_qsa_ik_scatter.cubin.vkcert.json",
-      "vkcert_sha256": "242e5ccc0f16b8bbee9f8dfdcc29a70fb8ff5ca495d674a29557836c162b93b0",
+      "vkcert_sha256": "2b62fc17d15511511c6b57042b71915df6c8486ed360e269a7e540d2ef826248",
       "candidate": "vk_qsa_ik_scatter.candidate.json",
       "params": [
         "ik",
@@ -543,7 +543,7 @@
       "cubin": "vk_qsa_index_commit.cubin",
       "cubin_sha256": "082772b0f0a2ec9e719c8d8b209d0b88ece940a862f0ef77edc925ead168c034",
       "vkcert": "vk_qsa_index_commit.cubin.vkcert.json",
-      "vkcert_sha256": "564076927c6ca1c4bc3c678395887de3bbb89d9e4d3fb503c92212bbe2384376",
+      "vkcert_sha256": "215f8a92e79a04c69546f471f517b664524063672511dade99d9030552e25e3d",
       "candidate": "vk_qsa_index_commit.candidate.json",
       "params": [
         "sums",
@@ -602,7 +602,7 @@
       "cubin": "vk_qsa_index_prefill.cubin",
       "cubin_sha256": "527da13afd0faa2cc54b737dbea6beb90974959686099750770a48653e18244c",
       "vkcert": "vk_qsa_index_prefill.cubin.vkcert.json",
-      "vkcert_sha256": "3ba4a08344145e2a0e2272e6845aa867d7e564baac376c9e80d2760a1870e8eb",
+      "vkcert_sha256": "28aa929db9c4ed76f03bacdb1076d01cc9ba4275e72f90f9e373200ae585d484",
       "candidate": "vk_qsa_index_prefill.candidate.json",
       "params": [
         "index",

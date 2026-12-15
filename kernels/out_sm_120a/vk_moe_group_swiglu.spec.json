@@ -2,7 +2,7 @@
   "op_name": "moe_group_swiglu",
   "dims": {
     "tiles": {
-      "max": 8448,
+      "max": 1280,
       "min": 1
     }
   },

@@ -2,7 +2,7 @@
   "op_name": "gather_tail_masked",
   "dims": {
     "seqs": {
-      "max": 32768,
+      "max": 4096,
       "min": 1
     }
   },
@@ -13,7 +13,7 @@
       "kind": "buffer",
       "name": "x",
       "shape": [
-        "32768",
+        "4096",
         "2048"
       ],
       "value_range": {
@@ -30,7 +30,7 @@
         "seqs"
       ],
       "value_range": {
-        "max": 32768.0,
+        "max": 4096.0,
         "min": 0.0
       }
     },

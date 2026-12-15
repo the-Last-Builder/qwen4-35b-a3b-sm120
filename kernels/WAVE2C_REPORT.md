@@ -1,5 +1,7 @@
 # Certified kernel inventory · sm_120a
 
+> **Historical report.** The figures and signatures below describe the original build. Use the [deployed ABI](../KERNEL_ABI.md) for current indexed capacities, sentinel rows and launch bindings.
+
 [Unified manifest](out_sm_120a/wave2c_manifest.json) · SHA-256 `77e02c504a5210fde03ee2de5025c6d3e7fc63db4c2fd44f067cc8e6e4a7bad3`
 
 **63 unique symbols, zero spill bytes.** Every entry passed `verikernel compile` and an independent `verify --solver dual` on the published files. All 315 domain results (contract, memory, sync, functional, numerics) were PASS with Z3 and CVC5; the verification reports counted 2,304 obligations. Two full builds produced identical manifests. The 26, 25 and 5 entries of the three prior subsets are all included, plus seven new symbols. The 25-entry subset was refreshed for four RoPE ABIs and four GDN implementations. This inventory includes staged kernels and alternative implementations; it is not a list of mandatory launches or a claim of full-model verification. `manifest.json` is reserved for the subsequent inventory including the GDN chunk kernel, which is not present here.

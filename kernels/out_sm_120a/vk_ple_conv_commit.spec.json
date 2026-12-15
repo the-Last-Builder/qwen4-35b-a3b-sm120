@@ -13,7 +13,7 @@
       "kind": "buffer",
       "name": "rows",
       "shape": [
-        "131072",
+        "16384",
         "4096"
       ],
       "value_range": {
@@ -30,7 +30,7 @@
         "chunks"
       ],
       "value_range": {
-        "max": 131071.0,
+        "max": 16383.0,
         "min": 0.0
       }
     },

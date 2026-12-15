@@ -16,12 +16,12 @@ All seven entries in [gemv_smalln_manifest.json](out_sm_120a/gemv_smalln_manifes
 
 Each `Linear` weight fixes `[n,k]` at graph construction. A Makos launch stores **one** inclusive `when` range; chaining two calls replaces the first. `Ops` therefore selects the GEMV by static shape and reserves `when` for `m`. The native ABI is `(x, w, out, n, m)`, where `m` is the packed row count (sequence count at the LM head).
 
-| K | `when(m, 1, 8)`, N ≤ 1024 | `when(m, 1, 8)`, N > 1024 | `when(m, 9, 32768)` |
+| K | `when(m, 1, 8)`, N ≤ 1024 | `when(m, 1, 8)`, N > 1024 | `when(m, 9, 4096)` |
 |---|---|---|---|
 | 256, 512, 2048 | One weight row per CTA | Eight weight rows per CTA | cuBLASLt `X Wᵀ` |
 | 4096, 8192 | One weight row per CTA | One weight row per CTA | cuBLASLt `X Wᵀ` |
 
-The [deployment manifest](out_sm_120a/manifest.json) contains 93 reachable entries. K=256 occurs only with N=8192 and K=512 only with N=2048, so their `_1r` cubins are certified candidates, not unused graph ops. The package tests cover N=1024/1025 for all K, both sides of the M split, and every one of the 645 dense calls in each program against the actual weight buffer. At K=2048 the checkpoint has 250 small-N and 73 large-N calls per program, including the vocabulary head in the latter.
+The [deployment manifest](out_sm_120a/manifest.json) contains 98 reachable entries. K=256 occurs only with N=8192 and K=512 only with N=2048, so their `_1r` cubins are certified candidates, not unused graph ops. The package tests cover N=1024/1025 for all K, both sides of the M split, and every one of the 645 dense calls in each program against the actual weight buffer. At K=2048 the checkpoint has 250 small-N and 73 large-N calls per program, including the vocabulary head in the latter.
 
 ## What changes on device
 
@@ -44,7 +44,7 @@ From the shared checkout root, using the worktree-local verifier:
 
 ```sh
 ./script/verify exec bash -ec '
-cd /workspace/models/wt-opt-gemv-smalln/kernels
+cd /workspace/models/qwen4-35b-a3b-sm120/kernels
 export VERIKERNEL=$PWD/target/release/verikernel
 cargo build --release --offline --locked
 bin=target/release/qwen4-vk-kernels
@@ -56,11 +56,11 @@ for f in out_sm_120a/vk_decode_gemv*.cubin out_sm_120a/vk_hc_{add,mix}.cubin; do
 done
 cargo test --offline --locked'
 ./script/dev exec bash -ec '
-cd /workspace/models/wt-opt-gemv-smalln
+cd /workspace/models/qwen4-35b-a3b-sm120
 export MAKOS_REQUIRE_VK_CERTS=1
 cargo test --lib
 cargo test --test cpu_gate'
-just audit package models/wt-opt-gemv-smalln
+just audit package models/qwen4-35b-a3b-sm120
 ```
 
 These checks are CPU-only. GPU parity and a new CUPTI profile are still needed to measure the tiny-N calls, compare K=4096 implementations, and assess `decode_b1_ctx512` and `prefill_q4096` latency.
