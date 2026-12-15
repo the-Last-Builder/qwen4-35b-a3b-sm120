@@ -1,0 +1,198 @@
+use crate::common::*;
+use serde_json::json;
+
+pub fn kernels() -> Vec<Kernel> {
+    vec![quantize(), reduce(), merge()]
+}
+
+// Dynamic per-token, per-K-block scaling, not MXFP8. The downstream
+// activation workspace holds the rounded E4M3 values widened to BF16.
+fn quantize() -> Kernel {
+    let (mut s, mut k) = OpSpec::new("moe_fp8_quant_act_bf16");
+    let shape = ["tokens", "16", "128"];
+    let x = s.buffer(&mut k, "x", "bf16", &shape, "in", Some((-65536., 65536.)));
+    let q = s.bf16(&mut k, "x_q", &shape, "out");
+    let scales = s.buffer(
+        &mut k,
+        "x_scale",
+        "f32",
+        &["tokens", "16", "1"],
+        "out",
+        None,
+    );
+    s.tokens(&mut k);
+    let token = k.ctaid_x();
+    let block = k.ctaid_y();
+    let lane = k.laneid();
+    let row = k.mad_lo_u32_imm(token, 16, block);
+    let col = k.mul_lo_u32_imm(lane, 4);
+    let start = k.mad_lo_u32_imm(row, 128, col);
+    let indices = [0, 1, 2, 3].map(|offset| k.add_u32_imm(start, offset));
+    let vals = indices.map(|i| load(&mut k, x, i));
+    let mut amax = k.abs_f32(vals[0]);
+    for &v in &vals[1..] {
+        let a = k.abs_f32(v);
+        amax = k.max_f32(amax, a);
+    }
+    for d in [16, 8, 4, 2, 1] {
+        let peer = k.shfl_bfly_f32(amax, d);
+        amax = k.max_f32(amax, peer);
+    }
+    let eps = k.const_f32(1e-10);
+    let limit = k.const_f32(448.);
+    let clamped = k.max_f32(amax, eps);
+    let scale = k.div_rn_f32(clamped, limit);
+    let inv = k.rcp_rn_f32(scale);
+    for i in [0, 2] {
+        let lo = k.mul_f32(vals[i], inv);
+        let hi = k.mul_f32(vals[i + 1], inv);
+        let (a, b) = k.round_e4m3x2_f32(hi, lo);
+        store(&mut k, q, indices[i], a);
+        store(&mut k, q, indices[i + 1], b);
+    }
+    let leader = k.setp_eq_u32_imm(lane, 0);
+    k.if_then(leader, |k| {
+        let p = k.global_addr_1d(scales, row, 4);
+        k.st_global_f32(p, scale);
+    });
+    // Factor max over 128 columns into max over 32 groups of four.
+    s.math = vec![
+        reshape("groups", "x", &["tokens", "16", "32", "4"]),
+        pw("magnitudes", "abs", &["groups"]),
+    ];
+    for j in 0..4 {
+        s.math.push(json!({"op":"slice","input":"magnitudes","out":format!("m{j}"),"axis":3,"start":j.to_string(),"end":(j+1).to_string()}));
+    }
+    s.math.extend([
+        pw("max01", "max", &["m0", "m1"]),
+        pw("max012", "max", &["max01", "m2"]),
+        pw("local", "max", &["max012", "m3"]),
+        json!({"op":"reduce","kind":"max","input":"local","out":"amax","axis":2}),
+        constant("clamped", "max", "amax", f64::from(1e-10f32)),
+        constant("scale", "div", "clamped", 448.),
+        pw("x_scale", "cast_f32", &["scale"]),
+        pw("scaled", "div", &["x", "scale"]),
+        pw("x_q", "cast_bf16", &["scaled"]),
+    ]);
+    s.finish(k, "stage", ["tokens", "16", "1"], 32)
+}
+
+fn reduce() -> Kernel {
+    let (mut s, mut k) = OpSpec::new("moe_fp8_reduce_topk_bf16");
+    let ids = s.buffer(
+        &mut k,
+        "ids",
+        "u32",
+        &["tokens", "8"],
+        "in",
+        Some((0., 255.)),
+    );
+    let w = s.buffer(&mut k, "wts", "f32", &["tokens", "8"], "in", Some((0., 1.)));
+    let partial = s.buffer(
+        &mut k,
+        "partial",
+        "bf16",
+        &["tokens", "8", "2048"],
+        "in",
+        Some((-65536., 65536.)),
+    );
+    let out = s.bf16(&mut k, "out", &["tokens", "2048"], "out");
+    s.tokens(&mut k);
+    let start = s.dim(&mut k, "exp_start", 0, 255);
+    let count = s.dim(&mut k, "exp_count", 1, 256);
+    let start = k.cvt_rn_f32_u32(start);
+    let count = k.cvt_rn_f32_u32(count);
+    let end = k.add_f32(start, count);
+    let zero = k.const_f32(0.);
+    let one = k.const_f32(1.);
+    let token = k.ctaid_x();
+    let tile = k.ctaid_y();
+    let tid = k.tid_x();
+    let col = k.mad_lo_u32_imm(tile, 256, tid);
+    let mut sum = k.const_f32(0.);
+    for slot in 0..8 {
+        let rank = k.const_u32(slot);
+        let idx = k.mad_lo_u32_imm(token, 8, rank);
+        let id_addr = k.global_addr_1d(ids, idx, 4);
+        let id = k.ld_global_u32(id_addr);
+        let id = k.cvt_rn_f32_u32(id);
+        let lower = k.setp_ge_f32(id, start);
+        let upper = k.setp_lt_f32(id, end);
+        let a = k.selp_f32(one, zero, lower);
+        let b = k.selp_f32(one, zero, upper);
+        let mask = k.mul_f32(a, b);
+        let valid = k.setp_ne_f32(mask, zero);
+        let p = k.global_addr_2d(partial, idx, 4096, col, 2);
+        let raw = k.ld_global_bf16_as_f32(p);
+        // A non-local slot is stale. Select zero before the FMA, never multiply by a mask.
+        let value = k.selp_f32(raw, zero, valid);
+        let addr = k.global_addr_1d(w, idx, 4);
+        let wt = k.ld_global_f32(addr);
+        sum = k.fma_f32(wt, value, sum);
+    }
+    let dst = k.global_addr_2d(out, token, 4096, col, 2);
+    k.st_global_f32_as_bf16(dst, sum);
+    s.math = vec![
+        pw("end", "add", &["exp_start", "exp_count"]),
+        pw("ge", "cmp_le", &["exp_start", "ids"]),
+        pw("lt", "cmp_lt", &["ids", "end"]),
+        pw("owned", "mul", &["ge", "lt"]),
+        reshape("mask", "owned", &["tokens", "8", "1"]),
+        reshape("w", "wts", &["tokens", "8", "1"]),
+        json!({"op":"pointwise","out":"local","func":"where","inputs":["mask","partial"],"const_f64":0.}),
+        pw("product", "mul", &["w", "local"]),
+        json!({"op":"reduce","kind":"sum","input":"product","out":"total","axis":1}),
+        pw("out", "cast_bf16", &["total"]),
+    ];
+    s.finish(k, "stage", ["tokens", "8", "1"], 256)
+}
+
+fn merge() -> Kernel {
+    let (mut s, mut k) = OpSpec::new("moe_merge");
+    let shape = ["tokens", "8", "256"];
+    let routed = s.bf16(&mut k, "routed", &["tokens", "8", "8", "256"], "in");
+    let weights = s.buffer(
+        &mut k,
+        "weights",
+        "bf16",
+        &["tokens", "8", "1", "1"],
+        "in",
+        Some((0., 1.)),
+    );
+    let shared = s.bf16(&mut k, "shared", &shape, "in");
+    let sg = s.bf16(&mut k, "shared_gate", &["tokens", "1", "1"], "in");
+    let y = s.bf16(&mut k, "y", &["8*tokens", "256"], "out");
+    s.tokens(&mut k);
+    let block = k.ctaid_x();
+    let token = k.shr_u32_imm(block, 3);
+    let tile = k.and_b32_imm(block, 7);
+    let tid = k.tid_x();
+    let col = k.mad_lo_u32_imm(tile, 256, tid);
+    let mut sum = k.const_f32(0.);
+    for slot in 0..8 {
+        let rank = k.const_u32(slot);
+        let idx = k.mad_lo_u32_imm(token, 8, rank);
+        let wt = load(&mut k, weights, idx);
+        let addr = k.global_addr_2d(routed, idx, 4096, col, 2);
+        let v = k.ld_global_bf16_as_f32(addr);
+        sum = k.fma_f32(wt, v, sum);
+    }
+    let total = round_bf16(&mut k, sum);
+    let pre = load(&mut k, sg, token);
+    let g = sigmoid(&mut k, pre);
+    let i = k.mad_lo_u32_imm(block, 256, tid);
+    let v = load(&mut k, shared, i);
+    let result = k.fma_f32(g, v, total);
+    store(&mut k, y, i, result);
+    s.math = vec![
+        pw("product", "mul", &["weights", "routed"]),
+        json!({"op":"reduce","kind":"sum","input":"product","out":"total","axis":1}),
+        pw("rounded", "cast_bf16", &["total"]),
+        pw("gate", "sigmoid", &["shared_gate"]),
+        pw("contribution", "mul", &["gate", "shared"]),
+        pw("sum", "add", &["rounded", "contribution"]),
+        pw("result", "cast_bf16", &["sum"]),
+        reshape("y", "result", &["8*tokens", "256"]),
+    ];
+    s.reference(k, "8*tokens")
+}

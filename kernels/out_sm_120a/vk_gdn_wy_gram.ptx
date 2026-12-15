@@ -1,0 +1,55 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_gdn_wy_gram(.param .u64 q_chunk, .param .u64 k_chunk, .param .u64 kk, .param .u64 qk, .param .u32 chunks)
+{
+    .reg .pred %p<1>;
+    .reg .b32 %r<9>;
+    .reg .b64 %rd<20>;
+    .reg .f32 %f<5>;
+    ld.param.u64 %rd0, [q_chunk];
+    ld.param.u64 %rd1, [k_chunk];
+    ld.param.u64 %rd2, [kk];
+    ld.param.u64 %rd3, [qk];
+    ld.param.u32 %r0, [chunks];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %ctaid.y;
+    mov.u32 %r3, %tid.x;
+    mad.lo.u32 %r4, %r1, 64, %r2;
+    mad.lo.u32 %r5, %r1, 64, %r3;
+    mul.wide.u32 %rd4, %r4, 512;
+    add.u64 %rd5, %rd1, %rd4;
+    mul.wide.u32 %rd6, %r4, 512;
+    add.u64 %rd7, %rd0, %rd6;
+    mul.wide.u32 %rd8, %r5, 512;
+    add.u64 %rd9, %rd1, %rd8;
+    mov.f32 %f0, 0f00000000;
+    mov.f32 %f1, 0f00000000;
+    mov.u32 %r6, 0;
+    mov.u32 %r7, 128;
+L_LOOP_0:
+    setp.lt.u32 %p0, %r6, %r7;
+    @!%p0 bra L_EXIT_1;
+    mul.wide.u32 %rd10, %r6, 4;
+    add.u64 %rd11, %rd5, %rd10;
+    ld.global.f32 %f2, [%rd11];
+    mul.wide.u32 %rd12, %r6, 4;
+    add.u64 %rd13, %rd7, %rd12;
+    ld.global.f32 %f3, [%rd13];
+    mul.wide.u32 %rd14, %r6, 4;
+    add.u64 %rd15, %rd9, %rd14;
+    ld.global.f32 %f4, [%rd15];
+    fma.rn.f32 %f0, %f2, %f4, %f0;
+    fma.rn.f32 %f1, %f3, %f4, %f1;
+    add.u32 %r6, %r6, 1;
+    bra L_LOOP_0;
+L_EXIT_1:
+    mad.lo.u32 %r8, %r4, 64, %r3;
+    mul.wide.u32 %rd16, %r8, 4;
+    add.u64 %rd17, %rd2, %rd16;
+    st.global.f32 [%rd17], %f0;
+    mul.wide.u32 %rd18, %r8, 4;
+    add.u64 %rd19, %rd3, %rd18;
+    st.global.f32 [%rd19], %f1;
+    ret;
+}

@@ -1,0 +1,292 @@
+{
+  "op_name": "qsa_index_score",
+  "dims": {
+    "max_groups": {
+      "max": 262144,
+      "min": 512
+    },
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "iq",
+      "shape": [
+        "tokens",
+        "1",
+        "4",
+        "128"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "positions",
+      "shape": [
+        "tokens",
+        "1"
+      ],
+      "value_range": {
+        "max": 1048575.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "token_seq_indices",
+      "shape": [
+        "tokens"
+      ],
+      "value_range": {
+        "max": 31.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "i_rows",
+      "shape": [
+        "32",
+        "max_groups"
+      ],
+      "value_range": {
+        "max": 129758647.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "plane",
+      "shape": [
+        "129758648",
+        "128"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "ranks",
+      "shape": [
+        "max_groups"
+      ],
+      "value_range": {
+        "max": 262143.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "scores",
+      "shape": [
+        "tokens",
+        "max_groups"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    },
+    {
+      "binds_dim": "max_groups",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "max_groups",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "const_f64": 1.0,
+      "func": "add",
+      "inputs": [
+        "positions"
+      ],
+      "op": "pointwise",
+      "out": "length"
+    },
+    {
+      "const_f64": 4.0,
+      "func": "floor_div",
+      "inputs": [
+        "length"
+      ],
+      "op": "pointwise",
+      "out": "n"
+    },
+    {
+      "func": "cmp_lt",
+      "inputs": [
+        "ranks",
+        "n"
+      ],
+      "op": "pointwise",
+      "out": "valid"
+    },
+    {
+      "indices": "i_rows",
+      "op": "gather",
+      "out": "table",
+      "table": "plane"
+    },
+    {
+      "indices": "token_seq_indices",
+      "op": "gather",
+      "out": "keys",
+      "table": "table"
+    },
+    {
+      "input": "keys",
+      "op": "reshape",
+      "out": "key",
+      "shape": [
+        "tokens",
+        "max_groups",
+        "1",
+        "128"
+      ]
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "iq",
+        "key"
+      ],
+      "op": "pointwise",
+      "out": "product"
+    },
+    {
+      "axis": 3,
+      "input": "product",
+      "kind": "sum",
+      "op": "reduce",
+      "out": "dots"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "max",
+      "inputs": [
+        "dots"
+      ],
+      "op": "pointwise",
+      "out": "relu"
+    },
+    {
+      "axis": 2,
+      "end": "1",
+      "input": "relu",
+      "op": "slice",
+      "out": "h0",
+      "start": "0"
+    },
+    {
+      "axis": 2,
+      "end": "2",
+      "input": "relu",
+      "op": "slice",
+      "out": "h1",
+      "start": "1"
+    },
+    {
+      "axis": 2,
+      "end": "3",
+      "input": "relu",
+      "op": "slice",
+      "out": "h2",
+      "start": "2"
+    },
+    {
+      "axis": 2,
+      "end": "4",
+      "input": "relu",
+      "op": "slice",
+      "out": "h3",
+      "start": "3"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "h0",
+        "h1"
+      ],
+      "op": "pointwise",
+      "out": "pair"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "pair",
+        "h2"
+      ],
+      "op": "pointwise",
+      "out": "triple"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "triple",
+        "h3"
+      ],
+      "op": "pointwise",
+      "out": "heads"
+    },
+    {
+      "input": "heads",
+      "op": "reshape",
+      "out": "total",
+      "shape": [
+        "tokens",
+        "max_groups"
+      ]
+    },
+    {
+      "const_f64": 0.0883883461356163,
+      "func": "scale",
+      "inputs": [
+        "total"
+      ],
+      "op": "pointwise",
+      "out": "scaled"
+    },
+    {
+      "const_f64": -1.0,
+      "func": "where",
+      "inputs": [
+        "valid",
+        "scaled"
+      ],
+      "op": "pointwise",
+      "out": "scores"
+    }
+  ]
+}

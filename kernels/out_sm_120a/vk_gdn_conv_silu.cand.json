@@ -1,0 +1,89 @@
+{
+  "op": "gdn_conv_silu",
+  "provenance": {
+    "target_sm": "sm_120a",
+    "repro_cmd": "verikernel compile --ptx vk_gdn_conv_silu.ptx --spec vk_gdn_conv_silu.spec.json --launch vk_gdn_conv_silu.launch.json --out-cubin vk_gdn_conv_silu.cubin --out-candidate vk_gdn_conv_silu.candidate.json --op gdn_conv_silu --module-name vk_gdn_conv_silu --timeout-ms 30000"
+  },
+  "modules": [
+    {
+      "name": "vk_gdn_conv_silu",
+      "sha256": "71432c5422ba9364cbb7b66ab7b7d6d485cd302773d8de2e8dff08682d2494de",
+      "source": "vk_gdn_conv_silu.cubin",
+      "kind": "Cubin",
+      "target_sm": "sm_120a"
+    }
+  ],
+  "locals": [],
+  "launches": [
+    {
+      "when": null,
+      "action": {
+        "Kernel": {
+          "module": 0,
+          "entry": "vk_gdn_conv_silu",
+          "grid": [
+            {
+              "Param": 3
+            },
+            {
+              "Const": 32
+            },
+            {
+              "Const": 1
+            }
+          ],
+          "block": [
+            256,
+            1,
+            1
+          ],
+          "shared_mem": {
+            "Const": 0
+          },
+          "cluster": null,
+          "pdl": false,
+          "args": [
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 0
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 1
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 2
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 3
+                },
+                "dtype": "U32"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

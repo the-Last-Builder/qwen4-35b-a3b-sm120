@@ -1,0 +1,270 @@
+{
+  "op_name": "qsa_index_prefill",
+  "dims": {
+    "groups": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "index",
+      "shape": [
+        "32769",
+        "5",
+        "128"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "rows",
+      "shape": [
+        "groups",
+        "4"
+      ],
+      "value_range": {
+        "max": 32768.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "sources",
+      "shape": [
+        "groups"
+      ],
+      "value_range": {
+        "max": 3907984.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "tail",
+      "shape": [
+        "3907985",
+        "128"
+      ],
+      "value_range": {
+        "max": 262144.0,
+        "min": -262144.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "sums",
+      "shape": [
+        "groups",
+        "128"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "mean",
+      "shape": [
+        "groups",
+        "128"
+      ]
+    },
+    {
+      "binds_dim": "groups",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "groups",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "indices": "sources",
+      "op": "gather",
+      "out": "prev",
+      "table": "tail"
+    },
+    {
+      "input": "sources",
+      "op": "reshape",
+      "out": "valid",
+      "shape": [
+        "groups",
+        "1"
+      ]
+    },
+    {
+      "const_f64": 0.0,
+      "func": "where",
+      "inputs": [
+        "valid",
+        "prev"
+      ],
+      "op": "pointwise",
+      "out": "carry"
+    },
+    {
+      "axis": 1,
+      "end": "5",
+      "input": "index",
+      "op": "slice",
+      "out": "ik",
+      "start": "4"
+    },
+    {
+      "input": "ik",
+      "op": "reshape",
+      "out": "keys",
+      "shape": [
+        "32769",
+        "128"
+      ]
+    },
+    {
+      "indices": "rows",
+      "op": "gather",
+      "out": "values",
+      "table": "keys"
+    },
+    {
+      "axis": 1,
+      "end": "1",
+      "input": "values",
+      "op": "slice",
+      "out": "view0",
+      "start": "0"
+    },
+    {
+      "input": "view0",
+      "op": "reshape",
+      "out": "v0",
+      "shape": [
+        "groups",
+        "128"
+      ]
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "carry",
+        "v0"
+      ],
+      "op": "pointwise",
+      "out": "sum0"
+    },
+    {
+      "axis": 1,
+      "end": "2",
+      "input": "values",
+      "op": "slice",
+      "out": "view1",
+      "start": "1"
+    },
+    {
+      "input": "view1",
+      "op": "reshape",
+      "out": "v1",
+      "shape": [
+        "groups",
+        "128"
+      ]
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sum0",
+        "v1"
+      ],
+      "op": "pointwise",
+      "out": "sum1"
+    },
+    {
+      "axis": 1,
+      "end": "3",
+      "input": "values",
+      "op": "slice",
+      "out": "view2",
+      "start": "2"
+    },
+    {
+      "input": "view2",
+      "op": "reshape",
+      "out": "v2",
+      "shape": [
+        "groups",
+        "128"
+      ]
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sum1",
+        "v2"
+      ],
+      "op": "pointwise",
+      "out": "sum2"
+    },
+    {
+      "axis": 1,
+      "end": "4",
+      "input": "values",
+      "op": "slice",
+      "out": "view3",
+      "start": "3"
+    },
+    {
+      "input": "view3",
+      "op": "reshape",
+      "out": "v3",
+      "shape": [
+        "groups",
+        "128"
+      ]
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sum2",
+        "v3"
+      ],
+      "op": "pointwise",
+      "out": "sums"
+    },
+    {
+      "const_f64": 0.25,
+      "func": "scale",
+      "inputs": [
+        "sums"
+      ],
+      "op": "pointwise",
+      "out": "avg"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "avg"
+      ],
+      "op": "pointwise",
+      "out": "mean"
+    }
+  ]
+}

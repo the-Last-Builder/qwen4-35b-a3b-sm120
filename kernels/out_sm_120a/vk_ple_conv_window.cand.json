@@ -1,0 +1,89 @@
+{
+  "op": "ple_conv_window",
+  "provenance": {
+    "target_sm": "sm_120a",
+    "repro_cmd": "verikernel compile --ptx vk_ple_conv_window.ptx --spec vk_ple_conv_window.spec.json --launch vk_ple_conv_window.launch.json --out-cubin vk_ple_conv_window.cubin --out-candidate vk_ple_conv_window.candidate.json --op ple_conv_window --module-name vk_ple_conv_window --timeout-ms 30000"
+  },
+  "modules": [
+    {
+      "name": "vk_ple_conv_window",
+      "sha256": "bc831f0c517e6574b201904b97692adc6d0e7f61aa7b1ab8611d7bb27d7f3670",
+      "source": "vk_ple_conv_window.cubin",
+      "kind": "Cubin",
+      "target_sm": "sm_120a"
+    }
+  ],
+  "locals": [],
+  "launches": [
+    {
+      "when": null,
+      "action": {
+        "Kernel": {
+          "module": 0,
+          "entry": "vk_ple_conv_window",
+          "grid": [
+            {
+              "Param": 3
+            },
+            {
+              "Const": 9
+            },
+            {
+              "Const": 2
+            }
+          ],
+          "block": [
+            512,
+            1,
+            1
+          ],
+          "shared_mem": {
+            "Const": 0
+          },
+          "cluster": null,
+          "pdl": false,
+          "args": [
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 0
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 1
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 2
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 3
+                },
+                "dtype": "U32"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

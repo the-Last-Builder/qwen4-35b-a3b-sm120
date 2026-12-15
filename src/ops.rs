@@ -1,0 +1,265 @@
+//! The same ordered declarations drive the manifest check and the StepGraph launch.
+use crate::manifest::{KernelManifest, TARGET};
+use makos::Diagnostic;
+use makos::step::DType::{BF16, F32, FP8E4M3, U32};
+use makos::step::{
+    Access, DType, DimExpr, KernelArg, ModuleKind, OpId, ParamIdx, ResourceSlice, StepBuilder,
+};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy)]
+enum Arg {
+    Read(DType),
+    Write(DType),
+    Update(DType),
+    State(DType),
+    MutState(DType),
+    Dim,
+}
+use Arg::*;
+
+impl Arg {
+    fn signature(self, name: &str) -> (&str, &str, Option<&str>) {
+        let (dtype, access) = match self {
+            Read(ty) | State(ty) => (ty, Some("in")),
+            Write(ty) => (ty, Some("out")),
+            Update(ty) | MutState(ty) => (ty, Some("in_out")),
+            Dim => (U32, None),
+        };
+        let dtype = match dtype {
+            BF16 => "bf16",
+            F32 => "f32",
+            FP8E4M3 => "e4m3",
+            U32 => "u32",
+            _ => "unsupported",
+        };
+        (name, dtype, access)
+    }
+}
+
+fn kernel(
+    b: &mut StepBuilder,
+    manifest: &KernelManifest,
+    name: &str,
+    axes: [&str; 3],
+    threads: u32,
+    params: &[(&str, Arg)],
+) -> Result<OpId, Diagnostic> {
+    let signature: Vec<_> = params.iter().map(|&(n, a)| a.signature(n)).collect();
+    let sha = manifest.digest(name, &signature, axes, threads)?;
+    let symbol = format!("vk_{name}");
+    let module = b.module(
+        &symbol,
+        sha,
+        format!("{symbol}.cubin"),
+        ModuleKind::Cubin,
+        TARGET,
+    );
+    // Resolve only the package's own grid literals, not expressions supplied by artifacts.
+    let axis = |expr: &str| -> Result<DimExpr, Diagnostic> {
+        if let Ok(n) = expr.parse::<u64>() {
+            return Ok(n.into());
+        }
+        let (scale, dim) = expr.split_once('*').unwrap_or(("1", expr));
+        let invalid = || {
+            Diagnostic::verify(
+                name,
+                "grid over a scalar parameter",
+                expr,
+                "invalid grid axis",
+            )
+        };
+        let scale = scale.parse::<u64>().map_err(|_| invalid())?;
+        let index = params
+            .iter()
+            .position(|&(n, a)| n == dim && matches!(a, Dim))
+            .ok_or_else(invalid)?;
+        let p = ParamIdx(index as u16);
+        Ok(if scale == 1 { p.into() } else { p * scale })
+    };
+    let grid = [axis(axes[0])?, axis(axes[1])?, axis(axes[2])?];
+    Ok(b.op(name, |op| {
+        let args = params
+            .iter()
+            .map(|&(n, arg)| {
+                KernelArg::param(match arg {
+                    Read(ty) => op.buf(n, ty, Access::In),
+                    Write(ty) => op.buf(n, ty, Access::Out),
+                    Update(ty) => op.buf(n, ty, Access::InOut),
+                    State(_) => op.state(n, Access::In),
+                    MutState(_) => op.state(n, Access::InOut),
+                    Dim => return KernelArg::dim_u32(op.dim(n)),
+                })
+            })
+            .collect();
+        // Keep the canonical serving-role inputs as op dependencies. Only the derived
+        // indices cross the native ABI, which ends before these role parameters.
+        if name == "qsa_kv_scatter" {
+            op.buf("page_table", U32, Access::In);
+        } else if name == "gdn_conv_load" {
+            op.buf("slot_ids", U32, Access::In);
+            op.buf("seq_lens", U32, Access::In);
+            op.buf("query_lens", U32, Access::In);
+        }
+        // The op-local guard is not part of the certified native signature.
+        let depth_active = matches!(
+            name,
+            "gdn_wy_vnew" | "gdn_wy_out" | "gdn_wy_state_update" | "gdn_wy_unpack_out"
+        )
+        .then(|| op.dim("depth_active"));
+        let mut launch = op.kernel(module, symbol, grid, [threads, 1, 1], args);
+        if let Some(active) = depth_active {
+            launch.when(active, 1, 1);
+        } else if name == "qsa_ik_scatter" {
+            launch.when(ParamIdx(4), 1, 32768);
+        }
+    }))
+}
+
+fn dense(
+    b: &mut StepBuilder,
+    manifest: &KernelManifest,
+    k: u64,
+    threads: u32,
+) -> Result<OpId, Diagnostic> {
+    let name = format!("decode_gemv_bf16_k{k}");
+    let symbol = format!("vk_{name}");
+    let sha = manifest.digest(
+        &name,
+        &[
+            Read(BF16).signature("x"),
+            Read(BF16).signature("w"),
+            Write(BF16).signature("out"),
+            Dim.signature("n"),
+        ],
+        ["n", "1", "1"],
+        threads,
+    )?;
+    let module = b.module(
+        &symbol,
+        sha,
+        format!("{symbol}.cubin"),
+        ModuleKind::Cubin,
+        TARGET,
+    );
+    Ok(b.op(format!("gemm_bf16_k{k}"), |op| {
+        let x = op.buf("x", BF16, Access::In);
+        let w = op.buf("w", BF16, Access::In);
+        let y = op.buf("out", BF16, Access::Out);
+        let n = op.dim("n");
+        let m = op.dim("m");
+        op.kernel_1d(
+            module,
+            symbol,
+            n,
+            threads,
+            vec![
+                KernelArg::param(x),
+                KernelArg::param(w),
+                KernelArg::param(y),
+                KernelArg::dim_u32(n),
+            ],
+        )
+        .when(m, 1, 1);
+        op.gemm(
+            ResourceSlice::param(x),
+            ResourceSlice::param(w),
+            ResourceSlice::param(y),
+            m,
+            n,
+            k,
+        )
+        .trans_b(true)
+        .when(m, 2, 32768);
+    }))
+}
+
+macro_rules! declare_ops {
+    ($($name:ident [$x:literal, $y:literal, $z:literal; $threads:literal] ($($param:ident: $kind:expr),+);)+) => {
+        pub struct Ops {
+            pub gemm: BTreeMap<u64, OpId>,
+            $(pub $name: OpId,)+
+        }
+        impl Ops {
+            pub fn declare(b: &mut StepBuilder, manifest: &KernelManifest) -> Result<Self, Diagnostic> {
+                let mut gemm = BTreeMap::new();
+                for k in [256, 512, 2048, 4096, 8192] {
+                    gemm.insert(k, dense(b, manifest, k, (k / 8) as u32)?);
+                }
+                Ok(Self {
+                    gemm,
+                    $($name: kernel(b, manifest, stringify!($name), [$x, $y, $z], $threads, &[$((stringify!($param), $kind)),+])?,)+
+                })
+            }
+        }
+    };
+}
+
+declare_ops! {
+    embed ["4*tokens", "1", "1"; 256] (ids: Read(U32), weight: Read(BF16), h: Write(BF16), tokens: Dim);
+    hc_norm ["4*tokens", "1", "1"; 256] (x: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
+    hc_silu ["tokens", "1", "1"; 256] (x: Update(BF16), tokens: Dim);
+    hc_mix ["8*tokens", "1", "1"; 256] (norm: Read(BF16), up: Read(BF16), x: Write(BF16), tokens: Dim);
+    hc_add ["32*tokens", "1", "1"; 256] (h: Update(BF16), y: Read(BF16), inject: Read(BF16), tokens: Dim);
+
+    ple_ngram_gather ["tokens", "16", "1"; 32] (table: Read(FP8E4M3), rows: Read(U32), scale: Read(BF16), embedding: Write(BF16), tokens: Dim);
+    ple_gate_bf16 ["4*tokens", "1", "1"; 256] (key: Read(BF16), query: Read(BF16), value: Read(BF16), gate: Write(BF16), tokens: Dim);
+    ple_conv_load ["chunks", "1", "1"; 512] (history: State(BF16), sources: Read(U32), rows: Write(BF16), chunks: Dim);
+    ple_conv_commit ["chunks", "1", "1"; 512] (rows: Read(BF16), tail: Read(U32), destinations: Read(U32), history: MutState(BF16), chunks: Dim);
+    ple_silu_add_bf16 ["32*tokens", "1", "1"; 256] (gate: Read(BF16), conv: Read(F32), h: Update(BF16), tokens: Dim);
+
+    gdn_conv_load ["chunks", "1", "1"; 512] (history: State(BF16), sources: Read(U32), rows: Write(BF16), chunks: Dim);
+    gdn_conv_decode ["tokens", "32", "1"; 256] (raw: Read(BF16), weight: Read(BF16), slot_ids: Read(U32), positions: Read(U32), history: Update(BF16), conv: Write(F32), tokens: Dim, slots: Dim);
+    gdn_conv_prefill ["tokens", "32", "1"; 256] (rows: Read(BF16), weight: Read(BF16), taps: Read(U32), conv: Write(F32), tokens: Dim);
+    gdn_conv_commit ["chunks", "1", "1"; 512] (rows: Read(BF16), tail: Read(U32), destinations: Read(U32), history: MutState(BF16), chunks: Dim);
+    gdn_conv_silu ["tokens", "32", "1"; 256] (conv: Read(F32), active: Read(F32), qkv: Write(BF16), tokens: Dim);
+    gdn_qk_norm ["32", "tokens", "1"; 128] (qkv: Read(BF16), qk: Write(F32), tokens: Dim);
+    gdn_gates ["tokens", "1", "1"; 32] (a: Read(BF16), b: Read(BF16), a_log: Read(BF16), dt_bias: Read(BF16), decay: Write(F32), beta: Write(F32), tokens: Dim);
+    gdn_matrix_load ["chunks", "1", "1"; 512] (state: State(F32), sources: Read(U32), matrix: Write(F32), chunks: Dim);
+    gdn_recurrent_decode ["32", "tokens", "1"; 128] (qk: Read(F32), qkv: Read(BF16), decay: Read(F32), beta: Read(F32), slot_ids: Read(U32), positions: Read(U32), matrix: Update(F32), o: Write(F32), tokens: Dim);
+    gdn_log_gates ["tokens", "1", "1"; 32] (a: Read(BF16), b: Read(BF16), a_log: Read(BF16), dt_bias: Read(BF16), g: Write(F32), beta: Write(F32), tokens: Dim);
+    gdn_wy_prefix ["chunks", "64", "1"; 32] (g: Read(F32), beta: Read(F32), chunk_rows: Read(U32), tril: Read(F32), prefix: Write(F32), beta_chunk: Write(F32), sentinel: Read(U32), chunks: Dim);
+    gdn_wy_pack_chunk ["chunks", "32", "64"; 128] (qk: Read(F32), qkv: Read(BF16), chunk_rows: Read(U32), prefix: Read(F32), beta_chunk: Read(F32), q_chunk: Write(F32), k_chunk: Write(F32), w_raw: Write(F32), u_raw: Write(F32), q_scaled: Write(F32), k_scaled: Write(F32), chunk_decay: Write(F32), sentinel: Read(U32), chunks: Dim);
+    gdn_wy_gram ["32*chunks", "64", "1"; 64] (q_chunk: Read(F32), k_chunk: Read(F32), kk: Write(F32), qk: Write(F32), chunks: Dim);
+    gdn_wy_scale_tril ["32*chunks", "64", "1"; 64] (kk: Read(F32), qk: Read(F32), prefix: Read(F32), beta_chunk: Read(F32), ranks: Read(U32), a_kk: Write(F32), a_qk: Write(F32), chunks: Dim);
+    gdn_wy_tril_inv2 ["32*chunks", "1", "1"; 32] (a_kk: Read(F32), indices: Read(U32), inverse: Write(F32), chunks: Dim);
+    gdn_wy_tril_inv4 ["32*chunks", "2", "1"; 32] (a_kk: Read(F32), indices: Read(U32), diag: Read(F32), inverse: Write(F32), chunks: Dim);
+    gdn_wy_tril_inv8 ["32*chunks", "4", "1"; 32] (a_kk: Read(F32), indices: Read(U32), diag: Read(F32), inverse: Write(F32), chunks: Dim);
+    gdn_wy_tril_inv16 ["32*chunks", "8", "1"; 32] (a_kk: Read(F32), indices: Read(U32), diag: Read(F32), inverse: Write(F32), chunks: Dim);
+    gdn_wy_tril_inv32_product ["32*chunks", "16", "1"; 32] (a_kk: Read(F32), indices: Read(U32), diag: Read(F32), left_rows: Write(F32), right_rows: Write(F32), mid: Write(F32), chunks: Dim);
+    gdn_wy_tril_inv32 ["32*chunks", "16", "1"; 32] (mid: Read(F32), left_rows: Read(F32), right_rows: Read(F32), inverse: Write(F32), chunks: Dim);
+    gdn_wy_tril_inv64_product ["32*chunks", "32", "1"; 32] (a_kk: Read(F32), indices: Read(U32), diag: Read(F32), left_rows: Write(F32), right_rows: Write(F32), mid: Write(F32), chunks: Dim);
+    gdn_wy_tril_inv64 ["32*chunks", "32", "1"; 32] (mid: Read(F32), left_rows: Read(F32), right_rows: Read(F32), inverse: Write(F32), chunks: Dim);
+    gdn_wy_transform ["32*chunks", "64", "1"; 128] (inverse: Read(F32), w_raw: Read(F32), u_raw: Read(F32), w: Write(F32), u: Write(F32), chunks: Dim);
+    gdn_wy_vnew ["seqs", "32", "64"; 128] (w: Read(F32), u: Read(F32), chunk_ids: Read(U32), slot_ids: Read(U32), reset_mask: Read(U32), matrix: Read(F32), v_new: Write(F32), seqs: Dim);
+    gdn_wy_out ["seqs", "32", "64"; 128] (q_scaled: Read(F32), a_qk: Read(F32), v_new: Read(F32), chunk_ids: Read(U32), slot_ids: Read(U32), reset_mask: Read(U32), matrix: Read(F32), o_chunk: Write(F32), seqs: Dim);
+    gdn_wy_state_update ["seqs", "32", "128"; 128] (k_scaled: Read(F32), chunk_decay: Read(F32), v_new: Read(F32), chunk_ids: Read(U32), slot_ids: Read(U32), reset_mask: Read(U32), matrix: Update(F32), seqs: Dim);
+    gdn_wy_unpack_out ["valid", "32", "1"; 128] (o_chunk: Read(F32), source_rows: Read(U32), rows: Read(U32), o: Update(F32), valid: Dim);
+    gdn_matrix_commit ["chunks", "1", "1"; 512] (matrix: Read(F32), destinations: Read(U32), state: MutState(F32), chunks: Dim);
+    gdn_output_bf16 ["32", "tokens", "1"; 128] (o: Read(F32), z: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
+
+    rope_trig_eval ["tokens", "1", "1"; 32] (angles_rad: Read(F32), trig: Write(F32), tokens: Dim);
+    qsa_q_rope ["16", "tokens", "1"; 32] (qg: Read(BF16), q_norm: Read(BF16), trig: Read(F32), q: Write(BF16), tokens: Dim);
+    qsa_k_rope ["2", "tokens", "1"; 32] (key: Read(BF16), k_norm: Read(BF16), trig: Read(F32), k: Write(BF16), tokens: Dim);
+    qsa_iq_rope ["4", "tokens", "1"; 32] (index: Read(BF16), iq_norm: Read(BF16), trig: Read(F32), iq: Write(BF16), tokens: Dim);
+    qsa_kv_scatter ["tokens", "1", "1"; 64] (k: Read(BF16), v: Read(BF16), rows: Read(U32), kv: MutState(BF16), tokens: Dim);
+    qsa_index_decode ["tokens", "1", "1"; 128] (index: Read(BF16), positions: Read(U32), tail_rows: Read(U32), tail: MutState(F32), mean: Write(BF16), tokens: Dim);
+    qsa_index_prefill ["groups", "1", "1"; 128] (index: Read(BF16), rows: Read(U32), sources: Read(U32), tail: State(F32), sums: Write(F32), mean: Write(BF16), groups: Dim);
+    qsa_index_commit ["seqs", "1", "1"; 128] (sums: Read(F32), last: Read(U32), tail_rows: Read(U32), tail: MutState(F32), seqs: Dim);
+    qsa_ik_rope ["tokens", "1", "1"; 32] (mean: Read(BF16), ik_norm: Read(BF16), trig: Read(F32), ik: Write(BF16), tokens: Dim);
+    qsa_ik_scatter ["groups", "1", "1"; 128] (ik: Read(BF16), completed: Read(U32), rows: Read(U32), plane: MutState(BF16), groups: Dim);
+    qsa_index_score ["max_groups", "tokens", "1"; 32] (iq: Read(BF16), positions: Read(U32), token_seq_indices: Read(U32), i_rows: Read(U32), plane: State(BF16), ranks: Read(U32), scores: Write(F32), tokens: Dim, max_groups: Dim);
+    qsa_topk_select ["tokens", "1", "1"; 512] (scores: Read(F32), positions: Read(U32), ranks: Read(U32), groups: Write(U32), tokens: Dim, max_groups: Dim);
+    qsa_attn_score_gather ["tokens", "1", "1"; 512] (group_rows: Read(U32), token_seq_indices: Read(U32), groups: Read(U32), ranks: Read(U32), counts: Read(U32), tails: Read(U32), selected: Write(U32), tokens: Dim);
+    qsa_attention ["16", "tokens", "1"; 32] (q: Read(BF16), k: State(BF16), v: State(BF16), selected: Read(U32), kv_lens: Read(U32), out: Write(F32), tokens: Dim);
+    qsa_attention_gate_bf16 ["16*tokens", "1", "1"; 256] (out: Read(F32), qg: Read(BF16), y: Write(BF16), tokens: Dim);
+
+    moe_route ["tokens", "1", "1"; 256] (scores: Read(BF16), experts: Write(U32), weights: Write(BF16), tokens: Dim);
+    moe_fp8_quant_act_bf16 ["tokens", "16", "1"; 32] (x: Read(BF16), x_q: Write(BF16), x_scale: Write(F32), tokens: Dim);
+    moe_fp8_gate_up ["tokens", "8", "16"; 32] (x: Read(BF16), experts: Read(U32), x_scale: Read(F32), gate: Read(FP8E4M3), gate_scale: Read(F32), up: Read(FP8E4M3), up_scale: Read(F32), act: Write(BF16), tokens: Dim);
+    moe_fp8_down ["tokens", "8", "64"; 32] (act: Read(BF16), experts: Read(U32), act_scale: Read(F32), down: Read(FP8E4M3), down_scale: Read(F32), routed: Write(BF16), tokens: Dim);
+    swiglu ["2*tokens", "1", "1"; 256] (gate: Read(BF16), up: Read(BF16), act: Write(BF16), tokens: Dim);
+    moe_merge ["8*tokens", "1", "1"; 256] (routed: Read(BF16), weights: Read(BF16), shared: Read(BF16), shared_gate: Read(BF16), y: Write(BF16), tokens: Dim);
+    gather_tail_masked ["seqs", "1", "1"; 256] (x: Read(BF16), tail_indices: Read(U32), tail: Write(BF16), seqs: Dim);
+    logits_argmax_parallel ["seqs", "1", "1"; 256] (raw: Read(BF16), logits: Write(F32), sampled: Write(U32), seqs: Dim);
+}

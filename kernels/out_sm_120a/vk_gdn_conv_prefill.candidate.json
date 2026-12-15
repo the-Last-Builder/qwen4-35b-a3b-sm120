@@ -1,0 +1,99 @@
+{
+  "op": "gdn_conv_prefill",
+  "provenance": {
+    "target_sm": "sm_120a",
+    "repro_cmd": "verikernel compile --ptx vk_gdn_conv_prefill.ptx --spec vk_gdn_conv_prefill.spec.json --launch vk_gdn_conv_prefill.launch.json --out-cubin vk_gdn_conv_prefill.cubin --out-candidate vk_gdn_conv_prefill.candidate.json --op gdn_conv_prefill --module-name vk_gdn_conv_prefill --timeout-ms 30000"
+  },
+  "modules": [
+    {
+      "name": "vk_gdn_conv_prefill",
+      "sha256": "24fe5af1d3400fc5bac31a6beffcae6ac168eb26bac5c9da8abbd59b859fa3ca",
+      "source": "vk_gdn_conv_prefill.cubin",
+      "kind": "Cubin",
+      "target_sm": "sm_120a"
+    }
+  ],
+  "locals": [],
+  "launches": [
+    {
+      "when": null,
+      "action": {
+        "Kernel": {
+          "module": 0,
+          "entry": "vk_gdn_conv_prefill",
+          "grid": [
+            {
+              "Param": 4
+            },
+            {
+              "Const": 32
+            },
+            {
+              "Const": 1
+            }
+          ],
+          "block": [
+            256,
+            1,
+            1
+          ],
+          "shared_mem": {
+            "Const": 0
+          },
+          "cluster": null,
+          "pdl": false,
+          "args": [
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 0
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 1
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 2
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 3
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 4
+                },
+                "dtype": "U32"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

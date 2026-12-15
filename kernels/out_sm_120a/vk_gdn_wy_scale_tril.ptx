@@ -1,0 +1,64 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_gdn_wy_scale_tril(.param .u64 kk, .param .u64 qk, .param .u64 prefix, .param .u64 beta_chunk, .param .u64 ranks, .param .u64 a_kk, .param .u64 a_qk, .param .u32 chunks)
+{
+    .reg .pred %p<2>;
+    .reg .b32 %r<9>;
+    .reg .b64 %rd<25>;
+    .reg .f32 %f<15>;
+    ld.param.u64 %rd0, [kk];
+    ld.param.u64 %rd1, [qk];
+    ld.param.u64 %rd2, [prefix];
+    ld.param.u64 %rd3, [beta_chunk];
+    ld.param.u64 %rd4, [ranks];
+    ld.param.u64 %rd5, [a_kk];
+    ld.param.u64 %rd6, [a_qk];
+    ld.param.u32 %r0, [chunks];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %ctaid.y;
+    mov.u32 %r3, %tid.x;
+    mad.lo.u32 %r4, %r1, 64, %r2;
+    mad.lo.u32 %r5, %r1, 64, %r3;
+    mad.lo.u32 %r6, %r4, 64, %r3;
+    mul.wide.u32 %rd7, %r4, 4;
+    add.u64 %rd8, %rd2, %rd7;
+    ld.global.f32 %f0, [%rd8];
+    mul.wide.u32 %rd9, %r5, 4;
+    add.u64 %rd10, %rd2, %rd9;
+    ld.global.f32 %f1, [%rd10];
+    mul.wide.u32 %rd11, %r4, 4;
+    add.u64 %rd12, %rd3, %rd11;
+    ld.global.f32 %f2, [%rd12];
+    mul.wide.u32 %rd13, %r6, 4;
+    add.u64 %rd14, %rd0, %rd13;
+    ld.global.f32 %f3, [%rd14];
+    mul.wide.u32 %rd15, %r6, 4;
+    add.u64 %rd16, %rd1, %rd15;
+    ld.global.f32 %f4, [%rd16];
+    mul.wide.u32 %rd17, %r2, 4;
+    add.u64 %rd18, %rd4, %rd17;
+    ld.global.u32 %r7, [%rd18];
+    mul.wide.u32 %rd19, %r3, 4;
+    add.u64 %rd20, %rd4, %rd19;
+    ld.global.u32 %r8, [%rd20];
+    setp.gt.u32 %p0, %r7, %r8;
+    setp.ge.u32 %p1, %r7, %r8;
+    sub.f32 %f5, %f0, %f1;
+    mov.f32 %f6, 0f00000000;
+    min.f32 %f7, %f5, %f6;
+    mul.f32 %f8, %f7, 0f3fb8aa3b;
+    ex2.approx.f32 %f9, %f8;
+    mul.f32 %f10, %f2, %f9;
+    mul.f32 %f11, %f10, %f3;
+    mul.f32 %f12, %f9, %f4;
+    selp.f32 %f13, %f11, %f6, %p0;
+    selp.f32 %f14, %f12, %f6, %p1;
+    mul.wide.u32 %rd21, %r6, 4;
+    add.u64 %rd22, %rd5, %rd21;
+    st.global.f32 [%rd22], %f13;
+    mul.wide.u32 %rd23, %r6, 4;
+    add.u64 %rd24, %rd6, %rd23;
+    st.global.f32 [%rd24], %f14;
+    ret;
+}

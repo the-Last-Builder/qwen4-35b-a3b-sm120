@@ -1,0 +1,75 @@
+{
+  "op_name": "logits_argmax_parallel",
+  "dims": {
+    "seqs": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "raw",
+      "shape": [
+        "seqs",
+        "248320"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "logits",
+      "shape": [
+        "seqs",
+        "248320"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "sampled",
+      "shape": [
+        "seqs",
+        "1"
+      ]
+    },
+    {
+      "binds_dim": "seqs",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "seqs",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "func": "cast_f32",
+      "inputs": [
+        "raw"
+      ],
+      "op": "pointwise",
+      "out": "logits"
+    },
+    {
+      "axis": 1,
+      "input": "raw",
+      "k": "1",
+      "largest": true,
+      "op": "top_k",
+      "out_indices": "sampled"
+    }
+  ]
+}

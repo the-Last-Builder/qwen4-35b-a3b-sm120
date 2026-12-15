@@ -1,0 +1,11 @@
+{
+  "cubin_sha256": "f234375c7d0e5bea7f462200baf8a5e47781e138b49924f795052c7acd6e0751",
+  "entry": "vk_gdn_matrix_commit",
+  "format_version": 1,
+  "launch_sha256": "29dbeaded7e73fa6372d4878cb6261dbcc410cff4c4cf067ecd247d534776037",
+  "multicast_verified": false,
+  "ptx_sha256": "95de9fe8328a4662e5e2622464ad2e900063c7bed6c47149f2cb02604b74fa9c",
+  "solver": "dual",
+  "spec_sha256": "4134f836c19b635f181e9ab4f856fffb6c6113dd41962f696b0ae57b71624f9a",
+  "target_sm": "sm_120a"
+}

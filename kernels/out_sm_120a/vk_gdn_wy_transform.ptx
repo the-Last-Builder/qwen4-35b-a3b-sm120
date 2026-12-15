@@ -1,0 +1,65 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_gdn_wy_transform(.param .u64 inverse, .param .u64 w_raw, .param .u64 u_raw, .param .u64 w, .param .u64 u, .param .u32 chunks)
+{
+    .reg .pred %p<1>;
+    .reg .b32 %r<12>;
+    .reg .b64 %rd<27>;
+    .reg .f32 %f<5>;
+    ld.param.u64 %rd0, [inverse];
+    ld.param.u64 %rd1, [w_raw];
+    ld.param.u64 %rd2, [u_raw];
+    ld.param.u64 %rd3, [w];
+    ld.param.u64 %rd4, [u];
+    ld.param.u32 %r0, [chunks];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %ctaid.y;
+    mov.u32 %r3, %tid.x;
+    and.b32 %r4, %r2, 31;
+    shr.u32 %r5, %r2, 5;
+    mul.wide.u32 %rd5, %r1, 16384;
+    mad.wide.u32 %rd6, %r4, 512, %rd5;
+    add.u64 %rd7, %rd0, %rd6;
+    mul.wide.u32 %rd8, %r5, 8;
+    add.u64 %rd9, %rd7, %rd8;
+    mul.wide.u32 %rd10, %r1, 32768;
+    mad.wide.u32 %rd11, %r3, 4, %rd10;
+    add.u64 %rd12, %rd1, %rd11;
+    mul.wide.u32 %rd13, %r1, 32768;
+    mad.wide.u32 %rd14, %r3, 4, %rd13;
+    add.u64 %rd15, %rd2, %rd14;
+    mov.f32 %f0, 0f00000000;
+    mov.f32 %f1, 0f00000000;
+    mov.u32 %r6, 0;
+    mov.u32 %r7, 64;
+L_LOOP_0:
+    setp.lt.u32 %p0, %r6, %r7;
+    @!%p0 bra L_EXIT_1;
+    and.b32 %r8, %r6, 31;
+    shr.u32 %r9, %r6, 5;
+    mul.wide.u32 %rd16, %r8, 16;
+    mad.wide.u32 %rd17, %r9, 4, %rd16;
+    add.u64 %rd18, %rd9, %rd17;
+    ld.global.f32 %f2, [%rd18];
+    mul.wide.u32 %rd19, %r6, 512;
+    add.u64 %rd20, %rd12, %rd19;
+    mul.wide.u32 %rd21, %r6, 512;
+    add.u64 %rd22, %rd15, %rd21;
+    ld.global.f32 %f3, [%rd20];
+    ld.global.f32 %f4, [%rd22];
+    fma.rn.f32 %f0, %f2, %f3, %f0;
+    fma.rn.f32 %f1, %f2, %f4, %f1;
+    add.u32 %r6, %r6, 1;
+    bra L_LOOP_0;
+L_EXIT_1:
+    mad.lo.u32 %r10, %r1, 64, %r2;
+    mad.lo.u32 %r11, %r10, 128, %r3;
+    mul.wide.u32 %rd23, %r11, 4;
+    add.u64 %rd24, %rd3, %rd23;
+    st.global.f32 [%rd24], %f0;
+    mul.wide.u32 %rd25, %r11, 4;
+    add.u64 %rd26, %rd4, %rd25;
+    st.global.f32 [%rd26], %f1;
+    ret;
+}

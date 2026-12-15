@@ -1,0 +1,201 @@
+{
+  "op_name": "ple_gate",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "key",
+      "shape": [
+        "tokens",
+        "4",
+        "2048"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "query",
+      "shape": [
+        "tokens",
+        "4",
+        "2048"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "value",
+      "shape": [
+        "tokens",
+        "1",
+        "2048"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "gate",
+      "shape": [
+        "4*tokens",
+        "2048"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "func": "mul",
+      "inputs": [
+        "key",
+        "query"
+      ],
+      "op": "pointwise",
+      "out": "products"
+    },
+    {
+      "axis": 2,
+      "input": "products",
+      "keepdims": true,
+      "kind": "sum",
+      "op": "reduce",
+      "out": "dot"
+    },
+    {
+      "const_f64": 0.022097086912079608,
+      "func": "scale",
+      "inputs": [
+        "dot"
+      ],
+      "op": "pointwise",
+      "out": "d"
+    },
+    {
+      "func": "abs",
+      "inputs": [
+        "d"
+      ],
+      "op": "pointwise",
+      "out": "abs"
+    },
+    {
+      "const_f64": 9.999999974752427e-7,
+      "func": "max",
+      "inputs": [
+        "abs"
+      ],
+      "op": "pointwise",
+      "out": "clamped"
+    },
+    {
+      "func": "sqrt",
+      "inputs": [
+        "clamped"
+      ],
+      "op": "pointwise",
+      "out": "magnitude"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "cmp_lt",
+      "inputs": [
+        "d"
+      ],
+      "op": "pointwise",
+      "out": "neg"
+    },
+    {
+      "const_f64": -2.0,
+      "func": "scale",
+      "inputs": [
+        "neg"
+      ],
+      "op": "pointwise",
+      "out": "delta"
+    },
+    {
+      "const_f64": 1.0,
+      "func": "add",
+      "inputs": [
+        "delta"
+      ],
+      "op": "pointwise",
+      "out": "sign"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "sign",
+        "magnitude"
+      ],
+      "op": "pointwise",
+      "out": "signed"
+    },
+    {
+      "func": "sigmoid",
+      "inputs": [
+        "signed"
+      ],
+      "op": "pointwise",
+      "out": "g"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "g",
+        "value"
+      ],
+      "op": "pointwise",
+      "out": "product"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "product"
+      ],
+      "op": "pointwise",
+      "out": "rounded"
+    },
+    {
+      "input": "rounded",
+      "op": "reshape",
+      "out": "gate",
+      "shape": [
+        "4*tokens",
+        "2048"
+      ]
+    }
+  ]
+}

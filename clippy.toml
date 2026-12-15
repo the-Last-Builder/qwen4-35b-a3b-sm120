@@ -1,0 +1,8 @@
+# Matches `model-package` tier policy in `makos/scripts/audit_core.py`.
+
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "Use BTreeMap for deterministic iteration order across processes." },
+    { path = "std::collections::HashSet", reason = "Use BTreeSet for deterministic iteration order across processes." },
+    { path = "std::collections::hash_map::RandomState", reason = "Avoid non-deterministic hash seeds." },
+    { path = "std::hash::RandomState", reason = "Avoid non-deterministic hash seeds." },
+]

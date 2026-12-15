@@ -1,0 +1,152 @@
+{
+  "target_sm": "sm_120a",
+  "kernels": [
+    {
+      "op_name": "gather_tail_masked",
+      "variant": "indexed",
+      "symbol": "vk_gather_tail_masked",
+      "cubin": "vk_gather_tail_masked.cubin",
+      "cubin_sha256": "0e12be3521ebcfb5fdd81d98271b0fa3adff3f1e850c21a98f64ec53b1209aca",
+      "vkcert": "vk_gather_tail_masked.cubin.vkcert.json",
+      "vkcert_sha256": "7dcc7a6b9aaf638ae8c777924abbb8a1338fa0ace007b1c0f57db9a86c4c1d5c",
+      "candidate": "vk_gather_tail_masked.candidate.json",
+      "params": [
+        "x",
+        "tail_indices",
+        "tail",
+        "seqs"
+      ],
+      "grid": [
+        "seqs",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 18,
+      "spills": 0
+    },
+    {
+      "op_name": "logits_argmax_parallel",
+      "variant": "parallel",
+      "symbol": "vk_logits_argmax_parallel",
+      "cubin": "vk_logits_argmax_parallel.cubin",
+      "cubin_sha256": "3d49417736a70104ff5477df729e7732ac13e7e9c775051aec37d42aa58bbce3",
+      "vkcert": "vk_logits_argmax_parallel.cubin.vkcert.json",
+      "vkcert_sha256": "2d98ca609092b6cff30fc776f33243c7ebc8edc5ea49e6e6e04b65751b82b5fe",
+      "candidate": "vk_logits_argmax_parallel.candidate.json",
+      "params": [
+        "raw",
+        "logits",
+        "sampled",
+        "seqs"
+      ],
+      "grid": [
+        "seqs",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 16,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_route",
+      "variant": "reference",
+      "symbol": "vk_moe_route",
+      "cubin": "vk_moe_route.cubin",
+      "cubin_sha256": "5d11b782a55c66e9f961d15c7a92f762901f9e77bf87bcd97c9552799c863a05",
+      "vkcert": "vk_moe_route.cubin.vkcert.json",
+      "vkcert_sha256": "f8a897063a5ccb680e95f720bf005f559516cdfb7cc5e03ac5997d3f4812ceed",
+      "candidate": "vk_moe_route.candidate.json",
+      "params": [
+        "scores",
+        "experts",
+        "weights",
+        "tokens"
+      ],
+      "grid": [
+        "tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 40,
+      "spills": 0
+    },
+    {
+      "op_name": "qsa_index_score",
+      "variant": "paged",
+      "symbol": "vk_qsa_index_score",
+      "cubin": "vk_qsa_index_score.cubin",
+      "cubin_sha256": "d14ea90fbf7918c85b5f102bb9ce0f5c10e8042a666f7b890a7d6bb4dd01e4ce",
+      "vkcert": "vk_qsa_index_score.cubin.vkcert.json",
+      "vkcert_sha256": "c331cc54031a2724e61a4983555fd1a841d6bb04342ca54c29c182b9dedde408",
+      "candidate": "vk_qsa_index_score.candidate.json",
+      "params": [
+        "iq",
+        "positions",
+        "token_seq_indices",
+        "i_rows",
+        "plane",
+        "ranks",
+        "scores",
+        "tokens",
+        "max_groups"
+      ],
+      "grid": [
+        "max_groups",
+        "tokens",
+        "1"
+      ],
+      "block": [
+        32,
+        1,
+        1
+      ],
+      "regs": 30,
+      "spills": 0
+    },
+    {
+      "op_name": "qsa_topk_select",
+      "variant": "ranked",
+      "symbol": "vk_qsa_topk_select",
+      "cubin": "vk_qsa_topk_select.cubin",
+      "cubin_sha256": "e1457d7f6beb051005ae02a9f0f11729d2525cde4d0bcb6913090b940f2aac80",
+      "vkcert": "vk_qsa_topk_select.cubin.vkcert.json",
+      "vkcert_sha256": "ee6ae2f4fa57d99ae28bc22ed7aa1178d9ff2cfd07983a126bc7cd3fa48bed37",
+      "candidate": "vk_qsa_topk_select.candidate.json",
+      "params": [
+        "scores",
+        "positions",
+        "ranks",
+        "groups",
+        "tokens",
+        "max_groups"
+      ],
+      "grid": [
+        "tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        512,
+        1,
+        1
+      ],
+      "regs": 16,
+      "spills": 0
+    }
+  ]
+}

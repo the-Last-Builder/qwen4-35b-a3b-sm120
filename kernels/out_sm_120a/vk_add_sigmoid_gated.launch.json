@@ -1,0 +1,15 @@
+{
+  "entry": "vk_add_sigmoid_gated",
+  "target_sm": "sm_120a",
+  "grid": [
+    "8*tokens",
+    "1",
+    "1"
+  ],
+  "block": [
+    256,
+    1,
+    1
+  ],
+  "static_smem_bytes": 0
+}

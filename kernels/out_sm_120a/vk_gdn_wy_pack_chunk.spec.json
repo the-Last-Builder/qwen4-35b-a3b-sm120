@@ -1,0 +1,534 @@
+{
+  "op_name": "gdn_wy_pack_chunk",
+  "dims": {
+    "chunks": {
+      "max": 544,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "qk",
+      "shape": [
+        "32769",
+        "32",
+        "128"
+      ],
+      "value_range": {
+        "max": 1.01,
+        "min": -1.01
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "qkv",
+      "shape": [
+        "32769",
+        "64",
+        "128"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "chunk_rows",
+      "shape": [
+        "chunks",
+        "64"
+      ],
+      "value_range": {
+        "max": 32768.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "prefix",
+      "shape": [
+        "chunks",
+        "32",
+        "64"
+      ],
+      "value_range": {
+        "max": 0.0,
+        "min": -200000000000000.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "beta_chunk",
+      "shape": [
+        "chunks",
+        "32",
+        "64"
+      ],
+      "value_range": {
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "q_chunk",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "128"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "k_chunk",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "128"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "w_raw",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "128"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "u_raw",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "128"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "q_scaled",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "128"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "k_scaled",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "128"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "chunk_decay",
+      "shape": [
+        "chunks",
+        "32"
+      ]
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "sentinel",
+      "shape": [
+        "1"
+      ],
+      "value_range": {
+        "max": 32768.0,
+        "min": 0.0
+      }
+    },
+    {
+      "binds_dim": "chunks",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "chunks",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "func": "cmp_lt",
+      "inputs": [
+        "chunk_rows",
+        "sentinel"
+      ],
+      "op": "pointwise",
+      "out": "valid"
+    },
+    {
+      "input": "valid",
+      "op": "reshape",
+      "out": "mask",
+      "shape": [
+        "chunks",
+        "64",
+        "1",
+        "1"
+      ]
+    },
+    {
+      "indices": "chunk_rows",
+      "op": "gather",
+      "out": "norm",
+      "table": "qk"
+    },
+    {
+      "indices": "chunk_rows",
+      "op": "gather",
+      "out": "raw",
+      "table": "qkv"
+    },
+    {
+      "axis": 2,
+      "end": "64",
+      "input": "raw",
+      "op": "slice",
+      "out": "values",
+      "start": "32"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "where",
+      "inputs": [
+        "mask",
+        "values"
+      ],
+      "op": "pointwise",
+      "out": "vpad"
+    },
+    {
+      "input": "vpad",
+      "op": "transpose",
+      "out": "v",
+      "perm": [
+        0,
+        2,
+        1,
+        3
+      ]
+    },
+    {
+      "axis": 2,
+      "end": "16",
+      "input": "norm",
+      "op": "slice",
+      "out": "q_src",
+      "start": "0"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "where",
+      "inputs": [
+        "mask",
+        "q_src"
+      ],
+      "op": "pointwise",
+      "out": "q_pad"
+    },
+    {
+      "input": "q_pad",
+      "op": "reshape",
+      "out": "q_head",
+      "shape": [
+        "chunks",
+        "64",
+        "16",
+        "1",
+        "128"
+      ]
+    },
+    {
+      "axis": 3,
+      "inputs": [
+        "q_head",
+        "q_head"
+      ],
+      "op": "concat",
+      "out": "q_pair"
+    },
+    {
+      "input": "q_pair",
+      "op": "reshape",
+      "out": "q_flat",
+      "shape": [
+        "chunks",
+        "64",
+        "32",
+        "128"
+      ]
+    },
+    {
+      "input": "q_flat",
+      "op": "transpose",
+      "out": "query",
+      "perm": [
+        0,
+        2,
+        1,
+        3
+      ]
+    },
+    {
+      "axis": 2,
+      "end": "32",
+      "input": "norm",
+      "op": "slice",
+      "out": "k_src",
+      "start": "16"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "where",
+      "inputs": [
+        "mask",
+        "k_src"
+      ],
+      "op": "pointwise",
+      "out": "k_pad"
+    },
+    {
+      "input": "k_pad",
+      "op": "reshape",
+      "out": "k_head",
+      "shape": [
+        "chunks",
+        "64",
+        "16",
+        "1",
+        "128"
+      ]
+    },
+    {
+      "axis": 3,
+      "inputs": [
+        "k_head",
+        "k_head"
+      ],
+      "op": "concat",
+      "out": "k_pair"
+    },
+    {
+      "input": "k_pair",
+      "op": "reshape",
+      "out": "k_flat",
+      "shape": [
+        "chunks",
+        "64",
+        "32",
+        "128"
+      ]
+    },
+    {
+      "input": "k_flat",
+      "op": "transpose",
+      "out": "k_chunk",
+      "perm": [
+        0,
+        2,
+        1,
+        3
+      ]
+    },
+    {
+      "const_f64": 0.08838834764831843,
+      "func": "scale",
+      "inputs": [
+        "query"
+      ],
+      "op": "pointwise",
+      "out": "q_chunk"
+    },
+    {
+      "axis": 2,
+      "end": "64",
+      "input": "prefix",
+      "op": "slice",
+      "out": "last",
+      "start": "63"
+    },
+    {
+      "func": "sub",
+      "inputs": [
+        "last",
+        "prefix"
+      ],
+      "op": "pointwise",
+      "out": "delta"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "min",
+      "inputs": [
+        "delta"
+      ],
+      "op": "pointwise",
+      "out": "suffix"
+    },
+    {
+      "func": "exp",
+      "inputs": [
+        "suffix"
+      ],
+      "op": "pointwise",
+      "out": "post"
+    },
+    {
+      "func": "exp",
+      "inputs": [
+        "prefix"
+      ],
+      "op": "pointwise",
+      "out": "d"
+    },
+    {
+      "func": "exp",
+      "inputs": [
+        "last"
+      ],
+      "op": "pointwise",
+      "out": "total"
+    },
+    {
+      "input": "total",
+      "op": "reshape",
+      "out": "chunk_decay",
+      "shape": [
+        "chunks",
+        "32"
+      ]
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "beta_chunk",
+        "d"
+      ],
+      "op": "pointwise",
+      "out": "bd"
+    },
+    {
+      "input": "bd",
+      "op": "reshape",
+      "out": "w_raw_coeff",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "1"
+      ]
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "w_raw_coeff",
+        "k_chunk"
+      ],
+      "op": "pointwise",
+      "out": "w_raw"
+    },
+    {
+      "input": "beta_chunk",
+      "op": "reshape",
+      "out": "u_raw_coeff",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "1"
+      ]
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "u_raw_coeff",
+        "v"
+      ],
+      "op": "pointwise",
+      "out": "u_raw"
+    },
+    {
+      "input": "d",
+      "op": "reshape",
+      "out": "q_scaled_coeff",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "1"
+      ]
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "q_scaled_coeff",
+        "q_chunk"
+      ],
+      "op": "pointwise",
+      "out": "q_scaled"
+    },
+    {
+      "input": "post",
+      "op": "reshape",
+      "out": "k_scaled_coeff",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "1"
+      ]
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "k_scaled_coeff",
+        "k_chunk"
+      ],
+      "op": "pointwise",
+      "out": "k_scaled"
+    }
+  ]
+}

@@ -1,0 +1,310 @@
+{
+  "cast_elision": "preserve",
+  "fused_op_name": "fused_gated_shared_hc_combine",
+  "live_outputs": [
+    "h"
+  ],
+  "stages": [
+    {
+      "args": {
+        "routed": "routed",
+        "sg": "sg",
+        "shared": "shared",
+        "tokens": "tokens",
+        "y": "y"
+      },
+      "spec": {
+        "dims": {
+          "tokens": {
+            "max": 32768,
+            "min": 1
+          }
+        },
+        "math": [
+          {
+            "func": "sigmoid",
+            "inputs": [
+              "sg"
+            ],
+            "op": "pointwise",
+            "out": "g"
+          },
+          {
+            "func": "mul",
+            "inputs": [
+              "g",
+              "shared"
+            ],
+            "op": "pointwise",
+            "out": "term"
+          },
+          {
+            "func": "add",
+            "inputs": [
+              "routed",
+              "term"
+            ],
+            "op": "pointwise",
+            "out": "sum"
+          },
+          {
+            "func": "cast_bf16",
+            "inputs": [
+              "sum"
+            ],
+            "op": "pointwise",
+            "out": "rounded"
+          },
+          {
+            "input": "rounded",
+            "op": "reshape",
+            "out": "y",
+            "shape": [
+              "8*tokens",
+              "256"
+            ]
+          }
+        ],
+        "numerics": {
+          "min_acc_dtype": "f32",
+          "mode": "exact_algebraic",
+          "require_finite": true
+        },
+        "op_name": "add_sigmoid_gated",
+        "params": [
+          {
+            "access": "in",
+            "dtype": "bf16",
+            "kind": "buffer",
+            "name": "routed",
+            "shape": [
+              "tokens",
+              "8",
+              "256"
+            ],
+            "value_range": {
+              "max": 65536.0,
+              "min": -65536.0
+            }
+          },
+          {
+            "access": "in",
+            "dtype": "bf16",
+            "kind": "buffer",
+            "name": "shared",
+            "shape": [
+              "tokens",
+              "8",
+              "256"
+            ],
+            "value_range": {
+              "max": 65536.0,
+              "min": -65536.0
+            }
+          },
+          {
+            "access": "in",
+            "dtype": "bf16",
+            "kind": "buffer",
+            "name": "sg",
+            "shape": [
+              "tokens",
+              "1",
+              "1"
+            ],
+            "value_range": {
+              "max": 65536.0,
+              "min": -65536.0
+            }
+          },
+          {
+            "access": "out",
+            "dtype": "bf16",
+            "kind": "buffer",
+            "name": "y",
+            "shape": [
+              "8*tokens",
+              "256"
+            ]
+          },
+          {
+            "binds_dim": "tokens",
+            "dtype": "u32",
+            "kind": "scalar",
+            "name": "tokens",
+            "positive": true
+          }
+        ]
+      }
+    },
+    {
+      "args": {
+        "h": "h",
+        "inject": "inject",
+        "tokens": "tokens",
+        "y": "y"
+      },
+      "spec": {
+        "dims": {
+          "tokens": {
+            "max": 32768,
+            "min": 1
+          }
+        },
+        "math": [
+          {
+            "input": "inject",
+            "op": "reshape",
+            "out": "inj",
+            "shape": [
+              "tokens",
+              "4",
+              "1",
+              "1"
+            ]
+          },
+          {
+            "const_f64": 0.25,
+            "func": "scale",
+            "inputs": [
+              "inj"
+            ],
+            "op": "pointwise",
+            "out": "scaled"
+          },
+          {
+            "func": "sigmoid",
+            "inputs": [
+              "scaled"
+            ],
+            "op": "pointwise",
+            "out": "gate"
+          },
+          {
+            "const_f64": 2.0,
+            "func": "scale",
+            "inputs": [
+              "gate"
+            ],
+            "op": "pointwise",
+            "out": "beta"
+          },
+          {
+            "input": "y",
+            "op": "reshape",
+            "out": "value",
+            "shape": [
+              "tokens",
+              "1",
+              "8",
+              "256"
+            ]
+          },
+          {
+            "func": "mul",
+            "inputs": [
+              "beta",
+              "value"
+            ],
+            "op": "pointwise",
+            "out": "update"
+          },
+          {
+            "input": "h",
+            "op": "reshape",
+            "out": "prior",
+            "shape": [
+              "tokens",
+              "4",
+              "8",
+              "256"
+            ]
+          },
+          {
+            "func": "add",
+            "inputs": [
+              "prior",
+              "update"
+            ],
+            "op": "pointwise",
+            "out": "next"
+          },
+          {
+            "func": "cast_bf16",
+            "inputs": [
+              "next"
+            ],
+            "op": "pointwise",
+            "out": "rounded"
+          },
+          {
+            "input": "rounded",
+            "op": "reshape",
+            "out": "h",
+            "shape": [
+              "32*tokens",
+              "256"
+            ]
+          }
+        ],
+        "numerics": {
+          "min_acc_dtype": "f32",
+          "mode": "exact_algebraic",
+          "require_finite": true
+        },
+        "op_name": "hc_add",
+        "params": [
+          {
+            "access": "in_out",
+            "dtype": "bf16",
+            "kind": "buffer",
+            "name": "h",
+            "shape": [
+              "32*tokens",
+              "256"
+            ],
+            "value_range": {
+              "max": 65536.0,
+              "min": -65536.0
+            }
+          },
+          {
+            "access": "in",
+            "dtype": "bf16",
+            "kind": "buffer",
+            "name": "y",
+            "shape": [
+              "8*tokens",
+              "256"
+            ],
+            "value_range": {
+              "max": 65536.0,
+              "min": -65536.0
+            }
+          },
+          {
+            "access": "in",
+            "dtype": "bf16",
+            "kind": "buffer",
+            "name": "inject",
+            "shape": [
+              "tokens",
+              "4"
+            ],
+            "value_range": {
+              "max": 65536.0,
+              "min": -65536.0
+            }
+          },
+          {
+            "binds_dim": "tokens",
+            "dtype": "u32",
+            "kind": "scalar",
+            "name": "tokens",
+            "positive": true
+          }
+        ]
+      }
+    }
+  ]
+}

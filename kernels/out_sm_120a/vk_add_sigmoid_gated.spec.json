@@ -1,0 +1,123 @@
+{
+  "op_name": "add_sigmoid_gated",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "routed",
+      "shape": [
+        "tokens",
+        "8",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "shared",
+      "shape": [
+        "tokens",
+        "8",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "sg",
+      "shape": [
+        "tokens",
+        "1",
+        "1"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "y",
+      "shape": [
+        "8*tokens",
+        "256"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "func": "sigmoid",
+      "inputs": [
+        "sg"
+      ],
+      "op": "pointwise",
+      "out": "g"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "g",
+        "shared"
+      ],
+      "op": "pointwise",
+      "out": "term"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "routed",
+        "term"
+      ],
+      "op": "pointwise",
+      "out": "sum"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "sum"
+      ],
+      "op": "pointwise",
+      "out": "rounded"
+    },
+    {
+      "input": "rounded",
+      "op": "reshape",
+      "out": "y",
+      "shape": [
+        "8*tokens",
+        "256"
+      ]
+    }
+  ]
+}

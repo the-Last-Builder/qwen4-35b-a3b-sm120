@@ -1,0 +1,94 @@
+{
+  "op_name": "gather_tail_masked",
+  "dims": {
+    "seqs": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "x",
+      "shape": [
+        "32768",
+        "2048"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "tail_indices",
+      "shape": [
+        "seqs"
+      ],
+      "value_range": {
+        "max": 32768.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "tail",
+      "shape": [
+        "seqs",
+        "2048"
+      ]
+    },
+    {
+      "binds_dim": "seqs",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "seqs",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "axis": 0,
+      "end": "1",
+      "input": "x",
+      "op": "slice",
+      "out": "first",
+      "start": "0"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "first"
+      ],
+      "op": "pointwise",
+      "out": "zero"
+    },
+    {
+      "axis": 0,
+      "inputs": [
+        "x",
+        "zero"
+      ],
+      "op": "concat",
+      "out": "padded"
+    },
+    {
+      "indices": "tail_indices",
+      "op": "gather",
+      "out": "tail",
+      "table": "padded"
+    }
+  ]
+}

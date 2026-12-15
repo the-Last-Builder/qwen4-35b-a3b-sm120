@@ -1,0 +1,68 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_ple_silu_add_bf16(.param .u64 gate, .param .u64 conv, .param .u64 h, .param .u32 tokens)
+{
+    .reg .b16 %h<9>;
+    .reg .b32 %r<9>;
+    .reg .b64 %rd<11>;
+    .reg .f32 %f<30>;
+    ld.param.u64 %rd0, [gate];
+    ld.param.u64 %rd1, [conv];
+    ld.param.u64 %rd2, [h];
+    ld.param.u32 %r0, [tokens];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %tid.x;
+    mad.lo.u32 %r3, %r1, 256, %r2;
+    mul.wide.u32 %rd3, %r3, 4;
+    add.u64 %rd4, %rd1, %rd3;
+    ld.global.f32 %f0, [%rd4];
+    cvt.rn.bf16x2.f32 %r4, %f0, %f0;
+    mov.b32 {%h0, %h1}, %r4;
+    cvt.f32.bf16 %f1, %h0;
+    cvt.f32.bf16 %f2, %h1;
+    mov.f32 %f3, 0fbbbb989d;
+    mov.f32 %f4, 0f3f000000;
+    fma.rn.f32 %f5, %f1, %f3, %f4;
+    cvt.sat.f32.f32 %f6, %f5;
+    mov.f32 %f7, 0f4b400001;
+    mov.f32 %f8, 0f437c0000;
+    fma.rm.f32 %f9, %f6, %f8, %f7;
+    add.f32 %f10, %f9, 0fcb40007f;
+    neg.f32 %f11, %f10;
+    mov.f32 %f12, 0fbfb8aa3b;
+    mov.f32 %f13, 0fb2a57060;
+    fma.rn.f32 %f14, %f1, %f12, %f11;
+    fma.rn.f32 %f15, %f1, %f13, %f14;
+    mov.b32 %r5, %f9;
+    shl.b32 %r6, %r5, 23;
+    mov.b32 %f16, %r6;
+    ex2.approx.ftz.f32 %f17, %f15;
+    mov.f32 %f18, 0f3f800000;
+    fma.rn.f32 %f19, %f17, %f16, %f18;
+    rcp.rn.f32 %f20, %f19;
+    mul.f32 %f21, %f1, %f20;
+    cvt.rn.bf16x2.f32 %r7, %f21, %f21;
+    mov.b32 {%h2, %h3}, %r7;
+    cvt.f32.bf16 %f22, %h2;
+    cvt.f32.bf16 %f23, %h3;
+    mul.wide.u32 %rd5, %r3, 2;
+    add.u64 %rd6, %rd0, %rd5;
+    ld.global.b16 %h4, [%rd6];
+    cvt.f32.bf16 %f24, %h4;
+    mul.wide.u32 %rd7, %r3, 2;
+    add.u64 %rd8, %rd2, %rd7;
+    ld.global.b16 %h5, [%rd8];
+    cvt.f32.bf16 %f25, %h5;
+    add.f32 %f26, %f24, %f22;
+    cvt.rn.bf16x2.f32 %r8, %f26, %f26;
+    mov.b32 {%h6, %h7}, %r8;
+    cvt.f32.bf16 %f27, %h6;
+    cvt.f32.bf16 %f28, %h7;
+    add.f32 %f29, %f25, %f27;
+    mul.wide.u32 %rd9, %r3, 2;
+    add.u64 %rd10, %rd2, %rd9;
+    cvt.rn.bf16.f32 %h8, %f29;
+    st.global.b16 [%rd10], %h8;
+    ret;
+}

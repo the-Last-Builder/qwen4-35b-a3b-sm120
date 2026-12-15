@@ -1,0 +1,108 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_gdn_conv_decode(.param .u64 raw, .param .u64 weight, .param .u64 slot_ids, .param .u64 positions, .param .u64 history, .param .u64 conv, .param .u32 tokens, .param .u32 slots)
+{
+    .reg .pred %p<5>;
+    .reg .b16 %h<11>;
+    .reg .b32 %r<16>;
+    .reg .b64 %rd<31>;
+    .reg .f32 %f<16>;
+    ld.param.u64 %rd0, [raw];
+    ld.param.u64 %rd1, [weight];
+    ld.param.u64 %rd2, [slot_ids];
+    ld.param.u64 %rd3, [positions];
+    ld.param.u64 %rd4, [history];
+    ld.param.u64 %rd5, [conv];
+    ld.param.u32 %r0, [tokens];
+    ld.param.u32 %r1, [slots];
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ctaid.y;
+    mov.u32 %r4, %tid.x;
+    mad.lo.u32 %r5, %r3, 256, %r4;
+    mad.lo.u32 %r6, %r2, 8192, %r5;
+    mul.wide.u32 %rd6, %r2, 4;
+    add.u64 %rd7, %rd2, %rd6;
+    ld.global.u32 %r7, [%rd7];
+    mul.wide.u32 %rd8, %r2, 4;
+    add.u64 %rd9, %rd3, %rd8;
+    ld.global.u32 %r8, [%rd9];
+    mul.wide.u32 %rd10, %r6, 2;
+    add.u64 %rd11, %rd0, %rd10;
+    ld.global.b16 %h0, [%rd11];
+    cvt.f32.bf16 %f0, %h0;
+    mov.f32 %f1, 0f00000000;
+    mov.f32 %f2, 0f00000000;
+    mov.f32 %f3, 0f00000000;
+    setp.ne.u32 %p0, %r7, 0;
+    @!%p0 bra L_ENDIF_0;
+    setp.lt.u32 %p1, %r7, %r1;
+    @!%p1 bra L_ENDIF_1;
+    mul.wide.u32 %rd12, %r7, 49152;
+    mad.wide.u32 %rd13, %r5, 2, %rd12;
+    add.u64 %rd14, %rd4, %rd13;
+    add.u64 %rd15, %rd14, 16384;
+    add.u64 %rd16, %rd14, 32768;
+    ld.global.b16 %h1, [%rd14];
+    cvt.f32.bf16 %f4, %h1;
+    ld.global.b16 %h2, [%rd15];
+    cvt.f32.bf16 %f5, %h2;
+    ld.global.b16 %h3, [%rd16];
+    cvt.f32.bf16 %f6, %h3;
+    mov.u32 %r9, 3;
+    setp.ge.u32 %p2, %r8, %r9;
+    @!%p2 bra L_ENDIF_2;
+    mov.f32 %f1, %f4;
+L_ENDIF_2:
+    mov.u32 %r10, 2;
+    setp.ge.u32 %p3, %r8, %r10;
+    @!%p3 bra L_ENDIF_3;
+    mov.f32 %f2, %f5;
+L_ENDIF_3:
+    mov.u32 %r11, 1;
+    setp.ge.u32 %p4, %r8, %r11;
+    @!%p4 bra L_ENDIF_4;
+    mov.f32 %f3, %f6;
+L_ENDIF_4:
+    cvt.rn.bf16.f32 %h4, %f5;
+    st.global.b16 [%rd14], %h4;
+    cvt.rn.bf16.f32 %h5, %f6;
+    st.global.b16 [%rd15], %h5;
+    cvt.rn.bf16.f32 %h6, %f0;
+    st.global.b16 [%rd16], %h6;
+L_ENDIF_1:
+L_ENDIF_0:
+    mov.f32 %f7, 0f00000000;
+    mov.u32 %r12, 0;
+    mul.wide.u32 %rd17, %r5, 8;
+    mad.wide.u32 %rd18, %r12, 2, %rd17;
+    add.u64 %rd19, %rd1, %rd18;
+    ld.global.b16 %h7, [%rd19];
+    cvt.f32.bf16 %f8, %h7;
+    fma.rn.f32 %f9, %f8, %f1, %f7;
+    mov.u32 %r13, 1;
+    mul.wide.u32 %rd20, %r5, 8;
+    mad.wide.u32 %rd21, %r13, 2, %rd20;
+    add.u64 %rd22, %rd1, %rd21;
+    ld.global.b16 %h8, [%rd22];
+    cvt.f32.bf16 %f10, %h8;
+    fma.rn.f32 %f11, %f10, %f2, %f9;
+    mov.u32 %r14, 2;
+    mul.wide.u32 %rd23, %r5, 8;
+    mad.wide.u32 %rd24, %r14, 2, %rd23;
+    add.u64 %rd25, %rd1, %rd24;
+    ld.global.b16 %h9, [%rd25];
+    cvt.f32.bf16 %f12, %h9;
+    fma.rn.f32 %f13, %f12, %f3, %f11;
+    mov.u32 %r15, 3;
+    mul.wide.u32 %rd26, %r5, 8;
+    mad.wide.u32 %rd27, %r15, 2, %rd26;
+    add.u64 %rd28, %rd1, %rd27;
+    ld.global.b16 %h10, [%rd28];
+    cvt.f32.bf16 %f14, %h10;
+    fma.rn.f32 %f15, %f14, %f0, %f13;
+    mul.wide.u32 %rd29, %r6, 4;
+    add.u64 %rd30, %rd5, %rd29;
+    st.global.f32 [%rd30], %f15;
+    ret;
+}

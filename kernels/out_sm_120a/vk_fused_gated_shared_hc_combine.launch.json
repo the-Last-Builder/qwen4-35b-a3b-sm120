@@ -1,0 +1,15 @@
+{
+  "entry": "vk_fused_gated_shared_hc_combine",
+  "target_sm": "sm_120a",
+  "grid": [
+    "32*tokens",
+    "1",
+    "1"
+  ],
+  "block": [
+    256,
+    1,
+    1
+  ],
+  "static_smem_bytes": 0
+}

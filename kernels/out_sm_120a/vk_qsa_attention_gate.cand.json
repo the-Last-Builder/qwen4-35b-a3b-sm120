@@ -1,0 +1,96 @@
+{
+  "op": "qsa_attention_gate",
+  "provenance": {
+    "target_sm": "sm_120a",
+    "repro_cmd": "verikernel compile --ptx vk_qsa_attention_gate.ptx --spec vk_qsa_attention_gate.spec.json --launch vk_qsa_attention_gate.launch.json --out-cubin vk_qsa_attention_gate.cubin --out-candidate vk_qsa_attention_gate.candidate.json --op qsa_attention_gate --module-name vk_qsa_attention_gate --timeout-ms 30000"
+  },
+  "modules": [
+    {
+      "name": "vk_qsa_attention_gate",
+      "sha256": "5311753f80b8bc9774fc78f02b8e7fa070f15551319b768b7c741aa229a1f56b",
+      "source": "vk_qsa_attention_gate.cubin",
+      "kind": "Cubin",
+      "target_sm": "sm_120a"
+    }
+  ],
+  "locals": [],
+  "launches": [
+    {
+      "when": null,
+      "action": {
+        "Kernel": {
+          "module": 0,
+          "entry": "vk_qsa_attention_gate",
+          "grid": [
+            {
+              "Mul": [
+                {
+                  "Const": 16
+                },
+                {
+                  "Param": 3
+                }
+              ]
+            },
+            {
+              "Const": 1
+            },
+            {
+              "Const": 1
+            }
+          ],
+          "block": [
+            256,
+            1,
+            1
+          ],
+          "shared_mem": {
+            "Const": 0
+          },
+          "cluster": null,
+          "pdl": false,
+          "args": [
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 0
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 1
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 2
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 3
+                },
+                "dtype": "U32"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

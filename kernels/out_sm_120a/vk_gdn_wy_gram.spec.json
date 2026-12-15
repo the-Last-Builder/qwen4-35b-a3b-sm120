@@ -1,0 +1,95 @@
+{
+  "op_name": "gdn_wy_gram",
+  "dims": {
+    "chunks": {
+      "max": 544,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "q_chunk",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "128"
+      ],
+      "value_range": {
+        "max": 1.01,
+        "min": -1.01
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "k_chunk",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "128"
+      ],
+      "value_range": {
+        "max": 1.01,
+        "min": -1.01
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "kk",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "64"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "qk",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "64"
+      ]
+    },
+    {
+      "binds_dim": "chunks",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "chunks",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "lhs": "k_chunk",
+      "op": "contract",
+      "out": "kk",
+      "rhs": "k_chunk",
+      "transpose_rhs": true
+    },
+    {
+      "lhs": "q_chunk",
+      "op": "contract",
+      "out": "qk",
+      "rhs": "k_chunk",
+      "transpose_rhs": true
+    }
+  ]
+}

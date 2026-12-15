@@ -1,0 +1,96 @@
+{
+  "op": "gdn_wy_tril_inv2",
+  "provenance": {
+    "target_sm": "sm_120a",
+    "repro_cmd": "verikernel compile --ptx vk_gdn_wy_tril_inv2.ptx --spec vk_gdn_wy_tril_inv2.spec.json --launch vk_gdn_wy_tril_inv2.launch.json --out-cubin vk_gdn_wy_tril_inv2.cubin --out-candidate vk_gdn_wy_tril_inv2.candidate.json --op gdn_wy_tril_inv2 --module-name vk_gdn_wy_tril_inv2 --timeout-ms 30000"
+  },
+  "modules": [
+    {
+      "name": "vk_gdn_wy_tril_inv2",
+      "sha256": "220e27e387ef7e266ab64935e61113ea9bf987d5c4043b583a0d135e5747dfec",
+      "source": "vk_gdn_wy_tril_inv2.cubin",
+      "kind": "Cubin",
+      "target_sm": "sm_120a"
+    }
+  ],
+  "locals": [],
+  "launches": [
+    {
+      "when": null,
+      "action": {
+        "Kernel": {
+          "module": 0,
+          "entry": "vk_gdn_wy_tril_inv2",
+          "grid": [
+            {
+              "Mul": [
+                {
+                  "Const": 32
+                },
+                {
+                  "Param": 3
+                }
+              ]
+            },
+            {
+              "Const": 1
+            },
+            {
+              "Const": 1
+            }
+          ],
+          "block": [
+            32,
+            1,
+            1
+          ],
+          "shared_mem": {
+            "Const": 0
+          },
+          "cluster": null,
+          "pdl": false,
+          "args": [
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 0
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 1
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 2
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 3
+                },
+                "dtype": "U32"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

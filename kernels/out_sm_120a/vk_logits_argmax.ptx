@@ -1,0 +1,60 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_logits_argmax(.param .u64 raw, .param .u64 logits, .param .u64 sampled, .param .u32 seqs)
+{
+    .reg .pred %p<4>;
+    .reg .b16 %h<2>;
+    .reg .b32 %r<8>;
+    .reg .b64 %rd<14>;
+    .reg .f32 %f<4>;
+    ld.param.u64 %rd0, [raw];
+    ld.param.u64 %rd1, [logits];
+    ld.param.u64 %rd2, [sampled];
+    ld.param.u32 %r0, [seqs];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %tid.x;
+    mov.u32 %r3, 248320;
+    mov.u32 %r4, 0;
+L_LOOP_0:
+    setp.lt.u32 %p0, %r4, %r3;
+    @!%p0 bra L_EXIT_1;
+    add.u32 %r5, %r4, %r2;
+    mul.wide.u32 %rd3, %r1, 496640;
+    mad.wide.u32 %rd4, %r5, 2, %rd3;
+    add.u64 %rd5, %rd0, %rd4;
+    mul.wide.u32 %rd6, %r1, 993280;
+    mad.wide.u32 %rd7, %r5, 4, %rd6;
+    add.u64 %rd8, %rd1, %rd7;
+    ld.global.b16 %h0, [%rd5];
+    cvt.f32.bf16 %f0, %h0;
+    st.global.f32 [%rd8], %f0;
+    add.u32 %r4, %r4, 256;
+    bra L_LOOP_0;
+L_EXIT_1:
+    setp.eq.u32 %p1, %r2, 0;
+    @!%p1 bra L_ENDIF_2;
+    mov.f32 %f1, 0fff7fffff;
+    mov.u32 %r6, 0;
+    mov.u32 %r7, 0;
+L_LOOP_3:
+    setp.lt.u32 %p2, %r7, %r3;
+    @!%p2 bra L_EXIT_4;
+    mul.wide.u32 %rd9, %r1, 496640;
+    mad.wide.u32 %rd10, %r7, 2, %rd9;
+    add.u64 %rd11, %rd0, %rd10;
+    ld.global.b16 %h1, [%rd11];
+    cvt.f32.bf16 %f2, %h1;
+    setp.gt.f32 %p3, %f2, %f1;
+    selp.u32 %r6, %r7, %r6, %p3;
+    selp.f32 %f3, %f2, %f1, %p3;
+    mov.f32 %f1, %f3;
+    add.u32 %r7, %r7, 1;
+    bra L_LOOP_3;
+L_EXIT_4:
+    mul.wide.u32 %rd12, %r1, 4;
+    add.u64 %rd13, %rd2, %rd12;
+    st.global.u32 [%rd13], %r6;
+L_ENDIF_2:
+    ret;
+}

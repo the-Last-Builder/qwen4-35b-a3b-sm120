@@ -1,0 +1,64 @@
+{
+  "op_name": "hc_silu",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in_out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "x",
+      "shape": [
+        "tokens",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "const_f64": 0.25,
+      "func": "scale",
+      "inputs": [
+        "x"
+      ],
+      "op": "pointwise",
+      "out": "scaled"
+    },
+    {
+      "func": "silu",
+      "inputs": [
+        "scaled"
+      ],
+      "op": "pointwise",
+      "out": "activated"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "activated"
+      ],
+      "op": "pointwise",
+      "out": "x"
+    }
+  ]
+}

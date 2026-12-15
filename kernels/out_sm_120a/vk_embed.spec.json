@@ -1,0 +1,98 @@
+{
+  "op_name": "embed",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "ids",
+      "shape": [
+        "tokens"
+      ],
+      "value_range": {
+        "max": 248319.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "weight",
+      "shape": [
+        "248320",
+        "2048"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "h",
+      "shape": [
+        "4*tokens",
+        "2048"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "indices": "ids",
+      "op": "gather",
+      "out": "embedding",
+      "table": "weight"
+    },
+    {
+      "input": "embedding",
+      "op": "reshape",
+      "out": "one",
+      "shape": [
+        "tokens",
+        "1",
+        "2048"
+      ]
+    },
+    {
+      "axis": 1,
+      "inputs": [
+        "one",
+        "one",
+        "one",
+        "one"
+      ],
+      "op": "concat",
+      "out": "expanded"
+    },
+    {
+      "input": "expanded",
+      "op": "reshape",
+      "out": "h",
+      "shape": [
+        "4*tokens",
+        "2048"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,213 @@
+{
+  "op_name": "gdn_wy_vnew",
+  "dims": {
+    "seqs": {
+      "max": 32,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "w",
+      "shape": [
+        "544",
+        "32",
+        "64",
+        "128"
+      ],
+      "value_range": {
+        "max": 256.0,
+        "min": -256.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "u",
+      "shape": [
+        "544",
+        "32",
+        "64",
+        "128"
+      ],
+      "value_range": {
+        "max": 100000000.0,
+        "min": -100000000.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "chunk_ids",
+      "shape": [
+        "seqs"
+      ],
+      "value_range": {
+        "max": 543.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "elem_invariant": {
+        "kind": "unique_except",
+        "value": 0
+      },
+      "kind": "buffer",
+      "name": "slot_ids",
+      "shape": [
+        "seqs"
+      ],
+      "value_range": {
+        "max": 31.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "reset_mask",
+      "shape": [
+        "seqs"
+      ],
+      "value_range": {
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "matrix",
+      "shape": [
+        "32",
+        "32",
+        "128",
+        "128"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "v_new",
+      "shape": [
+        "seqs",
+        "32",
+        "64",
+        "128"
+      ]
+    },
+    {
+      "binds_dim": "seqs",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "seqs",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "indices": "chunk_ids",
+      "op": "gather",
+      "out": "x",
+      "table": "w"
+    },
+    {
+      "indices": "chunk_ids",
+      "op": "gather",
+      "out": "y",
+      "table": "u"
+    },
+    {
+      "indices": "slot_ids",
+      "op": "gather",
+      "out": "prev",
+      "table": "matrix"
+    },
+    {
+      "input": "slot_ids",
+      "op": "reshape",
+      "out": "valid",
+      "shape": [
+        "seqs",
+        "1",
+        "1",
+        "1"
+      ]
+    },
+    {
+      "input": "reset_mask",
+      "op": "reshape",
+      "out": "reset",
+      "shape": [
+        "seqs",
+        "1",
+        "1",
+        "1"
+      ]
+    },
+    {
+      "const_f64": 0.0,
+      "func": "cmp_eq",
+      "inputs": [
+        "reset"
+      ],
+      "op": "pointwise",
+      "out": "carry"
+    },
+    {
+      "lhs": "x",
+      "op": "contract",
+      "out": "old",
+      "rhs": "prev",
+      "transpose_rhs": false
+    },
+    {
+      "const_f64": 0.0,
+      "func": "where",
+      "inputs": [
+        "carry",
+        "old"
+      ],
+      "op": "pointwise",
+      "out": "prior"
+    },
+    {
+      "func": "sub",
+      "inputs": [
+        "y",
+        "prior"
+      ],
+      "op": "pointwise",
+      "out": "err"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "where",
+      "inputs": [
+        "valid",
+        "err"
+      ],
+      "op": "pointwise",
+      "out": "v_new"
+    }
+  ]
+}

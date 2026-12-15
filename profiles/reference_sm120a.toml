@@ -1,0 +1,14 @@
+[profile]
+name = "reference_sm120a"
+kind = "reference"
+package = "qwen4-35b-a3b-sm120"
+target_sm = "sm_120a"
+
+[metadata]
+precision = "bf16_dense_fp8_e4m3_experts"
+kv_dtype = "bf16"
+dense_projection = "single_row_gemv_multi_row_cublaslt"
+rope = "fp64_reduced_angles_fp32_trig"
+gdn_prefill = "wy_chunk_64"
+gdn_decode = "recurrent_single_step"
+expert_activations = "dynamic_e4m3_block128"

@@ -1,0 +1,161 @@
+{
+  "op_name": "hc_add",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in_out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "h",
+      "shape": [
+        "32*tokens",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "y",
+      "shape": [
+        "8*tokens",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "inject",
+      "shape": [
+        "tokens",
+        "4"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "input": "inject",
+      "op": "reshape",
+      "out": "inj",
+      "shape": [
+        "tokens",
+        "4",
+        "1",
+        "1"
+      ]
+    },
+    {
+      "const_f64": 0.25,
+      "func": "scale",
+      "inputs": [
+        "inj"
+      ],
+      "op": "pointwise",
+      "out": "scaled"
+    },
+    {
+      "func": "sigmoid",
+      "inputs": [
+        "scaled"
+      ],
+      "op": "pointwise",
+      "out": "gate"
+    },
+    {
+      "const_f64": 2.0,
+      "func": "scale",
+      "inputs": [
+        "gate"
+      ],
+      "op": "pointwise",
+      "out": "beta"
+    },
+    {
+      "input": "y",
+      "op": "reshape",
+      "out": "value",
+      "shape": [
+        "tokens",
+        "1",
+        "8",
+        "256"
+      ]
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "beta",
+        "value"
+      ],
+      "op": "pointwise",
+      "out": "update"
+    },
+    {
+      "input": "h",
+      "op": "reshape",
+      "out": "prior",
+      "shape": [
+        "tokens",
+        "4",
+        "8",
+        "256"
+      ]
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "prior",
+        "update"
+      ],
+      "op": "pointwise",
+      "out": "next"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "next"
+      ],
+      "op": "pointwise",
+      "out": "rounded"
+    },
+    {
+      "input": "rounded",
+      "op": "reshape",
+      "out": "h",
+      "shape": [
+        "32*tokens",
+        "256"
+      ]
+    }
+  ]
+}

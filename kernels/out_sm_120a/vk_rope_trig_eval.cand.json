@@ -1,0 +1,79 @@
+{
+  "op": "rope_trig_eval",
+  "provenance": {
+    "target_sm": "sm_120a",
+    "repro_cmd": "verikernel compile --ptx vk_rope_trig_eval.ptx --spec vk_rope_trig_eval.spec.json --launch vk_rope_trig_eval.launch.json --out-cubin vk_rope_trig_eval.cubin --out-candidate vk_rope_trig_eval.candidate.json --op rope_trig_eval --module-name vk_rope_trig_eval --timeout-ms 30000"
+  },
+  "modules": [
+    {
+      "name": "vk_rope_trig_eval",
+      "sha256": "1c2e2670d506f4524c0b20f03da5b5cbe8043c7ddfccfe65f790152645f927f8",
+      "source": "vk_rope_trig_eval.cubin",
+      "kind": "Cubin",
+      "target_sm": "sm_120a"
+    }
+  ],
+  "locals": [],
+  "launches": [
+    {
+      "when": null,
+      "action": {
+        "Kernel": {
+          "module": 0,
+          "entry": "vk_rope_trig_eval",
+          "grid": [
+            {
+              "Param": 2
+            },
+            {
+              "Const": 1
+            },
+            {
+              "Const": 1
+            }
+          ],
+          "block": [
+            32,
+            1,
+            1
+          ],
+          "shared_mem": {
+            "Const": 0
+          },
+          "cluster": null,
+          "pdl": false,
+          "args": [
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 0
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 1
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 2
+                },
+                "dtype": "U32"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

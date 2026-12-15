@@ -1,0 +1,69 @@
+{
+  "op": "hc_silu",
+  "provenance": {
+    "target_sm": "sm_120a",
+    "repro_cmd": "verikernel compile --ptx vk_hc_silu.ptx --spec vk_hc_silu.spec.json --launch vk_hc_silu.launch.json --out-cubin vk_hc_silu.cubin --out-candidate vk_hc_silu.candidate.json --op hc_silu --module-name vk_hc_silu --timeout-ms 30000"
+  },
+  "modules": [
+    {
+      "name": "vk_hc_silu",
+      "sha256": "f38a2fccaa7c4bc570240d00d478dc509ff84583ecb4f5661345c47d8eebf704",
+      "source": "vk_hc_silu.cubin",
+      "kind": "Cubin",
+      "target_sm": "sm_120a"
+    }
+  ],
+  "locals": [],
+  "launches": [
+    {
+      "when": null,
+      "action": {
+        "Kernel": {
+          "module": 0,
+          "entry": "vk_hc_silu",
+          "grid": [
+            {
+              "Param": 1
+            },
+            {
+              "Const": 1
+            },
+            {
+              "Const": 1
+            }
+          ],
+          "block": [
+            256,
+            1,
+            1
+          ],
+          "shared_mem": {
+            "Const": 0
+          },
+          "cluster": null,
+          "pdl": false,
+          "args": [
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 0
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 1
+                },
+                "dtype": "U32"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

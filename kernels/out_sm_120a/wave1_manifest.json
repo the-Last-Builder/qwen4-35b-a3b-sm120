@@ -1,0 +1,740 @@
+{
+  "target_sm": "sm_120a",
+  "kernels": [
+    {
+      "op_name": "add_sigmoid_gated",
+      "variant": "stage",
+      "symbol": "vk_add_sigmoid_gated",
+      "cubin": "vk_add_sigmoid_gated.cubin",
+      "cubin_sha256": "3923bf42732e8d3ee7c5f034faf0c5ef73272fc82fccfeb5dea3f5856f77df60",
+      "vkcert": "vk_add_sigmoid_gated.cubin.vkcert.json",
+      "vkcert_sha256": "f7f1268bc45e7fbe5326a2b7d3af62ecf05e0e0a4bcdf334fb89033a2452f436",
+      "candidate": "vk_add_sigmoid_gated.candidate.json",
+      "params": [
+        "routed",
+        "shared",
+        "sg",
+        "y",
+        "tokens"
+      ],
+      "grid": [
+        "8*tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 14,
+      "spills": 0
+    },
+    {
+      "op_name": "decode_gemv_bf16_k2048",
+      "variant": "decode_opt",
+      "symbol": "vk_decode_gemv_bf16_k2048",
+      "cubin": "vk_decode_gemv_bf16_k2048.cubin",
+      "cubin_sha256": "2a5d03178afdafd9c93bd120795a80617827653cd9319968f2b49a7e5a634571",
+      "vkcert": "vk_decode_gemv_bf16_k2048.cubin.vkcert.json",
+      "vkcert_sha256": "43fc781a3e0d802f61c643baf8130dd6b0d405a886dfd121439b94fafb7c2cf1",
+      "candidate": "vk_decode_gemv_bf16_k2048.candidate.json",
+      "params": [
+        "x",
+        "w",
+        "out",
+        "n"
+      ],
+      "grid": [
+        "n",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 21,
+      "spills": 0
+    },
+    {
+      "op_name": "decode_gemv_bf16_k256",
+      "variant": "decode_opt",
+      "symbol": "vk_decode_gemv_bf16_k256",
+      "cubin": "vk_decode_gemv_bf16_k256.cubin",
+      "cubin_sha256": "f34dd0cf8ab7d09a7e03e537263b2091a28530e52c3bba3c8cc433098746f852",
+      "vkcert": "vk_decode_gemv_bf16_k256.cubin.vkcert.json",
+      "vkcert_sha256": "cce132ede837466c8285339c3537eaa26004684542c078a8ef49a49b2a3e8fe0",
+      "candidate": "vk_decode_gemv_bf16_k256.candidate.json",
+      "params": [
+        "x",
+        "w",
+        "out",
+        "n"
+      ],
+      "grid": [
+        "n",
+        "1",
+        "1"
+      ],
+      "block": [
+        32,
+        1,
+        1
+      ],
+      "regs": 19,
+      "spills": 0
+    },
+    {
+      "op_name": "decode_gemv_bf16_k4096",
+      "variant": "decode_opt",
+      "symbol": "vk_decode_gemv_bf16_k4096",
+      "cubin": "vk_decode_gemv_bf16_k4096.cubin",
+      "cubin_sha256": "4b78b7da3c050e8ca07df83aa84c21f45d4f46b93ad043922d16c498b9341259",
+      "vkcert": "vk_decode_gemv_bf16_k4096.cubin.vkcert.json",
+      "vkcert_sha256": "1981e4278c51503f25bc0e7985c448d5b994e5f9f61c7495f02275694d3af44d",
+      "candidate": "vk_decode_gemv_bf16_k4096.candidate.json",
+      "params": [
+        "x",
+        "w",
+        "out",
+        "n"
+      ],
+      "grid": [
+        "n",
+        "1",
+        "1"
+      ],
+      "block": [
+        512,
+        1,
+        1
+      ],
+      "regs": 22,
+      "spills": 0
+    },
+    {
+      "op_name": "decode_gemv_bf16_k512",
+      "variant": "decode_opt",
+      "symbol": "vk_decode_gemv_bf16_k512",
+      "cubin": "vk_decode_gemv_bf16_k512.cubin",
+      "cubin_sha256": "af14177539e574edbd11fcb3fea46c5ed95d5412f008bc40e91a38a153766d0a",
+      "vkcert": "vk_decode_gemv_bf16_k512.cubin.vkcert.json",
+      "vkcert_sha256": "58d3036d80bb42ada6f5d0f6ebb4e445bf2bbb2524b8eaea0828c9939cf79539",
+      "candidate": "vk_decode_gemv_bf16_k512.candidate.json",
+      "params": [
+        "x",
+        "w",
+        "out",
+        "n"
+      ],
+      "grid": [
+        "n",
+        "1",
+        "1"
+      ],
+      "block": [
+        64,
+        1,
+        1
+      ],
+      "regs": 21,
+      "spills": 0
+    },
+    {
+      "op_name": "decode_gemv_bf16_k8192",
+      "variant": "decode_opt",
+      "symbol": "vk_decode_gemv_bf16_k8192",
+      "cubin": "vk_decode_gemv_bf16_k8192.cubin",
+      "cubin_sha256": "6c3e167781616a37c1bca2929e8c9c51a511d7b843089501c68add2841a76bb6",
+      "vkcert": "vk_decode_gemv_bf16_k8192.cubin.vkcert.json",
+      "vkcert_sha256": "97d601060b2af7b04c8ef47bf8bbfe674da22fd0a4ee3c4d95ac4ac93e8db6b2",
+      "candidate": "vk_decode_gemv_bf16_k8192.candidate.json",
+      "params": [
+        "x",
+        "w",
+        "out",
+        "n"
+      ],
+      "grid": [
+        "n",
+        "1",
+        "1"
+      ],
+      "block": [
+        1024,
+        1,
+        1
+      ],
+      "regs": 38,
+      "spills": 0
+    },
+    {
+      "op_name": "embed",
+      "variant": "reference",
+      "symbol": "vk_embed",
+      "cubin": "vk_embed.cubin",
+      "cubin_sha256": "1fe229c3fb07d784121cc19996634322e06a8b12a59658b5f3d6ad372b98998e",
+      "vkcert": "vk_embed.cubin.vkcert.json",
+      "vkcert_sha256": "fe978ae714a41d8528ac4d6b95b6051b00b21949aa9b72266235dba238232f63",
+      "candidate": "vk_embed.candidate.json",
+      "params": [
+        "ids",
+        "weight",
+        "h",
+        "tokens"
+      ],
+      "grid": [
+        "4*tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 16,
+      "spills": 0
+    },
+    {
+      "op_name": "embed_lookup",
+      "variant": "stage",
+      "symbol": "vk_embed_lookup",
+      "cubin": "vk_embed_lookup.cubin",
+      "cubin_sha256": "c8a9f1980c8f4d2b1b39f06e33fc2915ec6a6a3ad07b1c03da7181c1203cf613",
+      "vkcert": "vk_embed_lookup.cubin.vkcert.json",
+      "vkcert_sha256": "aeb6693e21ed997cb135ca24f8916641f32a516a3ee8eb91cf1e67b4fee4996c",
+      "candidate": "vk_embed_lookup.candidate.json",
+      "params": [
+        "ids",
+        "weight",
+        "out",
+        "tokens"
+      ],
+      "grid": [
+        "tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 16,
+      "spills": 0
+    },
+    {
+      "op_name": "expand_4stream",
+      "variant": "stage",
+      "symbol": "vk_expand_4stream",
+      "cubin": "vk_expand_4stream.cubin",
+      "cubin_sha256": "92b17d962c74666679efeb73be88b1349e299229a48ff0b7b5697d7082e177dc",
+      "vkcert": "vk_expand_4stream.cubin.vkcert.json",
+      "vkcert_sha256": "5a70d5fcdad754d07dc9232665996d6fc7a101788f720a3ebedb88f721e409c5",
+      "candidate": "vk_expand_4stream.candidate.json",
+      "params": [
+        "x",
+        "out",
+        "tokens"
+      ],
+      "grid": [
+        "tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 12,
+      "spills": 0
+    },
+    {
+      "op_name": "fused_gated_shared_hc_combine",
+      "variant": "fused",
+      "symbol": "vk_fused_gated_shared_hc_combine",
+      "cubin": "vk_fused_gated_shared_hc_combine.cubin",
+      "cubin_sha256": "c3d92b1893a6eb05f8d7510c0b0caad29bb07bdec8ca904f7facd3f560c23861",
+      "vkcert": "vk_fused_gated_shared_hc_combine.cubin.vkcert.json",
+      "vkcert_sha256": "35f8ff269d45608a02a8fdc652db99ab8e3700cd7cebe26de5e3cc796d5d93c5",
+      "candidate": "vk_fused_gated_shared_hc_combine.candidate.json",
+      "params": [
+        "routed",
+        "shared",
+        "sg",
+        "h",
+        "inject",
+        "tokens"
+      ],
+      "grid": [
+        "32*tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 17,
+      "spills": 0
+    },
+    {
+      "op_name": "gather_tail_rows",
+      "variant": "indexed",
+      "symbol": "vk_gather_tail_rows",
+      "cubin": "vk_gather_tail_rows.cubin",
+      "cubin_sha256": "50c1447ddbaeac14da51f60a08375e371bbb9bc904ed062f0610a654615437a8",
+      "vkcert": "vk_gather_tail_rows.cubin.vkcert.json",
+      "vkcert_sha256": "9ccaf77edf3ec3424cef39179f122d38eec81b467e1f67e17979c3a739c457ec",
+      "candidate": "vk_gather_tail_rows.candidate.json",
+      "params": [
+        "x",
+        "tail_indices",
+        "tail",
+        "seqs"
+      ],
+      "grid": [
+        "seqs",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 16,
+      "spills": 0
+    },
+    {
+      "op_name": "hc_add",
+      "variant": "reference",
+      "symbol": "vk_hc_add",
+      "cubin": "vk_hc_add.cubin",
+      "cubin_sha256": "2215077757397bfe389c71651bade22337f2b88a928dd652294e4ac5d74da12f",
+      "vkcert": "vk_hc_add.cubin.vkcert.json",
+      "vkcert_sha256": "5186cca5d5b06d37402ccf13f8060400a6f4d74aba5856e661a58d211b7327c3",
+      "candidate": "vk_hc_add.candidate.json",
+      "params": [
+        "h",
+        "y",
+        "inject",
+        "tokens"
+      ],
+      "grid": [
+        "32*tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 15,
+      "spills": 0
+    },
+    {
+      "op_name": "hc_mix",
+      "variant": "reference",
+      "symbol": "vk_hc_mix",
+      "cubin": "vk_hc_mix.cubin",
+      "cubin_sha256": "b60825ade5fc7c86d2991c12c668420ebdda5955fc4e9be71c0440946266efe8",
+      "vkcert": "vk_hc_mix.cubin.vkcert.json",
+      "vkcert_sha256": "cb320fbfa7bae2be1b72e8bc344038fd687a5dff2dd67e2f851d2b6e35585e05",
+      "candidate": "vk_hc_mix.candidate.json",
+      "params": [
+        "norm",
+        "up",
+        "x",
+        "tokens"
+      ],
+      "grid": [
+        "8*tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 17,
+      "spills": 0
+    },
+    {
+      "op_name": "hc_norm",
+      "variant": "reference",
+      "symbol": "vk_hc_norm",
+      "cubin": "vk_hc_norm.cubin",
+      "cubin_sha256": "c21b9e5789b3e20906373a3dcbd52f327dba6e2857c5f48bd98da4c9777ae200",
+      "vkcert": "vk_hc_norm.cubin.vkcert.json",
+      "vkcert_sha256": "0174dfc1804f005fb9cf8ed93ab39c0177036b799efaf0bd7fa987667a149c5d",
+      "candidate": "vk_hc_norm.candidate.json",
+      "params": [
+        "x",
+        "weight",
+        "y",
+        "tokens"
+      ],
+      "grid": [
+        "4*tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 27,
+      "spills": 0
+    },
+    {
+      "op_name": "hc_silu",
+      "variant": "reference",
+      "symbol": "vk_hc_silu",
+      "cubin": "vk_hc_silu.cubin",
+      "cubin_sha256": "f38a2fccaa7c4bc570240d00d478dc509ff84583ecb4f5661345c47d8eebf704",
+      "vkcert": "vk_hc_silu.cubin.vkcert.json",
+      "vkcert_sha256": "a6a9633c5b5dab47373fe1b9e4ab1d4f51eed1b262a8bac52165985dad3c119f",
+      "candidate": "vk_hc_silu.candidate.json",
+      "params": [
+        "x",
+        "tokens"
+      ],
+      "grid": [
+        "tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 15,
+      "spills": 0
+    },
+    {
+      "op_name": "logits_argmax",
+      "variant": "reference",
+      "symbol": "vk_logits_argmax",
+      "cubin": "vk_logits_argmax.cubin",
+      "cubin_sha256": "c2b0452de02591312e440ca41211b2c1ae71b17516b6d10183f72fb98a2dd2c9",
+      "vkcert": "vk_logits_argmax.cubin.vkcert.json",
+      "vkcert_sha256": "066d736e4b5655d4399e2880a2ccc587bee2cab5058d1c0fbfd2e64c8c5bdf23",
+      "candidate": "vk_logits_argmax.candidate.json",
+      "params": [
+        "raw",
+        "logits",
+        "sampled",
+        "seqs"
+      ],
+      "grid": [
+        "seqs",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 12,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_fp8_quant_act_bf16",
+      "variant": "stage",
+      "symbol": "vk_moe_fp8_quant_act_bf16",
+      "cubin": "vk_moe_fp8_quant_act_bf16.cubin",
+      "cubin_sha256": "bc2f9af3af951fdb742a43fc0d8d60487037392fd6a7b7147ee9c3d1b537ad78",
+      "vkcert": "vk_moe_fp8_quant_act_bf16.cubin.vkcert.json",
+      "vkcert_sha256": "bb1b8e6d0f2f4ec85107779996a9062e2b96122113c4e69d06ed39ed0d961ab9",
+      "candidate": "vk_moe_fp8_quant_act_bf16.candidate.json",
+      "params": [
+        "x",
+        "x_q",
+        "x_scale",
+        "tokens"
+      ],
+      "grid": [
+        "tokens",
+        "16",
+        "1"
+      ],
+      "block": [
+        32,
+        1,
+        1
+      ],
+      "regs": 23,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_fp8_reduce_topk_bf16",
+      "variant": "stage",
+      "symbol": "vk_moe_fp8_reduce_topk_bf16",
+      "cubin": "vk_moe_fp8_reduce_topk_bf16.cubin",
+      "cubin_sha256": "65e9f0f5464491951cf81d25c2297edbbe96be0783a334dd39fa75dfd962e3e4",
+      "vkcert": "vk_moe_fp8_reduce_topk_bf16.cubin.vkcert.json",
+      "vkcert_sha256": "2ee2185bd0482a650d28768767cc09e0cc8a87a1bae622e6816c1d525413c81c",
+      "candidate": "vk_moe_fp8_reduce_topk_bf16.candidate.json",
+      "params": [
+        "ids",
+        "wts",
+        "partial",
+        "out",
+        "tokens",
+        "exp_start",
+        "exp_count"
+      ],
+      "grid": [
+        "tokens",
+        "8",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 40,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_merge",
+      "variant": "reference",
+      "symbol": "vk_moe_merge",
+      "cubin": "vk_moe_merge.cubin",
+      "cubin_sha256": "9512ef15ec3e257fd85c91d8cfa6f2c031dc69bd0d8d08302d3a4dacf307097b",
+      "vkcert": "vk_moe_merge.cubin.vkcert.json",
+      "vkcert_sha256": "c5d58918cca56757698b3944adbf1b1eefa365af8bbbdcc5ef9270d902859d6b",
+      "candidate": "vk_moe_merge.candidate.json",
+      "params": [
+        "routed",
+        "weights",
+        "shared",
+        "shared_gate",
+        "y",
+        "tokens"
+      ],
+      "grid": [
+        "8*tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 40,
+      "spills": 0
+    },
+    {
+      "op_name": "ple_dilated_conv",
+      "variant": "window",
+      "symbol": "vk_ple_dilated_conv",
+      "cubin": "vk_ple_dilated_conv.cubin",
+      "cubin_sha256": "562adf776d8e4372c0eb87e1e9fd032e7eb88b2f3df18616ba48dcb039439dc4",
+      "vkcert": "vk_ple_dilated_conv.cubin.vkcert.json",
+      "vkcert_sha256": "f40dfe992d0e3964c29e29ddb09603f067faddf90f54cb5100ccaa9afaf27beb",
+      "candidate": "vk_ple_dilated_conv.candidate.json",
+      "params": [
+        "norm",
+        "weight",
+        "history",
+        "conv",
+        "tokens"
+      ],
+      "grid": [
+        "tokens",
+        "32",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 20,
+      "spills": 0
+    },
+    {
+      "op_name": "ple_gate",
+      "variant": "reference",
+      "symbol": "vk_ple_gate",
+      "cubin": "vk_ple_gate.cubin",
+      "cubin_sha256": "d8feb2fa85a38dc0178e5739dccf5cab99f7bd0a2927de58faf27d320a05884d",
+      "vkcert": "vk_ple_gate.cubin.vkcert.json",
+      "vkcert_sha256": "2a9c2b087cd4c6fd6a4bd1d1b76ae7454552655505ab8dc28b3d2bb0834287ce",
+      "candidate": "vk_ple_gate.candidate.json",
+      "params": [
+        "key",
+        "query",
+        "value",
+        "gate",
+        "tokens"
+      ],
+      "grid": [
+        "4*tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 40,
+      "spills": 0
+    },
+    {
+      "op_name": "ple_silu_add",
+      "variant": "stage",
+      "symbol": "vk_ple_silu_add",
+      "cubin": "vk_ple_silu_add.cubin",
+      "cubin_sha256": "ff6611ecb4a2d4f16273752be2dcaad51ddbf546b2ba0a61120f4a8f330854cb",
+      "vkcert": "vk_ple_silu_add.cubin.vkcert.json",
+      "vkcert_sha256": "ba4802398a809fc1888121bc2057a487c44b24625924d9555ad70e9f1d1941b5",
+      "candidate": "vk_ple_silu_add.candidate.json",
+      "params": [
+        "gate",
+        "conv",
+        "h",
+        "tokens"
+      ],
+      "grid": [
+        "32*tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 15,
+      "spills": 0
+    },
+    {
+      "op_name": "rmsnorm_1pw_2048",
+      "variant": "stage",
+      "symbol": "vk_rmsnorm_1pw_2048",
+      "cubin": "vk_rmsnorm_1pw_2048.cubin",
+      "cubin_sha256": "c3717b71d8571988147d32684ab9d31d88e18ecca02487dd74875f7363a793c9",
+      "vkcert": "vk_rmsnorm_1pw_2048.cubin.vkcert.json",
+      "vkcert_sha256": "83aca3b105eed9ba2b913cbd440b293ef1a7f6f6d97765f9c91a4e9f11b03e8f",
+      "candidate": "vk_rmsnorm_1pw_2048.candidate.json",
+      "params": [
+        "x",
+        "weight",
+        "y",
+        "tokens"
+      ],
+      "grid": [
+        "tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 26,
+      "spills": 0
+    },
+    {
+      "op_name": "rmsnorm_1pw_256",
+      "variant": "stage",
+      "symbol": "vk_rmsnorm_1pw_256",
+      "cubin": "vk_rmsnorm_1pw_256.cubin",
+      "cubin_sha256": "41e7003392beeda34ffe8d44e7c3c0c815740731c52eeed9a7e3eff365529338",
+      "vkcert": "vk_rmsnorm_1pw_256.cubin.vkcert.json",
+      "vkcert_sha256": "9fcc7b72e810db96c639a815f150e9d1f88123cecd57d166f19a1e3f64adcad5",
+      "candidate": "vk_rmsnorm_1pw_256.candidate.json",
+      "params": [
+        "x",
+        "weight",
+        "y",
+        "tokens"
+      ],
+      "grid": [
+        "tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 20,
+      "spills": 0
+    },
+    {
+      "op_name": "rmsnorm_1pw_8192",
+      "variant": "stage",
+      "symbol": "vk_rmsnorm_1pw_8192",
+      "cubin": "vk_rmsnorm_1pw_8192.cubin",
+      "cubin_sha256": "a165940dea8e7940a351141c38f75a118bf9cb7ae47f65e708dd97f81aab09d2",
+      "vkcert": "vk_rmsnorm_1pw_8192.cubin.vkcert.json",
+      "vkcert_sha256": "337999e3b3e349b724758b38ed064c0b22efe25a8d7c019423c52823383aca54",
+      "candidate": "vk_rmsnorm_1pw_8192.candidate.json",
+      "params": [
+        "x",
+        "weight",
+        "y",
+        "tokens"
+      ],
+      "grid": [
+        "tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        1024,
+        1,
+        1
+      ],
+      "regs": 38,
+      "spills": 0
+    },
+    {
+      "op_name": "swiglu",
+      "variant": "reference",
+      "symbol": "vk_swiglu",
+      "cubin": "vk_swiglu.cubin",
+      "cubin_sha256": "a91ac5e41926fda8deac35c89dc53a68f48bf3bef20469077bf9749ec0dbf434",
+      "vkcert": "vk_swiglu.cubin.vkcert.json",
+      "vkcert_sha256": "b2cb9028304a2c1824a4ae8903bcaa8e43355a29a8ec020c061863048b3a9ad0",
+      "candidate": "vk_swiglu.candidate.json",
+      "params": [
+        "gate",
+        "up",
+        "act",
+        "tokens"
+      ],
+      "grid": [
+        "2*tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 16,
+      "spills": 0
+    }
+  ]
+}

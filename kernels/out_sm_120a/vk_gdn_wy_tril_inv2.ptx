@@ -1,0 +1,36 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_gdn_wy_tril_inv2(.param .u64 a_kk, .param .u64 indices, .param .u64 inverse, .param .u32 chunks)
+{
+    .reg .b32 %r<9>;
+    .reg .b64 %rd<11>;
+    .reg .f32 %f<5>;
+    ld.param.u64 %rd0, [a_kk];
+    ld.param.u64 %rd1, [indices];
+    ld.param.u64 %rd2, [inverse];
+    ld.param.u32 %r0, [chunks];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %tid.x;
+    shr.u32 %r3, %r2, 0;
+    mov.u32 %r4, 0;
+    and.b32 %r5, %r2, 0;
+    mul.wide.u32 %rd3, %r3, 4;
+    add.u64 %rd4, %rd1, %rd3;
+    mov.f32 %f0, 0f00000000;
+    mov.f32 %f1, 0f00000000;
+    mov.u32 %r6, 0;
+    mov.u32 %r7, 1;
+    mov.f32 %f2, 0f3f800000;
+    ld.global.u32 %r8, [%rd4];
+    mul.wide.u32 %rd5, %r1, 16384;
+    mad.wide.u32 %rd6, %r8, 4, %rd5;
+    add.u64 %rd7, %rd0, %rd6;
+    ld.global.f32 %f3, [%rd7];
+    neg.f32 %f4, %f3;
+    mul.wide.u32 %rd8, %r1, 512;
+    mad.wide.u32 %rd9, %r2, 16, %rd8;
+    add.u64 %rd10, %rd2, %rd9;
+    st.global.v4.f32 [%rd10], {%f2, %f0, %f4, %f2};
+    ret;
+}

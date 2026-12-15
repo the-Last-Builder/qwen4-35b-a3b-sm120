@@ -1,0 +1,34 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_gdn_conv_commit(.param .u64 rows, .param .u64 tail, .param .u64 destinations, .param .u64 history, .param .u32 chunks)
+{
+    .reg .pred %p<1>;
+    .reg .b32 %r<9>;
+    .reg .b64 %rd<14>;
+    ld.param.u64 %rd0, [rows];
+    ld.param.u64 %rd1, [tail];
+    ld.param.u64 %rd2, [destinations];
+    ld.param.u64 %rd3, [history];
+    ld.param.u32 %r0, [chunks];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %tid.x;
+    mul.wide.u32 %rd4, %r1, 4;
+    add.u64 %rd5, %rd2, %rd4;
+    ld.global.u32 %r3, [%rd5];
+    setp.eq.u32 %p0, %r3, 0;
+    @%p0 bra L_DONE;
+    mul.wide.u32 %rd6, %r1, 4;
+    add.u64 %rd7, %rd1, %rd6;
+    ld.global.u32 %r4, [%rd7];
+    mul.wide.u32 %rd8, %r4, 8192;
+    mad.wide.u32 %rd9, %r2, 16, %rd8;
+    add.u64 %rd10, %rd0, %rd9;
+    mul.wide.u32 %rd11, %r3, 8192;
+    mad.wide.u32 %rd12, %r2, 16, %rd11;
+    add.u64 %rd13, %rd3, %rd12;
+    ld.global.v4.b32 {%r5, %r6, %r7, %r8}, [%rd10];
+    st.global.v4.b32 [%rd13], {%r5, %r6, %r7, %r8};
+L_DONE:
+    ret;
+}

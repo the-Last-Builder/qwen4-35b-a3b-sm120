@@ -1,0 +1,21 @@
+[workspace]
+
+[package]
+name = "qwen4-35b-a3b-sm120"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Makos text inference for Qwen4-35B-A3B-FP8 on Blackwell sm_120a"
+
+[[bin]]
+name = "makos"
+path = "src/main.rs"
+
+[dependencies]
+makos = { path = "../../makos/sdk", features = ["serve"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+
+[dev-dependencies]
+makos-testing = { path = "../../makos/testing", features = ["gpu", "serve"] }

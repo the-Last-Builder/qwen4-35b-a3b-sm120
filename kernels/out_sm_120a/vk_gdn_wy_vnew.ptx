@@ -1,0 +1,76 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_gdn_wy_vnew(.param .u64 w, .param .u64 u, .param .u64 chunk_ids, .param .u64 slot_ids, .param .u64 reset_mask, .param .u64 matrix, .param .u64 v_new, .param .u32 seqs)
+{
+    .reg .pred %p<3>;
+    .reg .b32 %r<14>;
+    .reg .b64 %rd<30>;
+    .reg .f32 %f<6>;
+    ld.param.u64 %rd0, [w];
+    ld.param.u64 %rd1, [u];
+    ld.param.u64 %rd2, [chunk_ids];
+    ld.param.u64 %rd3, [slot_ids];
+    ld.param.u64 %rd4, [reset_mask];
+    ld.param.u64 %rd5, [matrix];
+    ld.param.u64 %rd6, [v_new];
+    ld.param.u32 %r0, [seqs];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %ctaid.y;
+    mov.u32 %r3, %ctaid.z;
+    mov.u32 %r4, %tid.x;
+    mul.wide.u32 %rd7, %r1, 4;
+    add.u64 %rd8, %rd2, %rd7;
+    ld.global.u32 %r5, [%rd8];
+    mul.wide.u32 %rd9, %r1, 4;
+    add.u64 %rd10, %rd3, %rd9;
+    ld.global.u32 %r6, [%rd10];
+    mul.wide.u32 %rd11, %r1, 4;
+    add.u64 %rd12, %rd4, %rd11;
+    ld.global.u32 %r7, [%rd12];
+    mad.lo.u32 %r8, %r5, 32, %r2;
+    mad.lo.u32 %r9, %r1, 32, %r2;
+    setp.ne.u32 %p0, %r6, 0;
+    mov.f32 %f0, 0f00000000;
+    @!%p0 bra L_ENDIF_0;
+    mul.wide.u32 %rd13, %r6, 2097152;
+    mad.wide.u32 %rd14, %r2, 65536, %rd13;
+    add.u64 %rd15, %rd5, %rd14;
+    mul.wide.u32 %rd16, %r4, 4;
+    add.u64 %rd17, %rd15, %rd16;
+    setp.eq.u32 %p1, %r7, 0;
+    mov.f32 %f1, 0f00000000;
+    mad.lo.u32 %r10, %r8, 64, %r3;
+    @!%p1 bra L_ENDIF_1;
+    mul.wide.u32 %rd18, %r10, 512;
+    add.u64 %rd19, %rd0, %rd18;
+    mov.u32 %r11, 0;
+    mov.u32 %r12, 128;
+L_LOOP_2:
+    setp.lt.u32 %p2, %r11, %r12;
+    @!%p2 bra L_EXIT_3;
+    mul.wide.u32 %rd20, %r11, 4;
+    add.u64 %rd21, %rd19, %rd20;
+    ld.global.f32 %f2, [%rd21];
+    mul.wide.u32 %rd22, %r11, 512;
+    add.u64 %rd23, %rd17, %rd22;
+    ld.global.f32 %f3, [%rd23];
+    fma.rn.f32 %f1, %f2, %f3, %f1;
+    add.u32 %r11, %r11, 1;
+    bra L_LOOP_2;
+L_EXIT_3:
+L_ENDIF_1:
+    mul.wide.u32 %rd24, %r10, 512;
+    mad.wide.u32 %rd25, %r4, 4, %rd24;
+    add.u64 %rd26, %rd1, %rd25;
+    ld.global.f32 %f4, [%rd26];
+    sub.f32 %f5, %f4, %f1;
+    mov.f32 %f0, %f5;
+L_ENDIF_0:
+    mad.lo.u32 %r13, %r9, 64, %r3;
+    mul.wide.u32 %rd27, %r13, 512;
+    mad.wide.u32 %rd28, %r4, 4, %rd27;
+    add.u64 %rd29, %rd6, %rd28;
+    st.global.f32 [%rd29], %f0;
+    ret;
+}

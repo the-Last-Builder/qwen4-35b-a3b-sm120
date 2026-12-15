@@ -1,0 +1,15 @@
+{
+  "entry": "vk_moe_down",
+  "target_sm": "sm_120a",
+  "grid": [
+    "tokens",
+    "8",
+    "64"
+  ],
+  "block": [
+    32,
+    1,
+    1
+  ],
+  "static_smem_bytes": 0
+}

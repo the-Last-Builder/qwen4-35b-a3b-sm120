@@ -1,0 +1,146 @@
+{
+  "op_name": "gdn_wy_transform",
+  "dims": {
+    "chunks": {
+      "max": 544,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "inverse",
+      "shape": [
+        "32*chunks",
+        "32",
+        "32",
+        "4"
+      ],
+      "value_range": {
+        "max": 2.0,
+        "min": -2.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "w_raw",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "128"
+      ],
+      "value_range": {
+        "max": 1.01,
+        "min": -1.01
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "u_raw",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "128"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "w",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "128"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "u",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "128"
+      ]
+    },
+    {
+      "binds_dim": "chunks",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "chunks",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "input": "inverse",
+      "op": "reshape",
+      "out": "quad",
+      "shape": [
+        "32*chunks",
+        "32",
+        "32",
+        "2",
+        "2"
+      ]
+    },
+    {
+      "input": "quad",
+      "op": "transpose",
+      "out": "blocks",
+      "perm": [
+        0,
+        3,
+        1,
+        4,
+        2
+      ]
+    },
+    {
+      "input": "blocks",
+      "op": "reshape",
+      "out": "t",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "64"
+      ]
+    },
+    {
+      "lhs": "t",
+      "op": "contract",
+      "out": "w",
+      "rhs": "w_raw",
+      "transpose_rhs": false
+    },
+    {
+      "lhs": "t",
+      "op": "contract",
+      "out": "u",
+      "rhs": "u_raw",
+      "transpose_rhs": false
+    }
+  ]
+}

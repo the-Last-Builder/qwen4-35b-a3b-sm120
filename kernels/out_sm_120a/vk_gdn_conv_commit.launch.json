@@ -1,0 +1,15 @@
+{
+  "entry": "vk_gdn_conv_commit",
+  "target_sm": "sm_120a",
+  "grid": [
+    "chunks",
+    "1",
+    "1"
+  ],
+  "block": [
+    512,
+    1,
+    1
+  ],
+  "static_smem_bytes": 0
+}

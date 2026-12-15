@@ -1,0 +1,96 @@
+{
+  "op": "hc_mix",
+  "provenance": {
+    "target_sm": "sm_120a",
+    "repro_cmd": "verikernel compile --ptx vk_hc_mix.ptx --spec vk_hc_mix.spec.json --launch vk_hc_mix.launch.json --out-cubin vk_hc_mix.cubin --out-candidate vk_hc_mix.candidate.json --op hc_mix --module-name vk_hc_mix --timeout-ms 30000"
+  },
+  "modules": [
+    {
+      "name": "vk_hc_mix",
+      "sha256": "b60825ade5fc7c86d2991c12c668420ebdda5955fc4e9be71c0440946266efe8",
+      "source": "vk_hc_mix.cubin",
+      "kind": "Cubin",
+      "target_sm": "sm_120a"
+    }
+  ],
+  "locals": [],
+  "launches": [
+    {
+      "when": null,
+      "action": {
+        "Kernel": {
+          "module": 0,
+          "entry": "vk_hc_mix",
+          "grid": [
+            {
+              "Mul": [
+                {
+                  "Const": 8
+                },
+                {
+                  "Param": 3
+                }
+              ]
+            },
+            {
+              "Const": 1
+            },
+            {
+              "Const": 1
+            }
+          ],
+          "block": [
+            256,
+            1,
+            1
+          ],
+          "shared_mem": {
+            "Const": 0
+          },
+          "cluster": null,
+          "pdl": false,
+          "args": [
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 0
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 1
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 2
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 3
+                },
+                "dtype": "U32"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

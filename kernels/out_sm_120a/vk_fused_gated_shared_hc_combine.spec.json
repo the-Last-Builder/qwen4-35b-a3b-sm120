@@ -1,0 +1,250 @@
+{
+  "op_name": "fused_gated_shared_hc_combine",
+  "dims": {
+    "tokens": {
+      "min": 1,
+      "max": 32768,
+      "eq": null,
+      "multiple_of": null
+    }
+  },
+  "params": [
+    {
+      "kind": "buffer",
+      "name": "routed",
+      "dtype": "bf16",
+      "shape": [
+        "tokens",
+        "8",
+        "256"
+      ],
+      "access": "in",
+      "null_slot_protected": false,
+      "value_range": {
+        "min": -65536.0,
+        "max": 65536.0
+      }
+    },
+    {
+      "kind": "buffer",
+      "name": "shared",
+      "dtype": "bf16",
+      "shape": [
+        "tokens",
+        "8",
+        "256"
+      ],
+      "access": "in",
+      "null_slot_protected": false,
+      "value_range": {
+        "min": -65536.0,
+        "max": 65536.0
+      }
+    },
+    {
+      "kind": "buffer",
+      "name": "sg",
+      "dtype": "bf16",
+      "shape": [
+        "tokens",
+        "1",
+        "1"
+      ],
+      "access": "in",
+      "null_slot_protected": false,
+      "value_range": {
+        "min": -65536.0,
+        "max": 65536.0
+      }
+    },
+    {
+      "kind": "buffer",
+      "name": "h",
+      "dtype": "bf16",
+      "shape": [
+        "32 * tokens",
+        "256"
+      ],
+      "access": "in_out",
+      "null_slot_protected": false,
+      "value_range": {
+        "min": -65536.0,
+        "max": 65536.0
+      }
+    },
+    {
+      "kind": "buffer",
+      "name": "inject",
+      "dtype": "bf16",
+      "shape": [
+        "tokens",
+        "4"
+      ],
+      "access": "in",
+      "null_slot_protected": false,
+      "value_range": {
+        "min": -65536.0,
+        "max": 65536.0
+      }
+    },
+    {
+      "kind": "scalar",
+      "name": "tokens",
+      "dtype": "u32",
+      "binds_dim": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "mode": "exact_algebraic",
+    "min_acc_dtype": "f32",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "op": "pointwise",
+      "out": "__s0_g",
+      "func": "sigmoid",
+      "inputs": [
+        "sg"
+      ],
+      "const_f64": null
+    },
+    {
+      "op": "pointwise",
+      "out": "__s0_term",
+      "func": "mul",
+      "inputs": [
+        "__s0_g",
+        "shared"
+      ],
+      "const_f64": null
+    },
+    {
+      "op": "pointwise",
+      "out": "__s0_sum",
+      "func": "add",
+      "inputs": [
+        "routed",
+        "__s0_term"
+      ],
+      "const_f64": null
+    },
+    {
+      "op": "pointwise",
+      "out": "__s0_rounded",
+      "func": "cast_bf16",
+      "inputs": [
+        "__s0_sum"
+      ],
+      "const_f64": null
+    },
+    {
+      "op": "reshape",
+      "out": "__s0_y",
+      "input": "__s0_rounded",
+      "shape": [
+        "8 * tokens",
+        "256"
+      ]
+    },
+    {
+      "op": "reshape",
+      "out": "__s1_inj",
+      "input": "inject",
+      "shape": [
+        "tokens",
+        "4",
+        "1",
+        "1"
+      ]
+    },
+    {
+      "op": "pointwise",
+      "out": "__s1_scaled",
+      "func": "scale",
+      "inputs": [
+        "__s1_inj"
+      ],
+      "const_f64": 0.25
+    },
+    {
+      "op": "pointwise",
+      "out": "__s1_gate",
+      "func": "sigmoid",
+      "inputs": [
+        "__s1_scaled"
+      ],
+      "const_f64": null
+    },
+    {
+      "op": "pointwise",
+      "out": "__s1_beta",
+      "func": "scale",
+      "inputs": [
+        "__s1_gate"
+      ],
+      "const_f64": 2.0
+    },
+    {
+      "op": "reshape",
+      "out": "__s1_value",
+      "input": "__s0_y",
+      "shape": [
+        "tokens",
+        "1",
+        "8",
+        "256"
+      ]
+    },
+    {
+      "op": "pointwise",
+      "out": "__s1_update",
+      "func": "mul",
+      "inputs": [
+        "__s1_beta",
+        "__s1_value"
+      ],
+      "const_f64": null
+    },
+    {
+      "op": "reshape",
+      "out": "__s1_prior",
+      "input": "h",
+      "shape": [
+        "tokens",
+        "4",
+        "8",
+        "256"
+      ]
+    },
+    {
+      "op": "pointwise",
+      "out": "__s1_next",
+      "func": "add",
+      "inputs": [
+        "__s1_prior",
+        "__s1_update"
+      ],
+      "const_f64": null
+    },
+    {
+      "op": "pointwise",
+      "out": "__s1_rounded",
+      "func": "cast_bf16",
+      "inputs": [
+        "__s1_next"
+      ],
+      "const_f64": null
+    },
+    {
+      "op": "reshape",
+      "out": "h",
+      "input": "__s1_rounded",
+      "shape": [
+        "32 * tokens",
+        "256"
+      ]
+    }
+  ]
+}

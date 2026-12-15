@@ -1,0 +1,190 @@
+{
+  "op_name": "moe_fp8_reduce_topk_bf16",
+  "dims": {
+    "exp_count": {
+      "max": 256,
+      "min": 1
+    },
+    "exp_start": {
+      "max": 255,
+      "min": 0
+    },
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "ids",
+      "shape": [
+        "tokens",
+        "8"
+      ],
+      "value_range": {
+        "max": 255.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "wts",
+      "shape": [
+        "tokens",
+        "8"
+      ],
+      "value_range": {
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "partial",
+      "shape": [
+        "tokens",
+        "8",
+        "2048"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "out",
+      "shape": [
+        "tokens",
+        "2048"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    },
+    {
+      "binds_dim": "exp_start",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "exp_start",
+      "positive": false
+    },
+    {
+      "binds_dim": "exp_count",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "exp_count",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "func": "add",
+      "inputs": [
+        "exp_start",
+        "exp_count"
+      ],
+      "op": "pointwise",
+      "out": "end"
+    },
+    {
+      "func": "cmp_le",
+      "inputs": [
+        "exp_start",
+        "ids"
+      ],
+      "op": "pointwise",
+      "out": "ge"
+    },
+    {
+      "func": "cmp_lt",
+      "inputs": [
+        "ids",
+        "end"
+      ],
+      "op": "pointwise",
+      "out": "lt"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "ge",
+        "lt"
+      ],
+      "op": "pointwise",
+      "out": "owned"
+    },
+    {
+      "input": "owned",
+      "op": "reshape",
+      "out": "mask",
+      "shape": [
+        "tokens",
+        "8",
+        "1"
+      ]
+    },
+    {
+      "input": "wts",
+      "op": "reshape",
+      "out": "w",
+      "shape": [
+        "tokens",
+        "8",
+        "1"
+      ]
+    },
+    {
+      "const_f64": 0.0,
+      "func": "where",
+      "inputs": [
+        "mask",
+        "partial"
+      ],
+      "op": "pointwise",
+      "out": "local"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "w",
+        "local"
+      ],
+      "op": "pointwise",
+      "out": "product"
+    },
+    {
+      "axis": 1,
+      "input": "product",
+      "kind": "sum",
+      "op": "reduce",
+      "out": "total"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "total"
+      ],
+      "op": "pointwise",
+      "out": "out"
+    }
+  ]
+}

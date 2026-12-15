@@ -1,0 +1,53 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_ple_ngram_gather(.param .u64 table, .param .u64 rows, .param .u64 scale, .param .u64 embedding, .param .u32 tokens)
+{
+    .reg .b16 %h<7>;
+    .reg .b32 %r<10>;
+    .reg .b64 %rd<17>;
+    .reg .f32 %f<9>;
+    ld.param.u64 %rd0, [table];
+    ld.param.u64 %rd1, [rows];
+    ld.param.u64 %rd2, [scale];
+    ld.param.u64 %rd3, [embedding];
+    ld.param.u32 %r0, [tokens];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %ctaid.y;
+    mov.u32 %r3, %tid.x;
+    mul.wide.u32 %rd4, %r1, 64;
+    mad.wide.u32 %rd5, %r2, 4, %rd4;
+    add.u64 %rd6, %rd1, %rd5;
+    ld.global.u32 %r4, [%rd6];
+    ld.global.b16 %h0, [%rd2];
+    cvt.f32.bf16 %f0, %h0;
+    mul.wide.u32 %rd7, %r4, 128;
+    mad.wide.u32 %rd8, %r3, 4, %rd7;
+    add.u64 %rd9, %rd0, %rd8;
+    ld.global.u32 %r5, [%rd9];
+    mov.b32 {%h1, %h2}, %r5;
+    cvt.rn.f16x2.e4m3x2 %r6, %h1;
+    mov.b32 {%h3, %h4}, %r6;
+    cvt.f32.f16 %f1, %h3;
+    cvt.f32.f16 %f2, %h4;
+    cvt.rn.f16x2.e4m3x2 %r7, %h2;
+    mov.b32 {%h5, %h6}, %r7;
+    cvt.f32.f16 %f3, %h5;
+    cvt.f32.f16 %f4, %h6;
+    mul.wide.u32 %rd10, %r1, 4096;
+    mad.wide.u32 %rd11, %r2, 256, %rd10;
+    add.u64 %rd12, %rd3, %rd11;
+    mul.wide.u32 %rd13, %r3, 8;
+    add.u64 %rd14, %rd12, %rd13;
+    mul.f32 %f5, %f1, %f0;
+    mul.f32 %f6, %f2, %f0;
+    cvt.rn.bf16x2.f32 %r8, %f6, %f5;
+    add.u64 %rd15, %rd14, 0;
+    st.global.b32 [%rd15], %r8;
+    mul.f32 %f7, %f3, %f0;
+    mul.f32 %f8, %f4, %f0;
+    cvt.rn.bf16x2.f32 %r9, %f8, %f7;
+    add.u64 %rd16, %rd14, 4;
+    st.global.b32 [%rd16], %r9;
+    ret;
+}

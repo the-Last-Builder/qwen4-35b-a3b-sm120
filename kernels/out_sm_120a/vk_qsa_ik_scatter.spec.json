@@ -1,0 +1,96 @@
+{
+  "op_name": "qsa_ik_scatter",
+  "dims": {
+    "groups": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "ik",
+      "shape": [
+        "32768",
+        "128"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "completed",
+      "shape": [
+        "groups"
+      ],
+      "value_range": {
+        "max": 32767.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "elem_invariant": {
+        "kind": "unique"
+      },
+      "kind": "buffer",
+      "name": "rows",
+      "shape": [
+        "groups"
+      ],
+      "value_range": {
+        "max": 129758647.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in_out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "plane",
+      "shape": [
+        "129758648",
+        "128"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "binds_dim": "groups",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "groups",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "indices": "completed",
+      "op": "gather",
+      "out": "committed",
+      "table": "ik"
+    },
+    {
+      "base": "plane",
+      "indices": "rows",
+      "mode": "write",
+      "op": "scatter",
+      "out": "plane",
+      "values": "committed"
+    }
+  ]
+}

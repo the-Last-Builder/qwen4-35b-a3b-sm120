@@ -1,0 +1,136 @@
+{
+  "op": "gdn_wy_scale_tril",
+  "provenance": {
+    "target_sm": "sm_120a",
+    "repro_cmd": "verikernel compile --ptx vk_gdn_wy_scale_tril.ptx --spec vk_gdn_wy_scale_tril.spec.json --launch vk_gdn_wy_scale_tril.launch.json --out-cubin vk_gdn_wy_scale_tril.cubin --out-candidate vk_gdn_wy_scale_tril.candidate.json --op gdn_wy_scale_tril --module-name vk_gdn_wy_scale_tril --timeout-ms 30000"
+  },
+  "modules": [
+    {
+      "name": "vk_gdn_wy_scale_tril",
+      "sha256": "e94caaaf141dc5023483897b1a5eb40357fcdfb2dfce9994ef52e9b78fb7531b",
+      "source": "vk_gdn_wy_scale_tril.cubin",
+      "kind": "Cubin",
+      "target_sm": "sm_120a"
+    }
+  ],
+  "locals": [],
+  "launches": [
+    {
+      "when": null,
+      "action": {
+        "Kernel": {
+          "module": 0,
+          "entry": "vk_gdn_wy_scale_tril",
+          "grid": [
+            {
+              "Mul": [
+                {
+                  "Const": 32
+                },
+                {
+                  "Param": 7
+                }
+              ]
+            },
+            {
+              "Const": 64
+            },
+            {
+              "Const": 1
+            }
+          ],
+          "block": [
+            64,
+            1,
+            1
+          ],
+          "shared_mem": {
+            "Const": 0
+          },
+          "cluster": null,
+          "pdl": false,
+          "args": [
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 0
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 1
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 2
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 3
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 4
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 5
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 6
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 7
+                },
+                "dtype": "U32"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

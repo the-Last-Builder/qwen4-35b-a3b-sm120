@@ -1,0 +1,74 @@
+{
+  "op_name": "rope_trig_eval",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "angles_rad",
+      "shape": [
+        "tokens",
+        "32"
+      ],
+      "value_range": {
+        "max": 6.3,
+        "min": -6.3
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "trig",
+      "shape": [
+        "tokens",
+        "64"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "func": "cos",
+      "inputs": [
+        "angles_rad"
+      ],
+      "op": "pointwise",
+      "out": "cos"
+    },
+    {
+      "func": "sin",
+      "inputs": [
+        "angles_rad"
+      ],
+      "op": "pointwise",
+      "out": "sin"
+    },
+    {
+      "axis": 1,
+      "inputs": [
+        "cos",
+        "sin"
+      ],
+      "op": "concat",
+      "out": "trig"
+    }
+  ]
+}

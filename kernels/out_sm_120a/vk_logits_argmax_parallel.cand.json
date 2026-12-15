@@ -1,0 +1,89 @@
+{
+  "op": "logits_argmax_parallel",
+  "provenance": {
+    "target_sm": "sm_120a",
+    "repro_cmd": "verikernel compile --ptx vk_logits_argmax_parallel.ptx --spec vk_logits_argmax_parallel.spec.json --launch vk_logits_argmax_parallel.launch.json --out-cubin vk_logits_argmax_parallel.cubin --out-candidate vk_logits_argmax_parallel.candidate.json --op logits_argmax_parallel --module-name vk_logits_argmax_parallel --timeout-ms 30000"
+  },
+  "modules": [
+    {
+      "name": "vk_logits_argmax_parallel",
+      "sha256": "3d49417736a70104ff5477df729e7732ac13e7e9c775051aec37d42aa58bbce3",
+      "source": "vk_logits_argmax_parallel.cubin",
+      "kind": "Cubin",
+      "target_sm": "sm_120a"
+    }
+  ],
+  "locals": [],
+  "launches": [
+    {
+      "when": null,
+      "action": {
+        "Kernel": {
+          "module": 0,
+          "entry": "vk_logits_argmax_parallel",
+          "grid": [
+            {
+              "Param": 3
+            },
+            {
+              "Const": 1
+            },
+            {
+              "Const": 1
+            }
+          ],
+          "block": [
+            256,
+            1,
+            1
+          ],
+          "shared_mem": {
+            "Const": 0
+          },
+          "cluster": null,
+          "pdl": false,
+          "args": [
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 0
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 1
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 2
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 3
+                },
+                "dtype": "U32"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

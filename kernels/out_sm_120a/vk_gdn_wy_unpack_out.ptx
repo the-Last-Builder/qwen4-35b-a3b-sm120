@@ -1,0 +1,37 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_gdn_wy_unpack_out(.param .u64 o_chunk, .param .u64 source_rows, .param .u64 rows, .param .u64 o, .param .u32 valid)
+{
+    .reg .b32 %r<11>;
+    .reg .b64 %rd<14>;
+    .reg .f32 %f<1>;
+    ld.param.u64 %rd0, [o_chunk];
+    ld.param.u64 %rd1, [source_rows];
+    ld.param.u64 %rd2, [rows];
+    ld.param.u64 %rd3, [o];
+    ld.param.u32 %r0, [valid];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %ctaid.y;
+    mov.u32 %r3, %tid.x;
+    mul.wide.u32 %rd4, %r1, 4;
+    add.u64 %rd5, %rd1, %rd4;
+    ld.global.u32 %r4, [%rd5];
+    mul.wide.u32 %rd6, %r1, 4;
+    add.u64 %rd7, %rd2, %rd6;
+    ld.global.u32 %r5, [%rd7];
+    shr.u32 %r6, %r4, 6;
+    and.b32 %r7, %r4, 63;
+    mad.lo.u32 %r8, %r6, 32, %r2;
+    mad.lo.u32 %r9, %r8, 64, %r7;
+    mul.wide.u32 %rd8, %r9, 512;
+    mad.wide.u32 %rd9, %r3, 4, %rd8;
+    add.u64 %rd10, %rd0, %rd9;
+    ld.global.f32 %f0, [%rd10];
+    mad.lo.u32 %r10, %r5, 32, %r2;
+    mul.wide.u32 %rd11, %r10, 512;
+    mad.wide.u32 %rd12, %r3, 4, %rd11;
+    add.u64 %rd13, %rd3, %rd12;
+    st.global.f32 [%rd13], %f0;
+    ret;
+}

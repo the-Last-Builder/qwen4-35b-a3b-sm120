@@ -1,0 +1,27 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_embed(.param .u64 ids, .param .u64 weight, .param .u64 h, .param .u32 tokens)
+{
+    .reg .b32 %r<9>;
+    .reg .b64 %rd<11>;
+    ld.param.u64 %rd0, [ids];
+    ld.param.u64 %rd1, [weight];
+    ld.param.u64 %rd2, [h];
+    ld.param.u32 %r0, [tokens];
+    mov.u32 %r1, %ctaid.x;
+    shr.u32 %r2, %r1, 2;
+    mul.wide.u32 %rd3, %r2, 4;
+    add.u64 %rd4, %rd0, %rd3;
+    ld.global.u32 %r3, [%rd4];
+    mov.u32 %r4, %tid.x;
+    mul.wide.u32 %rd5, %r3, 4096;
+    mad.wide.u32 %rd6, %r4, 16, %rd5;
+    add.u64 %rd7, %rd1, %rd6;
+    mul.wide.u32 %rd8, %r1, 4096;
+    mad.wide.u32 %rd9, %r4, 16, %rd8;
+    add.u64 %rd10, %rd2, %rd9;
+    ld.global.v4.b32 {%r5, %r6, %r7, %r8}, [%rd7];
+    st.global.v4.b32 [%rd10], {%r5, %r6, %r7, %r8};
+    ret;
+}

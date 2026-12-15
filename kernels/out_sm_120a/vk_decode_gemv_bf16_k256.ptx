@@ -1,0 +1,76 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_decode_gemv_bf16_k256(.param .u64 x, .param .u64 w, .param .u64 out, .param .u32 n)
+{
+    .reg .pred %p<1>;
+    .reg .b16 %h<17>;
+    .reg .b32 %r<12>;
+    .reg .b64 %rd<10>;
+    .reg .f32 %f<31>;
+    ld.param.u64 %rd0, [x];
+    ld.param.u64 %rd1, [w];
+    ld.param.u64 %rd2, [out];
+    ld.param.u32 %r0, [n];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %laneid;
+    mul.wide.u32 %rd3, %r2, 16;
+    add.u64 %rd4, %rd0, %rd3;
+    mul.wide.u32 %rd5, %r1, 512;
+    mad.wide.u32 %rd6, %r2, 16, %rd5;
+    add.u64 %rd7, %rd1, %rd6;
+    mov.f32 %f0, 0f00000000;
+    ld.global.v4.b32 {%r3, %r4, %r5, %r6}, [%rd4];
+    mov.b32 {%h0, %h1}, %r3;
+    cvt.f32.bf16 %f1, %h0;
+    cvt.f32.bf16 %f2, %h1;
+    mov.b32 {%h2, %h3}, %r4;
+    cvt.f32.bf16 %f3, %h2;
+    cvt.f32.bf16 %f4, %h3;
+    mov.b32 {%h4, %h5}, %r5;
+    cvt.f32.bf16 %f5, %h4;
+    cvt.f32.bf16 %f6, %h5;
+    mov.b32 {%h6, %h7}, %r6;
+    cvt.f32.bf16 %f7, %h6;
+    cvt.f32.bf16 %f8, %h7;
+    ld.global.v4.b32 {%r7, %r8, %r9, %r10}, [%rd7];
+    mov.b32 {%h8, %h9}, %r7;
+    cvt.f32.bf16 %f9, %h8;
+    cvt.f32.bf16 %f10, %h9;
+    mov.b32 {%h10, %h11}, %r8;
+    cvt.f32.bf16 %f11, %h10;
+    cvt.f32.bf16 %f12, %h11;
+    mov.b32 {%h12, %h13}, %r9;
+    cvt.f32.bf16 %f13, %h12;
+    cvt.f32.bf16 %f14, %h13;
+    mov.b32 {%h14, %h15}, %r10;
+    cvt.f32.bf16 %f15, %h14;
+    cvt.f32.bf16 %f16, %h15;
+    fma.rn.f32 %f17, %f1, %f9, %f0;
+    fma.rn.f32 %f18, %f2, %f10, %f17;
+    fma.rn.f32 %f19, %f3, %f11, %f18;
+    fma.rn.f32 %f20, %f4, %f12, %f19;
+    fma.rn.f32 %f21, %f5, %f13, %f20;
+    fma.rn.f32 %f22, %f6, %f14, %f21;
+    fma.rn.f32 %f23, %f7, %f15, %f22;
+    fma.rn.f32 %f24, %f8, %f16, %f23;
+    mov.u32 %r11, %tid.x;
+    setp.eq.u32 %p0, %r11, 0;
+    shfl.sync.bfly.b32 %f25, %f24, 16, 31, 0xffffffff;
+    add.f32 %f26, %f24, %f25;
+    shfl.sync.bfly.b32 %f25, %f26, 8, 31, 0xffffffff;
+    add.f32 %f27, %f26, %f25;
+    shfl.sync.bfly.b32 %f25, %f27, 4, 31, 0xffffffff;
+    add.f32 %f28, %f27, %f25;
+    shfl.sync.bfly.b32 %f25, %f28, 2, 31, 0xffffffff;
+    add.f32 %f29, %f28, %f25;
+    shfl.sync.bfly.b32 %f25, %f29, 1, 31, 0xffffffff;
+    add.f32 %f30, %f29, %f25;
+    @!%p0 bra L_ENDIF_0;
+    mul.wide.u32 %rd8, %r1, 2;
+    add.u64 %rd9, %rd2, %rd8;
+    cvt.rn.bf16.f32 %h16, %f30;
+    st.global.b16 [%rd9], %h16;
+L_ENDIF_0:
+    ret;
+}

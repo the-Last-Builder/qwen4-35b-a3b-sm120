@@ -1,0 +1,30 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_ple_conv_window(.param .u64 rows, .param .u64 taps, .param .u64 windows, .param .u32 tokens)
+{
+    .reg .b32 %r<12>;
+    .reg .b64 %rd<11>;
+    ld.param.u64 %rd0, [rows];
+    ld.param.u64 %rd1, [taps];
+    ld.param.u64 %rd2, [windows];
+    ld.param.u32 %r0, [tokens];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %ctaid.y;
+    mov.u32 %r3, %ctaid.z;
+    mov.u32 %r4, %tid.x;
+    mad.lo.u32 %r5, %r1, 9, %r2;
+    mul.wide.u32 %rd3, %r5, 4;
+    add.u64 %rd4, %rd1, %rd3;
+    ld.global.u32 %r6, [%rd4];
+    mad.lo.u32 %r7, %r3, 512, %r4;
+    mul.wide.u32 %rd5, %r6, 16384;
+    mad.wide.u32 %rd6, %r7, 16, %rd5;
+    add.u64 %rd7, %rd0, %rd6;
+    mul.wide.u32 %rd8, %r5, 16384;
+    mad.wide.u32 %rd9, %r7, 16, %rd8;
+    add.u64 %rd10, %rd2, %rd9;
+    ld.global.v4.b32 {%r8, %r9, %r10, %r11}, [%rd7];
+    st.global.v4.b32 [%rd10], {%r8, %r9, %r10, %r11};
+    ret;
+}

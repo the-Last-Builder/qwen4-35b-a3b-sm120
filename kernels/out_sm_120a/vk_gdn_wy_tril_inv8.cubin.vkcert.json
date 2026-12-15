@@ -1,0 +1,11 @@
+{
+  "cubin_sha256": "dcc5901c844712eb2e156b990eaf0d1ae74bbfa4246b5fe7fb77ea87d2273631",
+  "entry": "vk_gdn_wy_tril_inv8",
+  "format_version": 1,
+  "launch_sha256": "b1d7ca5811b0da6bf4b97cafa3563258e0edb916ec1b1532c813fa366d4ecc7e",
+  "multicast_verified": false,
+  "ptx_sha256": "ebd7815aac51f16d913d51079be8dd9f37465f8199ebcf7bc55ddf130ab41261",
+  "solver": "dual",
+  "spec_sha256": "4d45717dd3051073d0afb61012f1ae012e187fd1f96500a1cadb8b3309bbba3d",
+  "target_sm": "sm_120a"
+}

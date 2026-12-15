@@ -1,0 +1,77 @@
+{
+  "op_name": "embed_lookup",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "ids",
+      "shape": [
+        "tokens"
+      ],
+      "value_range": {
+        "max": 248319.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "weight",
+      "shape": [
+        "248320",
+        "2048"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "out",
+      "shape": [
+        "tokens",
+        "2048"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "indices": "ids",
+      "op": "gather",
+      "out": "embedding",
+      "table": "weight"
+    },
+    {
+      "input": "embedding",
+      "op": "reshape",
+      "out": "out",
+      "shape": [
+        "tokens",
+        "2048"
+      ]
+    }
+  ]
+}

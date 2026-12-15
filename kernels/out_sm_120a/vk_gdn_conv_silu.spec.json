@@ -1,0 +1,88 @@
+{
+  "op_name": "gdn_conv_silu",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "conv",
+      "shape": [
+        "tokens",
+        "8192"
+      ],
+      "value_range": {
+        "max": 17179869184.0,
+        "min": -17179869184.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "active",
+      "shape": [
+        "tokens",
+        "1"
+      ],
+      "value_range": {
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "qkv",
+      "shape": [
+        "tokens",
+        "8192"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "func": "silu",
+      "inputs": [
+        "conv"
+      ],
+      "op": "pointwise",
+      "out": "activated"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "activated",
+        "active"
+      ],
+      "op": "pointwise",
+      "out": "masked"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "masked"
+      ],
+      "op": "pointwise",
+      "out": "qkv"
+    }
+  ]
+}

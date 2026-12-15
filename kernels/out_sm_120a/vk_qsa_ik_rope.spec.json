@@ -1,0 +1,268 @@
+{
+  "op_name": "qsa_ik_rope",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "mean",
+      "shape": [
+        "tokens",
+        "1",
+        "128"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "ik_norm",
+      "shape": [
+        "128"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "trig",
+      "shape": [
+        "tokens",
+        "64"
+      ],
+      "value_range": {
+        "max": 1.0,
+        "min": -1.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "ik",
+      "shape": [
+        "tokens",
+        "1",
+        "128"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "axis": 2,
+      "eps": 9.999999974752427e-7,
+      "input": "mean",
+      "keepdims": true,
+      "kind": "mean_sq",
+      "op": "reduce",
+      "out": "var"
+    },
+    {
+      "func": "rsqrt",
+      "inputs": [
+        "var"
+      ],
+      "op": "pointwise",
+      "out": "inv"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "mean",
+        "inv"
+      ],
+      "op": "pointwise",
+      "out": "unit"
+    },
+    {
+      "const_f64": 1.0,
+      "func": "add",
+      "inputs": [
+        "ik_norm"
+      ],
+      "op": "pointwise",
+      "out": "wt"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "unit",
+        "wt"
+      ],
+      "op": "pointwise",
+      "out": "weighted"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "weighted"
+      ],
+      "op": "pointwise",
+      "out": "norm"
+    },
+    {
+      "axis": 2,
+      "end": "32",
+      "input": "norm",
+      "op": "slice",
+      "out": "a",
+      "start": "0"
+    },
+    {
+      "axis": 2,
+      "end": "64",
+      "input": "norm",
+      "op": "slice",
+      "out": "b",
+      "start": "32"
+    },
+    {
+      "axis": 2,
+      "end": "128",
+      "input": "norm",
+      "op": "slice",
+      "out": "rest",
+      "start": "64"
+    },
+    {
+      "input": "trig",
+      "op": "reshape",
+      "out": "table",
+      "shape": [
+        "tokens",
+        "1",
+        "64"
+      ]
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "table"
+      ],
+      "op": "pointwise",
+      "out": "bf_trig"
+    },
+    {
+      "axis": 2,
+      "end": "32",
+      "input": "bf_trig",
+      "op": "slice",
+      "out": "cos",
+      "start": "0"
+    },
+    {
+      "axis": 2,
+      "end": "64",
+      "input": "bf_trig",
+      "op": "slice",
+      "out": "sin",
+      "start": "32"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "a",
+        "cos"
+      ],
+      "op": "pointwise",
+      "out": "ac"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "b",
+        "cos"
+      ],
+      "op": "pointwise",
+      "out": "bc"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "a",
+        "sin"
+      ],
+      "op": "pointwise",
+      "out": "as"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "b",
+        "sin"
+      ],
+      "op": "pointwise",
+      "out": "bs"
+    },
+    {
+      "func": "sub",
+      "inputs": [
+        "ac",
+        "bs"
+      ],
+      "op": "pointwise",
+      "out": "lo"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "bc",
+        "as"
+      ],
+      "op": "pointwise",
+      "out": "hi"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "lo"
+      ],
+      "op": "pointwise",
+      "out": "left"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "hi"
+      ],
+      "op": "pointwise",
+      "out": "right"
+    },
+    {
+      "axis": 2,
+      "inputs": [
+        "left",
+        "right",
+        "rest"
+      ],
+      "op": "concat",
+      "out": "ik"
+    }
+  ]
+}

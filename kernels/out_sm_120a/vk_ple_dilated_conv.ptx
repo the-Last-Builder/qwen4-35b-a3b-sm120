@@ -1,0 +1,70 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_ple_dilated_conv(.param .u64 norm, .param .u64 weight, .param .u64 history, .param .u64 conv, .param .u32 tokens)
+{
+    .reg .b16 %h<8>;
+    .reg .b32 %r<10>;
+    .reg .b64 %rd<27>;
+    .reg .f32 %f<13>;
+    ld.param.u64 %rd0, [norm];
+    ld.param.u64 %rd1, [weight];
+    ld.param.u64 %rd2, [history];
+    ld.param.u64 %rd3, [conv];
+    ld.param.u32 %r0, [tokens];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %ctaid.y;
+    mov.u32 %r3, %tid.x;
+    mad.lo.u32 %r4, %r2, 256, %r3;
+    mad.lo.u32 %r5, %r1, 8192, %r4;
+    mul.wide.u32 %rd4, %r1, 147456;
+    mad.wide.u32 %rd5, %r4, 2, %rd4;
+    add.u64 %rd6, %rd2, %rd5;
+    mov.f32 %f0, 0f00000000;
+    mov.u32 %r6, 0;
+    mul.wide.u32 %rd7, %r4, 8;
+    mad.wide.u32 %rd8, %r6, 2, %rd7;
+    add.u64 %rd9, %rd1, %rd8;
+    ld.global.b16 %h0, [%rd9];
+    cvt.f32.bf16 %f1, %h0;
+    add.u64 %rd10, %rd6, 0;
+    ld.global.b16 %h1, [%rd10];
+    cvt.f32.bf16 %f2, %h1;
+    mul.f32 %f3, %f2, %f1;
+    mov.u32 %r7, 1;
+    mul.wide.u32 %rd11, %r4, 8;
+    mad.wide.u32 %rd12, %r7, 2, %rd11;
+    add.u64 %rd13, %rd1, %rd12;
+    ld.global.b16 %h2, [%rd13];
+    cvt.f32.bf16 %f4, %h2;
+    add.u64 %rd14, %rd6, 49152;
+    ld.global.b16 %h3, [%rd14];
+    cvt.f32.bf16 %f5, %h3;
+    fma.rn.f32 %f6, %f5, %f4, %f3;
+    mov.u32 %r8, 2;
+    mul.wide.u32 %rd15, %r4, 8;
+    mad.wide.u32 %rd16, %r8, 2, %rd15;
+    add.u64 %rd17, %rd1, %rd16;
+    ld.global.b16 %h4, [%rd17];
+    cvt.f32.bf16 %f7, %h4;
+    add.u64 %rd18, %rd6, 98304;
+    ld.global.b16 %h5, [%rd18];
+    cvt.f32.bf16 %f8, %h5;
+    fma.rn.f32 %f9, %f8, %f7, %f6;
+    mov.u32 %r9, 3;
+    mul.wide.u32 %rd19, %r4, 8;
+    mad.wide.u32 %rd20, %r9, 2, %rd19;
+    add.u64 %rd21, %rd1, %rd20;
+    ld.global.b16 %h6, [%rd21];
+    cvt.f32.bf16 %f10, %h6;
+    mul.wide.u32 %rd22, %r5, 2;
+    add.u64 %rd23, %rd0, %rd22;
+    ld.global.b16 %h7, [%rd23];
+    cvt.f32.bf16 %f11, %h7;
+    fma.rn.f32 %f12, %f11, %f10, %f9;
+    mul.wide.u32 %rd24, %r1, 32768;
+    mad.wide.u32 %rd25, %r4, 4, %rd24;
+    add.u64 %rd26, %rd3, %rd25;
+    st.global.f32 [%rd26], %f12;
+    ret;
+}

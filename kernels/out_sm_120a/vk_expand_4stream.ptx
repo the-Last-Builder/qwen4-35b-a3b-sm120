@@ -1,0 +1,25 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_expand_4stream(.param .u64 x, .param .u64 out, .param .u32 tokens)
+{
+    .reg .b32 %r<7>;
+    .reg .b64 %rd<8>;
+    ld.param.u64 %rd0, [x];
+    ld.param.u64 %rd1, [out];
+    ld.param.u32 %r0, [tokens];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %tid.x;
+    mul.wide.u32 %rd2, %r1, 4096;
+    mad.wide.u32 %rd3, %r2, 16, %rd2;
+    add.u64 %rd4, %rd0, %rd3;
+    mul.wide.u32 %rd5, %r1, 16384;
+    mad.wide.u32 %rd6, %r2, 16, %rd5;
+    add.u64 %rd7, %rd1, %rd6;
+    ld.global.v4.b32 {%r3, %r4, %r5, %r6}, [%rd4];
+    st.global.v4.b32 [%rd7], {%r3, %r4, %r5, %r6};
+    st.global.v4.b32 [%rd7 + 4096], {%r3, %r4, %r5, %r6};
+    st.global.v4.b32 [%rd7 + 8192], {%r3, %r4, %r5, %r6};
+    st.global.v4.b32 [%rd7 + 12288], {%r3, %r4, %r5, %r6};
+    ret;
+}

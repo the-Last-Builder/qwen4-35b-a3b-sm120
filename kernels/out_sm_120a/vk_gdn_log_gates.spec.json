@@ -1,0 +1,245 @@
+{
+  "op_name": "gdn_log_gates",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "a",
+      "shape": [
+        "tokens",
+        "32"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "b",
+      "shape": [
+        "tokens",
+        "32"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "a_log",
+      "shape": [
+        "32"
+      ],
+      "value_range": {
+        "max": 16.0,
+        "min": -16.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "dt_bias",
+      "shape": [
+        "32"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "g",
+      "shape": [
+        "tokens",
+        "32"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "beta",
+      "shape": [
+        "tokens",
+        "32"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "func": "add",
+      "inputs": [
+        "a",
+        "dt_bias"
+      ],
+      "op": "pointwise",
+      "out": "u"
+    },
+    {
+      "func": "abs",
+      "inputs": [
+        "u"
+      ],
+      "op": "pointwise",
+      "out": "abs"
+    },
+    {
+      "func": "neg",
+      "inputs": [
+        "abs"
+      ],
+      "op": "pointwise",
+      "out": "neg"
+    },
+    {
+      "func": "exp",
+      "inputs": [
+        "neg"
+      ],
+      "op": "pointwise",
+      "out": "e"
+    },
+    {
+      "const_f64": 1.0,
+      "func": "add",
+      "inputs": [
+        "e"
+      ],
+      "op": "pointwise",
+      "out": "arg"
+    },
+    {
+      "func": "log",
+      "inputs": [
+        "arg"
+      ],
+      "op": "pointwise",
+      "out": "log"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "max",
+      "inputs": [
+        "u"
+      ],
+      "op": "pointwise",
+      "out": "positive"
+    },
+    {
+      "const_f64": -1.0,
+      "func": "add",
+      "inputs": [
+        "arg"
+      ],
+      "op": "pointwise",
+      "out": "rounded"
+    },
+    {
+      "func": "sub",
+      "inputs": [
+        "rounded",
+        "e"
+      ],
+      "op": "pointwise",
+      "out": "error"
+    },
+    {
+      "func": "div",
+      "inputs": [
+        "error",
+        "arg"
+      ],
+      "op": "pointwise",
+      "out": "correction"
+    },
+    {
+      "func": "sub",
+      "inputs": [
+        "log",
+        "correction"
+      ],
+      "op": "pointwise",
+      "out": "corrected"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "max",
+      "inputs": [
+        "corrected"
+      ],
+      "op": "pointwise",
+      "out": "log1p"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "log1p",
+        "positive"
+      ],
+      "op": "pointwise",
+      "out": "softplus"
+    },
+    {
+      "func": "exp",
+      "inputs": [
+        "a_log"
+      ],
+      "op": "pointwise",
+      "out": "alpha"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "alpha",
+        "softplus"
+      ],
+      "op": "pointwise",
+      "out": "rate"
+    },
+    {
+      "func": "neg",
+      "inputs": [
+        "rate"
+      ],
+      "op": "pointwise",
+      "out": "g"
+    },
+    {
+      "func": "sigmoid",
+      "inputs": [
+        "b"
+      ],
+      "op": "pointwise",
+      "out": "beta"
+    }
+  ]
+}

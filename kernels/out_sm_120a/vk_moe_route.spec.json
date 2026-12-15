@@ -1,0 +1,307 @@
+{
+  "op_name": "moe_route",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "scores",
+      "shape": [
+        "tokens",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "experts",
+      "shape": [
+        "tokens",
+        "8"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "weights",
+      "shape": [
+        "tokens",
+        "8"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "axis": 1,
+      "input": "scores",
+      "keepdims": true,
+      "kind": "max",
+      "op": "reduce",
+      "out": "maximum"
+    },
+    {
+      "func": "sub",
+      "inputs": [
+        "maximum",
+        "scores"
+      ],
+      "op": "pointwise",
+      "out": "gap"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "max",
+      "inputs": [
+        "gap"
+      ],
+      "op": "pointwise",
+      "out": "nonnegative"
+    },
+    {
+      "func": "neg",
+      "inputs": [
+        "nonnegative"
+      ],
+      "op": "pointwise",
+      "out": "shift"
+    },
+    {
+      "func": "exp",
+      "inputs": [
+        "shift"
+      ],
+      "op": "pointwise",
+      "out": "exponentials"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "max",
+      "inputs": [
+        "exponentials"
+      ],
+      "op": "pointwise",
+      "out": "terms"
+    },
+    {
+      "axis": 1,
+      "input": "terms",
+      "keepdims": true,
+      "kind": "sum",
+      "op": "reduce",
+      "out": "total"
+    },
+    {
+      "const_f64": 1.0,
+      "func": "max",
+      "inputs": [
+        "total"
+      ],
+      "op": "pointwise",
+      "out": "denom"
+    },
+    {
+      "func": "div",
+      "inputs": [
+        "terms",
+        "denom"
+      ],
+      "op": "pointwise",
+      "out": "prob"
+    },
+    {
+      "axis": 1,
+      "input": "prob",
+      "k": "8",
+      "largest": true,
+      "op": "top_k",
+      "out_indices": "experts",
+      "out_values": "selected"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "max",
+      "inputs": [
+        "selected"
+      ],
+      "op": "pointwise",
+      "out": "chosen"
+    },
+    {
+      "axis": 1,
+      "end": "1",
+      "input": "chosen",
+      "op": "slice",
+      "out": "mass0",
+      "start": "0"
+    },
+    {
+      "axis": 1,
+      "end": "2",
+      "input": "chosen",
+      "op": "slice",
+      "out": "p1",
+      "start": "1"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "mass0",
+        "p1"
+      ],
+      "op": "pointwise",
+      "out": "mass1"
+    },
+    {
+      "axis": 1,
+      "end": "3",
+      "input": "chosen",
+      "op": "slice",
+      "out": "p2",
+      "start": "2"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "mass1",
+        "p2"
+      ],
+      "op": "pointwise",
+      "out": "mass2"
+    },
+    {
+      "axis": 1,
+      "end": "4",
+      "input": "chosen",
+      "op": "slice",
+      "out": "p3",
+      "start": "3"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "mass2",
+        "p3"
+      ],
+      "op": "pointwise",
+      "out": "mass3"
+    },
+    {
+      "axis": 1,
+      "end": "5",
+      "input": "chosen",
+      "op": "slice",
+      "out": "p4",
+      "start": "4"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "mass3",
+        "p4"
+      ],
+      "op": "pointwise",
+      "out": "mass4"
+    },
+    {
+      "axis": 1,
+      "end": "6",
+      "input": "chosen",
+      "op": "slice",
+      "out": "p5",
+      "start": "5"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "mass4",
+        "p5"
+      ],
+      "op": "pointwise",
+      "out": "mass5"
+    },
+    {
+      "axis": 1,
+      "end": "7",
+      "input": "chosen",
+      "op": "slice",
+      "out": "p6",
+      "start": "6"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "mass5",
+        "p6"
+      ],
+      "op": "pointwise",
+      "out": "mass6"
+    },
+    {
+      "axis": 1,
+      "end": "8",
+      "input": "chosen",
+      "op": "slice",
+      "out": "p7",
+      "start": "7"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "mass6",
+        "p7"
+      ],
+      "op": "pointwise",
+      "out": "mass7"
+    },
+    {
+      "const_f64": 0.001953125,
+      "func": "max",
+      "inputs": [
+        "mass7"
+      ],
+      "op": "pointwise",
+      "out": "normalizer"
+    },
+    {
+      "func": "div",
+      "inputs": [
+        "chosen",
+        "normalizer"
+      ],
+      "op": "pointwise",
+      "out": "normalized"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "normalized"
+      ],
+      "op": "pointwise",
+      "out": "weights"
+    }
+  ]
+}

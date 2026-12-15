@@ -1,0 +1,87 @@
+{
+  "op_name": "gdn_matrix_load",
+  "dims": {
+    "chunks": {
+      "max": 8192,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "state",
+      "shape": [
+        "244505",
+        "2048"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "sources",
+      "shape": [
+        "chunks"
+      ],
+      "value_range": {
+        "max": 244504.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "matrix",
+      "shape": [
+        "chunks",
+        "2048"
+      ]
+    },
+    {
+      "binds_dim": "chunks",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "chunks",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "indices": "sources",
+      "op": "gather",
+      "out": "prev",
+      "table": "state"
+    },
+    {
+      "input": "sources",
+      "op": "reshape",
+      "out": "valid",
+      "shape": [
+        "chunks",
+        "1"
+      ]
+    },
+    {
+      "const_f64": 0.0,
+      "func": "where",
+      "inputs": [
+        "valid",
+        "prev"
+      ],
+      "op": "pointwise",
+      "out": "matrix"
+    }
+  ]
+}

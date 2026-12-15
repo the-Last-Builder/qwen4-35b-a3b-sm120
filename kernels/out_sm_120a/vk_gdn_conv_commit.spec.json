@@ -1,0 +1,99 @@
+{
+  "op_name": "gdn_conv_commit",
+  "dims": {
+    "chunks": {
+      "max": 196608,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "rows",
+      "shape": [
+        "131072",
+        "4096"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "tail",
+      "shape": [
+        "chunks"
+      ],
+      "value_range": {
+        "max": 131071.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "elem_invariant": {
+        "kind": "unique_except",
+        "value": 0
+      },
+      "kind": "buffer",
+      "name": "destinations",
+      "shape": [
+        "chunks"
+      ],
+      "value_range": {
+        "max": 244254.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in_out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "history",
+      "null_slot_protected": true,
+      "shape": [
+        "244255",
+        "4096"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "binds_dim": "chunks",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "chunks",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "indices": "tail",
+      "op": "gather",
+      "out": "last",
+      "table": "rows"
+    },
+    {
+      "base": "history",
+      "indices": "destinations",
+      "mode": "write",
+      "null_index": 0,
+      "op": "scatter",
+      "out": "history",
+      "values": "last"
+    }
+  ]
+}

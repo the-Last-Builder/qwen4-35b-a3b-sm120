@@ -1,0 +1,184 @@
+# Qwen4 text kernel ABI · sm_120a
+
+The package requires **67 custom entries** and cuBLASLt. Each entry uses its own module. Only a complete, validated `kernels/out_sm_120a/manifest.json` enables the CLI. The canonical manifest includes only graph-reachable symbols from the certified inventory and two scale-aware expert projections and four BF16 boundary variants.
+
+## Artifact contract
+
+The manifest is UTF-8 JSON with `target_sm: "sm_120a"` and `kernels: [...]`. A unique `op_name` denotes `symbol = "vk_" + op_name`. Each record specifies `variant` (`reference`, `stage`, `decode`, `prefill`, `strided`, `paged`, `parallel`, `ranked`, `indexed`, `window`, `decode_opt` or `fused`), `cubin`, `vkcert`, `candidate` (canonical `<symbol>.cubin`, `<symbol>.cubin.vkcert.json`, `<symbol>.candidate.json`), `cubin_sha256`, `vkcert_sha256`, ordered `params` names, string `grid` axes, integer `block` axes, `regs` in 1–255 and `spills` equal to zero. The candidate is not loaded as executable code.
+
+The native certificate has `format_version=1`, `solver="dual"`, `target_sm="sm_120a"`, `entry=symbol`, `multicast_verified=false`, and binds the cubin and mandatory sibling `.ptx`, `.spec.json`, and `.launch.json` by nonzero lowercase SHA-256. All five file hashes are checked against actual bytes. The launch must agree with the manifest and the package; ordered parameter names, scalar vs pointer kind, types and access modes must match the certified OpSpec. VeriKernel issues this sidecar after the five verification domains pass; a `status` string is not a certificate. The loader does not rerun solvers, sign manifests or prove cross-launch data invariants.
+
+## Caller contracts
+
+- Row-major, little endian; a shape denotes a 64-bit device pointer. Bare `u32` arguments are by value. Pointers are read-only unless marked `out` (write) or `io` (read/write). Adjacent axes may flatten. Each block has size `[threads,1,1]`. All calls are on lane zero with no dynamic shared memory, clusters or PDL. Preserve finite-value, range and uniqueness preconditions in the corresponding OpSpecs. Compute byte addresses wide.
+- Sequence-major packing: `a=sum(query_lens[..s])`, `L=query_lens[s]`, `b=seq_lens[s]-L`, `p=b+i` at packed row `a+i`. Enforce `0<=p<1048576`, `token_ids<248320`, `1<=tokens<=32768`, `1<=seqs<=31`. Nonempty sequences use distinct nonzero slots. Empty queries suppress updates and use virtual tail row 32768. Each written page must be exclusively owned. The raw `page_table` and `slot_ids`, `seq_lens`, `query_lens` serving roles are op-level dependencies of `qsa_kv_scatter` and `gdn_conv_load`; these extra inputs do **not** enter native kernel arguments.
+- Physical geometry is fixed at 32 sequence slots including zero and 49,152 pages of 32 tokens. Slot stride is **64544768 bytes** (7879 chunks of 8192 bytes). GDN matrix at `2097152*g`, convolution at `62914560+49152*g`, `g=0..29`. The old token-history range at 64389120 is reserved; PLE convolution starts at 64389248. Indexer tail at `64536704+512*q`, `q=0..9`. Page stride is **675840 bytes**. K, V and compressed I start at `67584*q + {0,32768,65536}` respectively. All state arguments point to the appropriate plane within frame zero, not the current slot/page.
+- For slot `u`, compact slot `r=s+1`, use physical chunk addresses `7879*u+c` for matrix (`c=0..255`) and histories (two chunks per row, oldest first). Compact slot zero is reserved. Source zero synthesizes zeros, including fresh matrices and unavailable lags. Destination zero suppresses writes. Matrix load/commit covers `256*(seqs+1)` chunks. A chunk call must process each nonempty segment in increasing position order with its own matrix, not treat tokens from the same slot as independent. Decode is one token per sequence.
+- For history depth `D`, the parallel convolution row view has packed activations at `[0,tokens)` and previous rows at `tokens+D*r+j`, `0<=j<D`. Let `R(i)=a+i` for `i>=0`, `tokens+D*r+D+i` otherwise. Tap `j` reads `R(i-D+j*D/3)`; commit `2*R(L-D+j)+half`. GDN uses `D=3` and raw QKV. Decode GDN updates a separate compact history with `tail=6*r+c`. PLE uses `D=9` and normalized gates with lags 9,6,3,0. The certified indexed `gdn_conv_prefill` evaluates those four taps directly in both programs; no materialized `[tokens,9,8192]` window is needed. `ple_silu_add_bf16` consumes the FP32 sum.
+- PLE takes I64 multipliers, sizes and offsets from the checkpoint on the CPU. At position zero use two sentinel IDs 248044. For current `x`, previous `y` and two-back `z`, set `z=248044` if `y=248044`. Compute `a=(x*m0) XOR (y*m1)` and `b=a XOR (z*m2)` modulo 2^64. Head `j` uses `offset[j]+(j<8?a:b)%size[j]`. The per-slot pair advances across contiguous batches. To resume on a different slot supply `seq_custom_inputs[s]["ple_prev_ids"]` as two LE u32 IDs `[prev2,prev1]`. An unknown continuation is rejected, not reset.
+- RoPE: two evaluations per step, shared across ten QSA layers. The CPU reduces `p*10000000^(-2*j/64)` modulo `2π` in FP64, then rounds the angle to FP32. Use `4*floor(p/4)` for compressed keys. The trig kernel computes approximate FP32 cosines in channels 0–31 and sines in 32–63; only IK rounds trig to BF16. No per-step full-context table upload or external weight conversion.
+- For physical page `P=page_table[s,p/32]`, position `r=p%32`, scatter K/V rows `[660*P+r,660*P+32+r]` and only completed I rows `2640*P+r/4`. Decode updates tail row `126064*u`. Prefill gathers new index rows per touched group, adding the previous FP32 sum only for a continuation of a partial group. A masked tail gather initializes the extra zero row at `index[32768]` for absent group members. Commit the final sum once per segment. Guard I scatter by `completed_groups>0`; publishing an incomplete group would leak future state.
+- `n=floor((p+1)/4)`. Round `max(512,max n)` up to a power of two, capped at `max(512,ceil(max_model_len/4))`, to obtain the score stride `max_groups`. A 16,384-token context therefore uses only 512, 1024, 2048 and 4096 as score strides. Positions and valid group counts stay exact: ranks at or above `n` receive score `-1`. For logical group `g` on page `P=page_table[s,g/8]`, use `i_rows=2640*P+g%8` and `group_rows=165*P+g%8` with respective strides `max_groups` and 262144. Ranks are identity indices. Select `min(n,512)` complete groups, then append the partial tail if `(p+1)%4>0`. `kv_lens=4*min(n,512)+(p+1)%4`. The attention gate follows the FP32 online softmax. Unused page codes are zeroed.
+- All BF16 dense projections select GEMV when their own row count `m==1` and cuBLASLt `X Wᵀ` when `m>=2`. The LM head uses `m=seqs`, not packed tokens. The trailing op parameter `m` is not a GEMV kernel argument. FP8 expert scales are per 128×128 weight block and dynamic per 1×128 activation block. Quantize both packed inputs and the post-SwiGLU activations with E4M3 rounding widened to BF16. For each contraction multiply each FP32 block partial by both scales. Eight 512-wide ranks flatten into two 2048-wide rows per token: quantize in two contiguous halves, each with `tokens` rows. The shared expert uses BF16 projections. The parallel logits pass widens BF16 scores and returns the lowest-ID maximum.
+
+BF16 materialization boundaries are explicit: PLE rounds elementwise key/query products, their sum, the scaled dot, magnitude and sigmoid before gating. Its convolution epilogue rounds the convolution, SiLU and residual delta before accumulation. GDN rounds the attention result *before* RMS normalization (not the normalized result), and QSA before its sigmoid output gate. These interfaces still accept FP32 accumulators. The deployment variants coexist with their original inventory entries.
+
+## Chunked Gated DeltaNet prefill
+
+Use the [certified WY recipe](kernels/WAVE2D_REPORT.md) with C=64 and D=128. Split each nonempty sequence separately. `gdn_chunks` is the sum of per-sequence chunk counts; `gdn_num_chunks` is their maximum, bounded by `ceil(max_batch_tokens/64)`. The row table pads with the device sentinel `tokens`. The reserved zero source codes of the convolution and matrix adapters clear the indexed QKV, QK, log gate and beta sentinel rows. The prefix pass precedes pack, and the six triangular inverses use interleaved quadrants, with `mid` bound first in the two large merges. Keep full 544-chunk indexed capacities, not just `gdn_chunks`.
+
+For each depth `d`, the final op-only parameter `depth_active = clamp(gdn_num_chunks - d, 0, 1)` guards V-new, output, state update and unpack. Select active sequences only, reset only at absolute position zero and use compact slots `s+1`. Scatter each depth's valid rows before reusing its output; the packed normalized QK storage is dead after packing and can hold the scattered result. Commit the matrix and run the output gate once per layer. Decode uses `gdn_gates` and one `gdn_recurrent_decode`, never any WY launch.
+
+## Ordered launch signatures
+
+### Single-row dense projections
+
+* **`vk_decode_gemv_bf16_k256` · `vk_decode_gemv_bf16_k256.cubin` · grid `[n,1,1]` · 32 threads**
+  `x:bf16[1,256], w:bf16[n,256], out out:bf16[n,1], n:u32`
+* **`vk_decode_gemv_bf16_k512` · `vk_decode_gemv_bf16_k512.cubin` · grid `[n,1,1]` · 64 threads**
+  `x:bf16[1,512], w:bf16[n,512], out out:bf16[n,1], n:u32`
+* **`vk_decode_gemv_bf16_k2048` · `vk_decode_gemv_bf16_k2048.cubin` · grid `[n,1,1]` · 256 threads**
+  `x:bf16[1,2048], w:bf16[n,2048], out out:bf16[n,1], n:u32`
+* **`vk_decode_gemv_bf16_k4096` · `vk_decode_gemv_bf16_k4096.cubin` · grid `[n,1,1]` · 512 threads**
+  `x:bf16[1,4096], w:bf16[n,4096], out out:bf16[n,1], n:u32`
+* **`vk_decode_gemv_bf16_k8192` · `vk_decode_gemv_bf16_k8192.cubin` · grid `[n,1,1]` · 1024 threads**
+  `x:bf16[1,8192], w:bf16[n,8192], out out:bf16[n,1], n:u32`
+
+### Embedding and hyper-connections
+
+* **`vk_embed` · `vk_embed.cubin` · grid `[4*tokens,1,1]` · 256 threads**
+  `ids:u32[tokens], weight:bf16[248320,2048], out h:bf16[4*tokens,2048], tokens:u32`
+* **`vk_hc_norm` · `vk_hc_norm.cubin` · grid `[4*tokens,1,1]` · 256 threads**
+  `x:bf16[tokens,4,2048], weight:bf16[4,2048], out y:bf16[tokens,4,2048], tokens:u32`
+* **`vk_hc_silu` · `vk_hc_silu.cubin` · grid `[tokens,1,1]` · 256 threads**
+  `io x:bf16[tokens,256], tokens:u32`
+* **`vk_hc_mix` · `vk_hc_mix.cubin` · grid `[8*tokens,1,1]` · 256 threads**
+  `norm:bf16[tokens,4,8,256], up:bf16[tokens,4,8,256], out x:bf16[8*tokens,256], tokens:u32`
+* **`vk_hc_add` · `vk_hc_add.cubin` · grid `[32*tokens,1,1]` · 256 threads**
+  `io h:bf16[32*tokens,256], y:bf16[8*tokens,256], inject:bf16[tokens,4], tokens:u32`
+
+### Per-layer embedding
+
+* **`vk_ple_ngram_gather` · `vk_ple_ngram_gather.cubin` · grid `[tokens,16,1]` · 32 threads**
+  `table:e4m3[160003584,128], rows:u32[tokens,16], scale:bf16[1], out embedding:bf16[tokens,2048], tokens:u32`
+* **`vk_ple_gate_bf16` · `vk_ple_gate_bf16.cubin` · grid `[4*tokens,1,1]` · 256 threads**
+  `key:bf16[tokens,4,2048], query:bf16[tokens,4,2048], value:bf16[tokens,1,2048], out gate:bf16[4*tokens,2048], tokens:u32`
+* **`vk_ple_conv_load` · `vk_ple_conv_load.cubin` · grid `[chunks,1,1]` · 512 threads**
+  `history:bf16[244267,4096], sources:u32[chunks], out rows:bf16[chunks,4096], chunks:u32`
+* **`vk_ple_conv_commit` · `vk_ple_conv_commit.cubin` · grid `[chunks,1,1]` · 512 threads**
+  `rows:bf16[131072,4096], tail:u32[chunks], destinations:u32[chunks], io history:bf16[244267,4096], chunks:u32`
+* **`vk_ple_silu_add_bf16` · `vk_ple_silu_add_bf16.cubin` · grid `[32*tokens,1,1]` · 256 threads**
+  `gate:bf16[32*tokens,256], conv:f32[32*tokens,256], io h:bf16[32*tokens,256], tokens:u32`
+
+### Gated DeltaNet
+
+* **`vk_gdn_conv_load` · `vk_gdn_conv_load.cubin` · grid `[chunks,1,1]` · 512 threads**
+  `history:bf16[244255,4096], sources:u32[chunks], out rows:bf16[chunks,4096], chunks:u32`
+* **`vk_gdn_conv_decode` · `vk_gdn_conv_decode.cubin` · grid `[tokens,32,1]` · 256 threads**
+  `raw:bf16[tokens,8192], weight:bf16[8192,4], slot_ids:u32[tokens], positions:u32[tokens], io history:bf16[slots,3,8192], out conv:f32[tokens,8192], tokens:u32, slots:u32`
+* **`vk_gdn_conv_prefill` · `vk_gdn_conv_prefill.cubin` · grid `[tokens,32,1]` · 256 threads**
+  `rows:bf16[65536,8192], weight:bf16[8192,4], taps:u32[tokens,4], out conv:f32[tokens,8192], tokens:u32`
+* **`vk_gdn_conv_commit` · `vk_gdn_conv_commit.cubin` · grid `[chunks,1,1]` · 512 threads**
+  `rows:bf16[131072,4096], tail:u32[chunks], destinations:u32[chunks], io history:bf16[244255,4096], chunks:u32`
+* **`vk_gdn_conv_silu` · `vk_gdn_conv_silu.cubin` · grid `[tokens,32,1]` · 256 threads**
+  `conv:f32[tokens,8192], active:f32[tokens,1], out qkv:bf16[tokens,8192], tokens:u32`
+* **`vk_gdn_qk_norm` · `vk_gdn_qk_norm.cubin` · grid `[32,tokens,1]` · 128 threads**
+  `qkv:bf16[tokens,64,128], out qk:f32[tokens,32,128], tokens:u32`
+* **`vk_gdn_gates` · `vk_gdn_gates.cubin` · grid `[tokens,1,1]` · 32 threads**
+  `a:bf16[tokens,32], b:bf16[tokens,32], a_log:bf16[32], dt_bias:bf16[32], out decay:f32[tokens,32], out beta:f32[tokens,32], tokens:u32`
+* **`vk_gdn_matrix_load` · `vk_gdn_matrix_load.cubin` · grid `[chunks,1,1]` · 512 threads**
+  `state:f32[244505,2048], sources:u32[chunks], out matrix:f32[chunks,2048], chunks:u32`
+* **`vk_gdn_recurrent_decode` · `vk_gdn_recurrent_decode.cubin` · grid `[32,tokens,1]` · 128 threads**
+  `qk:f32[tokens,32,128], qkv:bf16[tokens,64,128], decay:f32[tokens,32], beta:f32[tokens,32], slot_ids:u32[tokens], positions:u32[tokens], io matrix:f32[32,32,128,128], out o:f32[tokens,32,128], tokens:u32`
+* **`vk_gdn_log_gates` · `vk_gdn_log_gates.cubin` · grid `[tokens,1,1]` · 32 threads**
+  `a:bf16[tokens,32], b:bf16[tokens,32], a_log:bf16[32], dt_bias:bf16[32], out g:f32[tokens,32], out beta:f32[tokens,32], tokens:u32`
+* **`vk_gdn_wy_prefix` · `vk_gdn_wy_prefix.cubin` · grid `[chunks,64,1]` · 32 threads**
+  `g:f32[32769,32], beta:f32[32769,32], chunk_rows:u32[chunks,64], tril:f32[64,64], out prefix:f32[chunks,32,64], out beta_chunk:f32[chunks,32,64], sentinel:u32[1], chunks:u32`
+* **`vk_gdn_wy_pack_chunk` · `vk_gdn_wy_pack_chunk.cubin` · grid `[chunks,32,64]` · 128 threads**
+  `qk:f32[32769,32,128], qkv:bf16[32769,64,128], chunk_rows:u32[chunks,64], prefix:f32[chunks,32,64], beta_chunk:f32[chunks,32,64], out q_chunk:f32[chunks,32,64,128], out k_chunk:f32[chunks,32,64,128], out w_raw:f32[chunks,32,64,128], out u_raw:f32[chunks,32,64,128], out q_scaled:f32[chunks,32,64,128], out k_scaled:f32[chunks,32,64,128], out chunk_decay:f32[chunks,32], sentinel:u32[1], chunks:u32`
+* **`vk_gdn_wy_gram` · `vk_gdn_wy_gram.cubin` · grid `[32*chunks,64,1]` · 64 threads**
+  `q_chunk:f32[chunks,32,64,128], k_chunk:f32[chunks,32,64,128], out kk:f32[chunks,32,64,64], out qk:f32[chunks,32,64,64], chunks:u32`
+* **`vk_gdn_wy_scale_tril` · `vk_gdn_wy_scale_tril.cubin` · grid `[32*chunks,64,1]` · 64 threads**
+  `kk:f32[chunks,32,64,64], qk:f32[chunks,32,64,64], prefix:f32[chunks,32,64], beta_chunk:f32[chunks,32,64], ranks:u32[64], out a_kk:f32[chunks,32,64,64], out a_qk:f32[chunks,32,64,64], chunks:u32`
+* **`vk_gdn_wy_tril_inv2` · `vk_gdn_wy_tril_inv2.cubin` · grid `[32*chunks,1,1]` · 32 threads**
+  `a_kk:f32[32*chunks,4096], indices:u32[32,1,1], out inverse:f32[32*chunks,32,4], chunks:u32`
+* **`vk_gdn_wy_tril_inv4` · `vk_gdn_wy_tril_inv4.cubin` · grid `[32*chunks,2,1]` · 32 threads**
+  `a_kk:f32[32*chunks,4096], indices:u32[16,2,2], diag:f32[32*chunks,1,32,4], out inverse:f32[32*chunks,2,32,4], chunks:u32`
+* **`vk_gdn_wy_tril_inv8` · `vk_gdn_wy_tril_inv8.cubin` · grid `[32*chunks,4,1]` · 32 threads**
+  `a_kk:f32[32*chunks,4096], indices:u32[8,4,4], diag:f32[32*chunks,2,32,4], out inverse:f32[32*chunks,4,32,4], chunks:u32`
+* **`vk_gdn_wy_tril_inv16` · `vk_gdn_wy_tril_inv16.cubin` · grid `[32*chunks,8,1]` · 32 threads**
+  `a_kk:f32[32*chunks,4096], indices:u32[4,8,8], diag:f32[32*chunks,4,32,4], out inverse:f32[32*chunks,8,32,4], chunks:u32`
+* **`vk_gdn_wy_tril_inv32_product` · `vk_gdn_wy_tril_inv32_product.cubin` · grid `[32*chunks,16,1]` · 32 threads**
+  `a_kk:f32[32*chunks,4096], indices:u32[2,16,16], diag:f32[32*chunks,8,32,4], out left_rows:f32[32*chunks,16,2,16], out right_rows:f32[32*chunks,16,2,16], out mid:f32[32*chunks,16,2,16], chunks:u32`
+* **`vk_gdn_wy_tril_inv32` · `vk_gdn_wy_tril_inv32.cubin` · grid `[32*chunks,16,1]` · 32 threads**
+  `mid:f32[32*chunks,16,2,16], left_rows:f32[32*chunks,16,2,16], right_rows:f32[32*chunks,16,2,16], out inverse:f32[32*chunks,16,32,4], chunks:u32`
+* **`vk_gdn_wy_tril_inv64_product` · `vk_gdn_wy_tril_inv64_product.cubin` · grid `[32*chunks,32,1]` · 32 threads**
+  `a_kk:f32[32*chunks,4096], indices:u32[1,32,32], diag:f32[32*chunks,16,32,4], out left_rows:f32[32*chunks,32,1,32], out right_rows:f32[32*chunks,32,1,32], out mid:f32[32*chunks,32,1,32], chunks:u32`
+* **`vk_gdn_wy_tril_inv64` · `vk_gdn_wy_tril_inv64.cubin` · grid `[32*chunks,32,1]` · 32 threads**
+  `mid:f32[32*chunks,32,1,32], left_rows:f32[32*chunks,32,1,32], right_rows:f32[32*chunks,32,1,32], out inverse:f32[32*chunks,32,32,4], chunks:u32`
+* **`vk_gdn_wy_transform` · `vk_gdn_wy_transform.cubin` · grid `[32*chunks,64,1]` · 128 threads**
+  `inverse:f32[32*chunks,32,32,4], w_raw:f32[chunks,32,64,128], u_raw:f32[chunks,32,64,128], out w:f32[chunks,32,64,128], out u:f32[chunks,32,64,128], chunks:u32`
+* **`vk_gdn_wy_vnew` · `vk_gdn_wy_vnew.cubin` · grid `[seqs,32,64]` · 128 threads**
+  `w:f32[544,32,64,128], u:f32[544,32,64,128], chunk_ids:u32[seqs], slot_ids:u32[seqs], reset_mask:u32[seqs], matrix:f32[32,32,128,128], out v_new:f32[seqs,32,64,128], seqs:u32`
+* **`vk_gdn_wy_out` · `vk_gdn_wy_out.cubin` · grid `[seqs,32,64]` · 128 threads**
+  `q_scaled:f32[544,32,64,128], a_qk:f32[544,32,64,64], v_new:f32[seqs,32,64,128], chunk_ids:u32[seqs], slot_ids:u32[seqs], reset_mask:u32[seqs], matrix:f32[32,32,128,128], out o_chunk:f32[seqs,32,64,128], seqs:u32`
+* **`vk_gdn_wy_state_update` · `vk_gdn_wy_state_update.cubin` · grid `[seqs,32,128]` · 128 threads**
+  `k_scaled:f32[544,32,64,128], chunk_decay:f32[544,32], v_new:f32[seqs,32,64,128], chunk_ids:u32[seqs], slot_ids:u32[seqs], reset_mask:u32[seqs], io matrix:f32[32,32,128,128], seqs:u32`
+* **`vk_gdn_wy_unpack_out` · `vk_gdn_wy_unpack_out.cubin` · grid `[valid,32,1]` · 128 threads**
+  `o_chunk:f32[32,32,64,128], source_rows:u32[valid], rows:u32[valid], io o:f32[32768,32,128], valid:u32`
+* **`vk_gdn_matrix_commit` · `vk_gdn_matrix_commit.cubin` · grid `[chunks,1,1]` · 512 threads**
+  `matrix:f32[chunks,2048], destinations:u32[chunks], io state:f32[244505,2048], chunks:u32`
+* **`vk_gdn_output_bf16` · `vk_gdn_output_bf16.cubin` · grid `[32,tokens,1]` · 128 threads**
+  `o:f32[tokens,32,128], z:bf16[tokens,32,128], weight:bf16[128], out y:bf16[tokens,32,128], tokens:u32`
+
+### Sparse attention
+
+* **`vk_rope_trig_eval` · `vk_rope_trig_eval.cubin` · grid `[tokens,1,1]` · 32 threads**
+  `angles_rad:f32[tokens,32], out trig:f32[tokens,64], tokens:u32`
+* **`vk_qsa_q_rope` · `vk_qsa_q_rope.cubin` · grid `[16,tokens,1]` · 32 threads**
+  `qg:bf16[tokens,16,512], q_norm:bf16[256], trig:f32[tokens,64], out q:bf16[tokens,16,256], tokens:u32`
+* **`vk_qsa_k_rope` · `vk_qsa_k_rope.cubin` · grid `[2,tokens,1]` · 32 threads**
+  `key:bf16[tokens,2,256], k_norm:bf16[256], trig:f32[tokens,64], out k:bf16[tokens,2,256], tokens:u32`
+* **`vk_qsa_iq_rope` · `vk_qsa_iq_rope.cubin` · grid `[4,tokens,1]` · 32 threads**
+  `index:bf16[tokens,5,128], iq_norm:bf16[128], trig:f32[tokens,64], out iq:bf16[tokens,4,128], tokens:u32`
+* **`vk_qsa_kv_scatter` · `vk_qsa_kv_scatter.cubin` · grid `[tokens,1,1]` · 64 threads**
+  `k:bf16[tokens,1,512], v:bf16[tokens,1,512], rows:u32[tokens,2], io kv:bf16[32439724,512], tokens:u32`
+* **`vk_qsa_index_decode` · `vk_qsa_index_decode.cubin` · grid `[tokens,1,1]` · 128 threads**
+  `index:bf16[tokens,5,128], positions:u32[tokens], tail_rows:u32[tokens], io tail:f32[3907985,128], out mean:bf16[tokens,128], tokens:u32`
+* **`vk_qsa_index_prefill` · `vk_qsa_index_prefill.cubin` · grid `[groups,1,1]` · 128 threads**
+  `index:bf16[32769,5,128], rows:u32[groups,4], sources:u32[groups], tail:f32[3907985,128], out sums:f32[groups,128], out mean:bf16[groups,128], groups:u32`
+* **`vk_qsa_index_commit` · `vk_qsa_index_commit.cubin` · grid `[seqs,1,1]` · 128 threads**
+  `sums:f32[32768,128], last:u32[seqs], tail_rows:u32[seqs], io tail:f32[3907985,128], seqs:u32`
+* **`vk_qsa_ik_rope` · `vk_qsa_ik_rope.cubin` · grid `[tokens,1,1]` · 32 threads**
+  `mean:bf16[tokens,1,128], ik_norm:bf16[128], trig:f32[tokens,64], out ik:bf16[tokens,1,128], tokens:u32`
+* **`vk_qsa_ik_scatter` · `vk_qsa_ik_scatter.cubin` · grid `[groups,1,1]` · 128 threads**
+  `ik:bf16[32768,128], completed:u32[groups], rows:u32[groups], io plane:bf16[129758648,128], groups:u32`
+* **`vk_qsa_index_score` · `vk_qsa_index_score.cubin` · grid `[max_groups,tokens,1]` · 32 threads**
+  `iq:bf16[tokens,1,4,128], positions:u32[tokens,1], token_seq_indices:u32[tokens], i_rows:u32[32,max_groups], plane:bf16[129758648,128], ranks:u32[max_groups], out scores:f32[tokens,max_groups], tokens:u32, max_groups:u32`
+* **`vk_qsa_topk_select` · `vk_qsa_topk_select.cubin` · grid `[tokens,1,1]` · 512 threads**
+  `scores:f32[tokens,max_groups], positions:u32[tokens,1], ranks:u32[512], out groups:u32[tokens,512], tokens:u32, max_groups:u32`
+* **`vk_qsa_attn_score_gather` · `vk_qsa_attn_score_gather.cubin` · grid `[tokens,1,1]` · 512 threads**
+  `group_rows:u32[32,262144], token_seq_indices:u32[tokens], groups:u32[tokens,512], ranks:u32[512], counts:u32[tokens,1], tails:u32[tokens,1], out selected:u32[tokens,513], tokens:u32`
+* **`vk_qsa_attention` · `vk_qsa_attention.cubin` · grid `[16,tokens,1]` · 32 threads**
+  `q:bf16[tokens,16,1,256], k:bf16[8109923,4,2,256], v:bf16[8109923,4,2,256], selected:u32[tokens,513], kv_lens:u32[tokens], out out:f32[tokens,16,1,256], tokens:u32`
+* **`vk_qsa_attention_gate_bf16` · `vk_qsa_attention_gate_bf16.cubin` · grid `[16*tokens,1,1]` · 256 threads**
+  `out:f32[16*tokens,256], qg:bf16[16*tokens,512], out y:bf16[16*tokens,256], tokens:u32`
+
+### Experts and output
+
+* **`vk_moe_route` · `vk_moe_route.cubin` · grid `[tokens,1,1]` · 256 threads**
+  `scores:bf16[tokens,256], out experts:u32[tokens,8], out weights:bf16[tokens,8], tokens:u32`
+* **`vk_moe_fp8_quant_act_bf16` · `vk_moe_fp8_quant_act_bf16.cubin` · grid `[tokens,16,1]` · 32 threads**
+  `x:bf16[tokens,16,128], out x_q:bf16[tokens,16,128], out x_scale:f32[tokens,16,1], tokens:u32`
+* **`vk_moe_fp8_gate_up` · `vk_moe_fp8_gate_up.cubin` · grid `[tokens,8,16]` · 32 threads**
+  `x:bf16[tokens,2048], experts:u32[tokens,8], x_scale:f32[tokens,16], gate:e4m3[256,512,2048], gate_scale:f32[256,4,16], up:e4m3[256,512,2048], up_scale:f32[256,4,16], out act:bf16[tokens,8,512], tokens:u32`
+* **`vk_moe_fp8_down` · `vk_moe_fp8_down.cubin` · grid `[tokens,8,64]` · 32 threads**
+  `act:bf16[tokens,8,512], experts:u32[tokens,8], act_scale:f32[tokens,8,4], down:e4m3[256,2048,512], down_scale:f32[256,16,4], out routed:bf16[tokens,8,2048], tokens:u32`
+* **`vk_swiglu` · `vk_swiglu.cubin` · grid `[2*tokens,1,1]` · 256 threads**
+  `gate:bf16[2*tokens,256], up:bf16[2*tokens,256], out act:bf16[2*tokens,256], tokens:u32`
+* **`vk_moe_merge` · `vk_moe_merge.cubin` · grid `[8*tokens,1,1]` · 256 threads**
+  `routed:bf16[tokens,8,8,256], weights:bf16[tokens,8,1,1], shared:bf16[tokens,8,256], shared_gate:bf16[tokens,1,1], out y:bf16[8*tokens,256], tokens:u32`
+* **`vk_gather_tail_masked` · `vk_gather_tail_masked.cubin` · grid `[seqs,1,1]` · 256 threads**
+  `x:bf16[32768,2048], tail_indices:u32[seqs], out tail:bf16[seqs,2048], seqs:u32`
+* **`vk_logits_argmax_parallel` · `vk_logits_argmax_parallel.cubin` · grid `[seqs,1,1]` · 256 threads**
+  `raw:bf16[seqs,248320], out logits:f32[seqs,248320], out sampled:u32[seqs,1], seqs:u32`

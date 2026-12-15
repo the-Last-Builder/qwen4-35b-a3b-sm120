@@ -1,0 +1,125 @@
+{
+  "op_name": "ple_silu_add_bf16",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "gate",
+      "shape": [
+        "32*tokens",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "conv",
+      "shape": [
+        "32*tokens",
+        "256"
+      ],
+      "value_range": {
+        "max": 17179869184.0,
+        "min": -17179869184.0
+      }
+    },
+    {
+      "access": "in_out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "h",
+      "shape": [
+        "32*tokens",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "conv"
+      ],
+      "op": "pointwise",
+      "out": "convolution"
+    },
+    {
+      "func": "silu",
+      "inputs": [
+        "convolution"
+      ],
+      "op": "pointwise",
+      "out": "silu"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "silu"
+      ],
+      "op": "pointwise",
+      "out": "activated"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "gate",
+        "activated"
+      ],
+      "op": "pointwise",
+      "out": "sum"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "sum"
+      ],
+      "op": "pointwise",
+      "out": "delta"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "h",
+        "delta"
+      ],
+      "op": "pointwise",
+      "out": "result"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "result"
+      ],
+      "op": "pointwise",
+      "out": "h"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "cubin_sha256": "082772b0f0a2ec9e719c8d8b209d0b88ece940a862f0ef77edc925ead168c034",
+  "entry": "vk_qsa_index_commit",
+  "format_version": 1,
+  "launch_sha256": "c0a30ff3bc3a0dd1076778a25470bd3979231cb2cd5d15214c04eadcbe3fca85",
+  "multicast_verified": false,
+  "ptx_sha256": "321f1534940dcc4b4047991ff8c7a36c2fff915850552d863e5ef8127f964c57",
+  "solver": "dual",
+  "spec_sha256": "7673fb757b6798c71d9cf3cb3435ed0f8da1e024054fe8eac72c22d67a0e1e9c",
+  "target_sm": "sm_120a"
+}

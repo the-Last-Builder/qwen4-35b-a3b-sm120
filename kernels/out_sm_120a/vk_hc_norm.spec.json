@@ -1,0 +1,117 @@
+{
+  "op_name": "hc_norm",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "x",
+      "shape": [
+        "tokens",
+        "4",
+        "2048"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "weight",
+      "shape": [
+        "4",
+        "2048"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "y",
+      "shape": [
+        "tokens",
+        "4",
+        "2048"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "axis": 2,
+      "eps": 9.999999974752427e-7,
+      "input": "x",
+      "keepdims": true,
+      "kind": "mean_sq",
+      "op": "reduce",
+      "out": "var"
+    },
+    {
+      "func": "rsqrt",
+      "inputs": [
+        "var"
+      ],
+      "op": "pointwise",
+      "out": "inv"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "x",
+        "inv"
+      ],
+      "op": "pointwise",
+      "out": "scaled"
+    },
+    {
+      "const_f64": 1.0,
+      "func": "add",
+      "inputs": [
+        "weight"
+      ],
+      "op": "pointwise",
+      "out": "coeff"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "scaled",
+        "coeff"
+      ],
+      "op": "pointwise",
+      "out": "prod"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "prod"
+      ],
+      "op": "pointwise",
+      "out": "y"
+    }
+  ]
+}

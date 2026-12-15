@@ -1,0 +1,79 @@
+{
+  "op_name": "expand_4stream",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "x",
+      "shape": [
+        "tokens",
+        "2048"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "out",
+      "shape": [
+        "tokens",
+        "8192"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "input": "x",
+      "op": "reshape",
+      "out": "one",
+      "shape": [
+        "tokens",
+        "1",
+        "2048"
+      ]
+    },
+    {
+      "axis": 1,
+      "inputs": [
+        "one",
+        "one",
+        "one",
+        "one"
+      ],
+      "op": "concat",
+      "out": "expanded"
+    },
+    {
+      "input": "expanded",
+      "op": "reshape",
+      "out": "out",
+      "shape": [
+        "tokens",
+        "8192"
+      ]
+    }
+  ]
+}

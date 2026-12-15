@@ -1,0 +1,15 @@
+{
+  "entry": "vk_rope_trig_eval",
+  "target_sm": "sm_120a",
+  "grid": [
+    "tokens",
+    "1",
+    "1"
+  ],
+  "block": [
+    32,
+    1,
+    1
+  ],
+  "static_smem_bytes": 0
+}

@@ -1,0 +1,88 @@
+{
+  "op_name": "swiglu",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "gate",
+      "shape": [
+        "2*tokens",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "up",
+      "shape": [
+        "2*tokens",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "act",
+      "shape": [
+        "2*tokens",
+        "256"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "func": "silu",
+      "inputs": [
+        "gate"
+      ],
+      "op": "pointwise",
+      "out": "activated"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "activated",
+        "up"
+      ],
+      "op": "pointwise",
+      "out": "prod"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "prod"
+      ],
+      "op": "pointwise",
+      "out": "act"
+    }
+  ]
+}

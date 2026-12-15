@@ -1,0 +1,58 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_qsa_attention_gate_bf16(.param .u64 out, .param .u64 qg, .param .u64 y, .param .u32 tokens)
+{
+    .reg .b16 %h<4>;
+    .reg .b32 %r<11>;
+    .reg .b64 %rd<9>;
+    .reg .f32 %f<23>;
+    ld.param.u64 %rd0, [out];
+    ld.param.u64 %rd1, [qg];
+    ld.param.u64 %rd2, [y];
+    ld.param.u32 %r0, [tokens];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %tid.x;
+    mad.lo.u32 %r3, %r1, 256, %r2;
+    mov.u32 %r4, %ctaid.x;
+    mov.u32 %r5, %tid.x;
+    add.u32 %r6, %r5, 256;
+    mad.lo.u32 %r7, %r4, 512, %r6;
+    mul.wide.u32 %rd3, %r7, 2;
+    add.u64 %rd4, %rd1, %rd3;
+    ld.global.b16 %h0, [%rd4];
+    cvt.f32.bf16 %f0, %h0;
+    mov.f32 %f1, 0fbbbb989d;
+    mov.f32 %f2, 0f3f000000;
+    fma.rn.f32 %f3, %f0, %f1, %f2;
+    cvt.sat.f32.f32 %f4, %f3;
+    mov.f32 %f5, 0f4b400001;
+    mov.f32 %f6, 0f437c0000;
+    fma.rm.f32 %f7, %f4, %f6, %f5;
+    add.f32 %f8, %f7, 0fcb40007f;
+    neg.f32 %f9, %f8;
+    mov.f32 %f10, 0fbfb8aa3b;
+    mov.f32 %f11, 0fb2a57060;
+    fma.rn.f32 %f12, %f0, %f10, %f9;
+    fma.rn.f32 %f13, %f0, %f11, %f12;
+    mov.b32 %r8, %f7;
+    shl.b32 %r9, %r8, 23;
+    mov.b32 %f14, %r9;
+    ex2.approx.ftz.f32 %f15, %f13;
+    mov.f32 %f16, 0f3f800000;
+    fma.rn.f32 %f17, %f15, %f14, %f16;
+    rcp.rn.f32 %f18, %f17;
+    mul.wide.u32 %rd5, %r3, 4;
+    add.u64 %rd6, %rd0, %rd5;
+    ld.global.f32 %f19, [%rd6];
+    cvt.rn.bf16x2.f32 %r10, %f19, %f19;
+    mov.b32 {%h1, %h2}, %r10;
+    cvt.f32.bf16 %f20, %h1;
+    cvt.f32.bf16 %f21, %h2;
+    mul.f32 %f22, %f20, %f18;
+    mul.wide.u32 %rd7, %r3, 2;
+    add.u64 %rd8, %rd2, %rd7;
+    cvt.rn.bf16.f32 %h3, %f22;
+    st.global.b16 [%rd8], %h3;
+    ret;
+}

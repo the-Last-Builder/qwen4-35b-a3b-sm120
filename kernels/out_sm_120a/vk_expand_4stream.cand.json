@@ -1,0 +1,79 @@
+{
+  "op": "expand_4stream",
+  "provenance": {
+    "target_sm": "sm_120a",
+    "repro_cmd": "verikernel compile --ptx vk_expand_4stream.ptx --spec vk_expand_4stream.spec.json --launch vk_expand_4stream.launch.json --out-cubin vk_expand_4stream.cubin --out-candidate vk_expand_4stream.candidate.json --op expand_4stream --module-name vk_expand_4stream --timeout-ms 30000"
+  },
+  "modules": [
+    {
+      "name": "vk_expand_4stream",
+      "sha256": "92b17d962c74666679efeb73be88b1349e299229a48ff0b7b5697d7082e177dc",
+      "source": "vk_expand_4stream.cubin",
+      "kind": "Cubin",
+      "target_sm": "sm_120a"
+    }
+  ],
+  "locals": [],
+  "launches": [
+    {
+      "when": null,
+      "action": {
+        "Kernel": {
+          "module": 0,
+          "entry": "vk_expand_4stream",
+          "grid": [
+            {
+              "Param": 2
+            },
+            {
+              "Const": 1
+            },
+            {
+              "Const": 1
+            }
+          ],
+          "block": [
+            256,
+            1,
+            1
+          ],
+          "shared_mem": {
+            "Const": 0
+          },
+          "cluster": null,
+          "pdl": false,
+          "args": [
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 0
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 1
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 2
+                },
+                "dtype": "U32"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

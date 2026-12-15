@@ -1,0 +1,103 @@
+{
+  "op_name": "qsa_kv_scatter",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "k",
+      "shape": [
+        "tokens",
+        "1",
+        "512"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "v",
+      "shape": [
+        "tokens",
+        "1",
+        "512"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "elem_invariant": {
+        "kind": "unique"
+      },
+      "kind": "buffer",
+      "name": "rows",
+      "shape": [
+        "tokens",
+        "2"
+      ],
+      "value_range": {
+        "max": 32439723.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in_out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "kv",
+      "shape": [
+        "32439724",
+        "512"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "axis": 1,
+      "inputs": [
+        "k",
+        "v"
+      ],
+      "op": "concat",
+      "out": "pairs"
+    },
+    {
+      "base": "kv",
+      "indices": "rows",
+      "mode": "write",
+      "op": "scatter",
+      "out": "kv",
+      "values": "pairs"
+    }
+  ]
+}

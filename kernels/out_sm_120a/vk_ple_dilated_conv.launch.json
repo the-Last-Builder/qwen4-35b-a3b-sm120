@@ -1,0 +1,15 @@
+{
+  "entry": "vk_ple_dilated_conv",
+  "target_sm": "sm_120a",
+  "grid": [
+    "tokens",
+    "32",
+    "1"
+  ],
+  "block": [
+    256,
+    1,
+    1
+  ],
+  "static_smem_bytes": 0
+}

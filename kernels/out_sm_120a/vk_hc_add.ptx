@@ -1,0 +1,64 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_hc_add(.param .u64 h, .param .u64 y, .param .u64 inject, .param .u32 tokens)
+{
+    .reg .b16 %h<4>;
+    .reg .b32 %r<12>;
+    .reg .b64 %rd<12>;
+    .reg .f32 %f<24>;
+    ld.param.u64 %rd0, [h];
+    ld.param.u64 %rd1, [y];
+    ld.param.u64 %rd2, [inject];
+    ld.param.u32 %r0, [tokens];
+    mov.u32 %r1, %ctaid.x;
+    shr.u32 %r2, %r1, 3;
+    and.b32 %r3, %r2, 3;
+    shr.u32 %r4, %r1, 5;
+    and.b32 %r5, %r1, 7;
+    mov.u32 %r6, %tid.x;
+    mad.lo.u32 %r7, %r5, 256, %r6;
+    mad.lo.u32 %r8, %r4, 2048, %r7;
+    mad.lo.u32 %r9, %r1, 256, %r6;
+    mul.wide.u32 %rd3, %r8, 2;
+    add.u64 %rd4, %rd1, %rd3;
+    ld.global.b16 %h0, [%rd4];
+    cvt.f32.bf16 %f0, %h0;
+    mul.wide.u32 %rd5, %r4, 8;
+    mad.wide.u32 %rd6, %r3, 2, %rd5;
+    add.u64 %rd7, %rd2, %rd6;
+    ld.global.b16 %h1, [%rd7];
+    cvt.f32.bf16 %f1, %h1;
+    mul.f32 %f2, %f1, 0f3e800000;
+    mov.f32 %f3, 0fbbbb989d;
+    mov.f32 %f4, 0f3f000000;
+    fma.rn.f32 %f5, %f2, %f3, %f4;
+    cvt.sat.f32.f32 %f6, %f5;
+    mov.f32 %f7, 0f4b400001;
+    mov.f32 %f8, 0f437c0000;
+    fma.rm.f32 %f9, %f6, %f8, %f7;
+    add.f32 %f10, %f9, 0fcb40007f;
+    neg.f32 %f11, %f10;
+    mov.f32 %f12, 0fbfb8aa3b;
+    mov.f32 %f13, 0fb2a57060;
+    fma.rn.f32 %f14, %f2, %f12, %f11;
+    fma.rn.f32 %f15, %f2, %f13, %f14;
+    mov.b32 %r10, %f9;
+    shl.b32 %r11, %r10, 23;
+    mov.b32 %f16, %r11;
+    ex2.approx.ftz.f32 %f17, %f15;
+    mov.f32 %f18, 0f3f800000;
+    fma.rn.f32 %f19, %f17, %f16, %f18;
+    rcp.rn.f32 %f20, %f19;
+    mul.f32 %f21, %f20, 0f40000000;
+    mul.wide.u32 %rd8, %r9, 2;
+    add.u64 %rd9, %rd0, %rd8;
+    ld.global.b16 %h2, [%rd9];
+    cvt.f32.bf16 %f22, %h2;
+    fma.rn.f32 %f23, %f21, %f0, %f22;
+    mul.wide.u32 %rd10, %r9, 2;
+    add.u64 %rd11, %rd0, %rd10;
+    cvt.rn.bf16.f32 %h3, %f23;
+    st.global.b16 [%rd11], %h3;
+    ret;
+}

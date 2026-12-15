@@ -1,0 +1,99 @@
+{
+  "op_name": "qsa_index_commit",
+  "dims": {
+    "seqs": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "sums",
+      "shape": [
+        "32768",
+        "128"
+      ],
+      "value_range": {
+        "max": 262144.0,
+        "min": -262144.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "last",
+      "shape": [
+        "seqs"
+      ],
+      "value_range": {
+        "max": 32767.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "elem_invariant": {
+        "kind": "unique_except",
+        "value": 0
+      },
+      "kind": "buffer",
+      "name": "tail_rows",
+      "shape": [
+        "seqs"
+      ],
+      "value_range": {
+        "max": 3907984.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in_out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "tail",
+      "null_slot_protected": true,
+      "shape": [
+        "3907985",
+        "128"
+      ],
+      "value_range": {
+        "max": 262144.0,
+        "min": -262144.0
+      }
+    },
+    {
+      "binds_dim": "seqs",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "seqs",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "indices": "last",
+      "op": "gather",
+      "out": "final",
+      "table": "sums"
+    },
+    {
+      "base": "tail",
+      "indices": "tail_rows",
+      "mode": "write",
+      "null_index": 0,
+      "op": "scatter",
+      "out": "tail",
+      "values": "final"
+    }
+  ]
+}

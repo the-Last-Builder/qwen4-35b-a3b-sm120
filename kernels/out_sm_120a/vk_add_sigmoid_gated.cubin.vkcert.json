@@ -1,0 +1,11 @@
+{
+  "cubin_sha256": "3923bf42732e8d3ee7c5f034faf0c5ef73272fc82fccfeb5dea3f5856f77df60",
+  "entry": "vk_add_sigmoid_gated",
+  "format_version": 1,
+  "launch_sha256": "13fb3cf1d6ec922093bd47f2635ee53c92602fd375dc31dfc65404a3c9297033",
+  "multicast_verified": false,
+  "ptx_sha256": "ea8e03c64e8ec0f05f318c2351971f8ea232f2175ac562ddba110eff2f30f883",
+  "solver": "dual",
+  "spec_sha256": "99721013731ad1a7ebb5716815c5c05f06c914e2fd4d56b50fca0a979eb7594c",
+  "target_sm": "sm_120a"
+}

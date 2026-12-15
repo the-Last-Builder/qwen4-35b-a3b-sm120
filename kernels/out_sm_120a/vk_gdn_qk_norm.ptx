@@ -1,0 +1,68 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_gdn_qk_norm(.param .u64 qkv, .param .u64 qk, .param .u32 tokens)
+{
+    .reg .pred %p<1>;
+    .reg .b16 %h<1>;
+    .reg .b32 %r<17>;
+    .reg .b64 %rd<8>;
+    .reg .f32 %f<18>;
+    .shared .align 4 .f32 partials[4];
+    ld.param.u64 %rd0, [qkv];
+    ld.param.u64 %rd1, [qk];
+    ld.param.u32 %r0, [tokens];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %ctaid.y;
+    mov.u32 %r3, %laneid;
+    mov.u32 %r4, %tid.x;
+    shr.u32 %r5, %r4, 5;
+    mad.lo.u32 %r6, %r5, 32, %r3;
+    mad.lo.u32 %r7, %r1, 128, %r6;
+    mul.wide.u32 %rd2, %r2, 16384;
+    mad.wide.u32 %rd3, %r7, 2, %rd2;
+    add.u64 %rd4, %rd0, %rd3;
+    ld.global.b16 %h0, [%rd4];
+    cvt.f32.bf16 %f0, %h0;
+    mul.f32 %f1, %f0, %f0;
+    shfl.sync.bfly.b32 %f2, %f1, 16, 31, 0xffffffff;
+    add.f32 %f3, %f1, %f2;
+    shfl.sync.bfly.b32 %f2, %f3, 8, 31, 0xffffffff;
+    add.f32 %f4, %f3, %f2;
+    shfl.sync.bfly.b32 %f2, %f4, 4, 31, 0xffffffff;
+    add.f32 %f5, %f4, %f2;
+    shfl.sync.bfly.b32 %f2, %f5, 2, 31, 0xffffffff;
+    add.f32 %f6, %f5, %f2;
+    shfl.sync.bfly.b32 %f2, %f6, 1, 31, 0xffffffff;
+    add.f32 %f7, %f6, %f2;
+    mov.u32 %r8, partials;
+    mov.u32 %r9, %tid.x;
+    shr.u32 %r10, %r9, 5;
+    mov.u32 %r11, %laneid;
+    setp.eq.u32 %p0, %r11, 0;
+    @!%p0 bra L_ENDIF_0;
+    mad.lo.u32 %r12, %r10, 4, %r8;
+    st.shared.f32 [%r12], %f7;
+L_ENDIF_0:
+    bar.sync 0;
+    add.u32 %r13, %r8, 0;
+    ld.shared.f32 %f8, [%r13];
+    add.u32 %r14, %r8, 4;
+    ld.shared.f32 %f9, [%r14];
+    add.u32 %r15, %r8, 8;
+    ld.shared.f32 %f10, [%r15];
+    add.u32 %r16, %r8, 12;
+    ld.shared.f32 %f11, [%r16];
+    add.f32 %f12, %f8, %f9;
+    add.f32 %f13, %f10, %f11;
+    add.f32 %f14, %f12, %f13;
+    bar.sync 0;
+    add.f32 %f15, %f14, 0f358637bd;
+    rsqrt.approx.f32 %f16, %f15;
+    mul.f32 %f17, %f0, %f16;
+    mul.wide.u32 %rd5, %r2, 16384;
+    mad.wide.u32 %rd6, %r7, 4, %rd5;
+    add.u64 %rd7, %rd1, %rd6;
+    st.global.f32 [%rd7], %f17;
+    ret;
+}

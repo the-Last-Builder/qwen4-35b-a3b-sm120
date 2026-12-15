@@ -1,0 +1,96 @@
+{
+  "op_name": "qsa_attention_gate",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "out",
+      "shape": [
+        "16*tokens",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "qg",
+      "shape": [
+        "16*tokens",
+        "512"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "y",
+      "shape": [
+        "16*tokens",
+        "256"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "axis": 1,
+      "end": "512",
+      "input": "qg",
+      "op": "slice",
+      "out": "z",
+      "start": "256"
+    },
+    {
+      "func": "sigmoid",
+      "inputs": [
+        "z"
+      ],
+      "op": "pointwise",
+      "out": "g"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "out",
+        "g"
+      ],
+      "op": "pointwise",
+      "out": "product"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "product"
+      ],
+      "op": "pointwise",
+      "out": "y"
+    }
+  ]
+}

@@ -1,0 +1,106 @@
+{
+  "op": "add_sigmoid_gated",
+  "provenance": {
+    "target_sm": "sm_120a",
+    "repro_cmd": "verikernel compile --ptx vk_add_sigmoid_gated.ptx --spec vk_add_sigmoid_gated.spec.json --launch vk_add_sigmoid_gated.launch.json --out-cubin vk_add_sigmoid_gated.cubin --out-candidate vk_add_sigmoid_gated.candidate.json --op add_sigmoid_gated --module-name vk_add_sigmoid_gated --timeout-ms 30000"
+  },
+  "modules": [
+    {
+      "name": "vk_add_sigmoid_gated",
+      "sha256": "3923bf42732e8d3ee7c5f034faf0c5ef73272fc82fccfeb5dea3f5856f77df60",
+      "source": "vk_add_sigmoid_gated.cubin",
+      "kind": "Cubin",
+      "target_sm": "sm_120a"
+    }
+  ],
+  "locals": [],
+  "launches": [
+    {
+      "when": null,
+      "action": {
+        "Kernel": {
+          "module": 0,
+          "entry": "vk_add_sigmoid_gated",
+          "grid": [
+            {
+              "Mul": [
+                {
+                  "Const": 8
+                },
+                {
+                  "Param": 4
+                }
+              ]
+            },
+            {
+              "Const": 1
+            },
+            {
+              "Const": 1
+            }
+          ],
+          "block": [
+            256,
+            1,
+            1
+          ],
+          "shared_mem": {
+            "Const": 0
+          },
+          "cluster": null,
+          "pdl": false,
+          "args": [
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 0
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 1
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 2
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 3
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 4
+                },
+                "dtype": "U32"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

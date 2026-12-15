@@ -1,0 +1,15 @@
+{
+  "entry": "vk_gdn_wy_tril_inv4",
+  "target_sm": "sm_120a",
+  "grid": [
+    "32*chunks",
+    "2",
+    "1"
+  ],
+  "block": [
+    32,
+    1,
+    1
+  ],
+  "static_smem_bytes": 0
+}

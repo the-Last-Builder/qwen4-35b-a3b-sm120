@@ -1,0 +1,104 @@
+{
+  "op_name": "ple_ngram_gather",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "e4m3",
+      "kind": "buffer",
+      "name": "table",
+      "shape": [
+        "160003584",
+        "128"
+      ]
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "rows",
+      "shape": [
+        "tokens",
+        "16"
+      ],
+      "value_range": {
+        "max": 160003583.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "scale",
+      "shape": [
+        "1"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "embedding",
+      "shape": [
+        "tokens",
+        "2048"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "indices": "rows",
+      "op": "gather",
+      "out": "selected",
+      "table": "table"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "selected",
+        "scale"
+      ],
+      "op": "pointwise",
+      "out": "scaled"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "scaled"
+      ],
+      "op": "pointwise",
+      "out": "rounded"
+    },
+    {
+      "input": "rounded",
+      "op": "reshape",
+      "out": "embedding",
+      "shape": [
+        "tokens",
+        "2048"
+      ]
+    }
+  ]
+}

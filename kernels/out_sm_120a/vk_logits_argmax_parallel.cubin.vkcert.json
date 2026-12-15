@@ -1,0 +1,11 @@
+{
+  "cubin_sha256": "3d49417736a70104ff5477df729e7732ac13e7e9c775051aec37d42aa58bbce3",
+  "entry": "vk_logits_argmax_parallel",
+  "format_version": 1,
+  "launch_sha256": "763032982b176801f2e2bcd1bd07befe627783bdccf440c04447bf48ff9bee48",
+  "multicast_verified": false,
+  "ptx_sha256": "5e18fcc85c6ed7e2f817bc6ea05f440614e387c618a4ef58d8ab4e8115835018",
+  "solver": "dual",
+  "spec_sha256": "26a597498e2cbad09b3ed73931acb7c7ebf524f171b84a50bfd9ea7cc0e007b8",
+  "target_sm": "sm_120a"
+}

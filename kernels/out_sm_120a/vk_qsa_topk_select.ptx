@@ -1,0 +1,102 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_qsa_topk_select(.param .u64 scores, .param .u64 positions, .param .u64 ranks, .param .u64 groups, .param .u32 tokens, .param .u32 max_groups)
+{
+    .reg .pred %p<8>;
+    .reg .b32 %r<28>;
+    .reg .b64 %rd<17>;
+    .reg .f32 %f<3>;
+    .shared .align 4 .f32 best_val[512];
+    .shared .align 4 .u32 best_idx[512];
+    ld.param.u64 %rd0, [scores];
+    ld.param.u64 %rd1, [positions];
+    ld.param.u64 %rd2, [ranks];
+    ld.param.u64 %rd3, [groups];
+    ld.param.u32 %r0, [tokens];
+    ld.param.u32 %r1, [max_groups];
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %tid.x;
+    mov.u32 %r4, best_val;
+    mov.u32 %r5, best_idx;
+    mad.lo.u32 %r6, %r3, 4, %r4;
+    mad.lo.u32 %r7, %r3, 4, %r5;
+    mov.f32 %f0, 0fff800000;
+    mov.u32 %r8, 0;
+    st.shared.f32 [%r6], %f0;
+    st.shared.u32 [%r7], %r8;
+    bar.sync 0;
+    mul.wide.u32 %rd4, %r2, 4;
+    add.u64 %rd5, %rd1, %rd4;
+    ld.global.u32 %r9, [%rd5];
+    add.u32 %r10, %r9, 1;
+    shr.u32 %r11, %r10, 2;
+    setp.lt.u32 %p0, %r11, 513;
+    @!%p0 bra L_ENDIF_0;
+    mul.wide.u32 %rd6, %r3, 4;
+    add.u64 %rd7, %rd2, %rd6;
+    ld.global.u32 %r12, [%rd7];
+    setp.lt.u32 %p1, %r12, %r11;
+    selp.u32 %r13, %r12, %r8, %p1;
+    mul.wide.u32 %rd8, %r2, 2048;
+    mad.wide.u32 %rd9, %r3, 4, %rd8;
+    add.u64 %rd10, %rd3, %rd9;
+    st.global.u32 [%rd10], %r13;
+L_ENDIF_0:
+    @%p0 bra L_DONE;
+    setp.ne.u32 %p2, %r3, 0;
+    @%p2 bra L_DONE;
+    mul.lo.u32 %r14, %r1, 4;
+    mad.wide.u32 %rd11, %r2, %r14, %rd0;
+    mov.u32 %r15, 512;
+    mov.u32 %r16, 0;
+L_LOOP_1:
+    setp.lt.u32 %p3, %r16, %r1;
+    @!%p3 bra L_EXIT_2;
+    mul.wide.u32 %rd12, %r16, 4;
+    add.u64 %rd13, %rd11, %rd12;
+    ld.global.f32 %f1, [%rd13];
+    mov.u32 %r17, 0;
+L_LOOP_3:
+    setp.lt.u32 %p4, %r17, %r15;
+    @!%p4 bra L_EXIT_4;
+    mov.u32 %r18, 511;
+    sub.u32 %r19, %r18, %r17;
+    mad.lo.u32 %r20, %r19, 4, %r4;
+    mad.lo.u32 %r21, %r19, 4, %r5;
+    ld.shared.f32 %f2, [%r20];
+    ld.shared.u32 %r22, [%r21];
+    setp.gt.f32 %p5, %f1, %f2;
+    @!%p5 bra L_ENDIF_5;
+    setp.ne.u32 %p6, %r17, 0;
+    @!%p6 bra L_ENDIF_6;
+    add.u32 %r23, %r20, 4;
+    add.u32 %r24, %r21, 4;
+    st.shared.f32 [%r23], %f2;
+    st.shared.u32 [%r24], %r22;
+L_ENDIF_6:
+    st.shared.f32 [%r20], %f1;
+    st.shared.u32 [%r21], %r16;
+L_ENDIF_5:
+    add.u32 %r17, %r17, 1;
+    bra L_LOOP_3;
+L_EXIT_4:
+    add.u32 %r16, %r16, 1;
+    bra L_LOOP_1;
+L_EXIT_2:
+    mov.u32 %r25, 0;
+L_LOOP_7:
+    setp.lt.u32 %p7, %r25, %r15;
+    @!%p7 bra L_EXIT_8;
+    mad.lo.u32 %r26, %r25, 4, %r5;
+    ld.shared.u32 %r27, [%r26];
+    mul.wide.u32 %rd14, %r2, 2048;
+    mad.wide.u32 %rd15, %r25, 4, %rd14;
+    add.u64 %rd16, %rd3, %rd15;
+    st.global.u32 [%rd16], %r27;
+    add.u32 %r25, %r25, 1;
+    bra L_LOOP_7;
+L_EXIT_8:
+L_DONE:
+    ret;
+}
