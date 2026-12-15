@@ -1,0 +1,15 @@
+{
+  "entry": "vk_moe_group_swiglu",
+  "target_sm": "sm_120a",
+  "grid": [
+    "64*tiles",
+    "1",
+    "1"
+  ],
+  "block": [
+    256,
+    1,
+    1
+  ],
+  "static_smem_bytes": 0
+}

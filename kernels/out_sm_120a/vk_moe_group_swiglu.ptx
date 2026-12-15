@@ -1,0 +1,52 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_moe_group_swiglu(.param .u64 gate, .param .u64 up, .param .u64 act, .param .u32 tiles)
+{
+    .reg .b16 %h<3>;
+    .reg .b32 %r<6>;
+    .reg .b64 %rd<9>;
+    .reg .f32 %f<22>;
+    ld.param.u64 %rd0, [gate];
+    ld.param.u64 %rd1, [up];
+    ld.param.u64 %rd2, [act];
+    ld.param.u32 %r0, [tiles];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %tid.x;
+    mad.lo.u32 %r3, %r1, 256, %r2;
+    mul.wide.u32 %rd3, %r3, 2;
+    add.u64 %rd4, %rd0, %rd3;
+    ld.global.b16 %h0, [%rd4];
+    cvt.f32.bf16 %f0, %h0;
+    mul.wide.u32 %rd5, %r3, 2;
+    add.u64 %rd6, %rd1, %rd5;
+    ld.global.b16 %h1, [%rd6];
+    cvt.f32.bf16 %f1, %h1;
+    mov.f32 %f2, 0fbbbb989d;
+    mov.f32 %f3, 0f3f000000;
+    fma.rn.f32 %f4, %f0, %f2, %f3;
+    cvt.sat.f32.f32 %f5, %f4;
+    mov.f32 %f6, 0f4b400001;
+    mov.f32 %f7, 0f437c0000;
+    fma.rm.f32 %f8, %f5, %f7, %f6;
+    add.f32 %f9, %f8, 0fcb40007f;
+    neg.f32 %f10, %f9;
+    mov.f32 %f11, 0fbfb8aa3b;
+    mov.f32 %f12, 0fb2a57060;
+    fma.rn.f32 %f13, %f0, %f11, %f10;
+    fma.rn.f32 %f14, %f0, %f12, %f13;
+    mov.b32 %r4, %f8;
+    shl.b32 %r5, %r4, 23;
+    mov.b32 %f15, %r5;
+    ex2.approx.ftz.f32 %f16, %f14;
+    mov.f32 %f17, 0f3f800000;
+    fma.rn.f32 %f18, %f16, %f15, %f17;
+    rcp.rn.f32 %f19, %f18;
+    mul.f32 %f20, %f0, %f19;
+    mul.f32 %f21, %f20, %f1;
+    mul.wide.u32 %rd7, %r3, 2;
+    add.u64 %rd8, %rd2, %rd7;
+    cvt.rn.bf16.f32 %h2, %f21;
+    st.global.b16 [%rd8], %h2;
+    ret;
+}

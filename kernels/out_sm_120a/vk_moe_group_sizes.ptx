@@ -1,0 +1,23 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_moe_group_sizes(.param .u64 counts, .param .u64 ceil_tiles, .param .u64 sizes)
+{
+    .reg .b32 %r<2>;
+    .reg .b64 %rd<9>;
+    .reg .f32 %f<1>;
+    ld.param.u64 %rd0, [counts];
+    ld.param.u64 %rd1, [ceil_tiles];
+    ld.param.u64 %rd2, [sizes];
+    mov.u32 %r0, %tid.x;
+    mul.wide.u32 %rd3, %r0, 4;
+    add.u64 %rd4, %rd0, %rd3;
+    ld.global.u32 %r1, [%rd4];
+    mul.wide.u32 %rd5, %r1, 4;
+    add.u64 %rd6, %rd1, %rd5;
+    ld.global.f32 %f0, [%rd6];
+    mul.wide.u32 %rd7, %r0, 4;
+    add.u64 %rd8, %rd2, %rd7;
+    st.global.f32 [%rd8], %f0;
+    ret;
+}

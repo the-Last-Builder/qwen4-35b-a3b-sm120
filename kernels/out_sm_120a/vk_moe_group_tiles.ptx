@@ -1,0 +1,85 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_moe_group_tiles(.param .u64 ends, .param .u64 tile_ids, .param .u64 tile_expert_ids, .param .u32 tiles)
+{
+    .reg .pred %p<3>;
+    .reg .b32 %r<21>;
+    .reg .b64 %rd<9>;
+    .reg .f32 %f<28>;
+    .shared .align 4 .f32 partials[8];
+    ld.param.u64 %rd0, [ends];
+    ld.param.u64 %rd1, [tile_ids];
+    ld.param.u64 %rd2, [tile_expert_ids];
+    ld.param.u32 %r0, [tiles];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %laneid;
+    mov.u32 %r3, %tid.x;
+    shr.u32 %r4, %r3, 5;
+    mad.lo.u32 %r5, %r4, 32, %r2;
+    mul.wide.u32 %rd3, %r1, 4;
+    add.u64 %rd4, %rd1, %rd3;
+    ld.global.u32 %r6, [%rd4];
+    cvt.rn.f32.u32 %f0, %r6;
+    mul.wide.u32 %rd5, %r5, 4;
+    add.u64 %rd6, %rd0, %rd5;
+    ld.global.f32 %f1, [%rd6];
+    setp.ge.f32 %p0, %f0, %f1;
+    mov.f32 %f2, 0f00000000;
+    mov.f32 %f3, 0f3f800000;
+    selp.f32 %f4, %f3, %f2, %p0;
+    shfl.sync.bfly.b32 %f5, %f4, 16, 31, 0xffffffff;
+    add.f32 %f6, %f4, %f5;
+    shfl.sync.bfly.b32 %f5, %f6, 8, 31, 0xffffffff;
+    add.f32 %f7, %f6, %f5;
+    shfl.sync.bfly.b32 %f5, %f7, 4, 31, 0xffffffff;
+    add.f32 %f8, %f7, %f5;
+    shfl.sync.bfly.b32 %f5, %f8, 2, 31, 0xffffffff;
+    add.f32 %f9, %f8, %f5;
+    shfl.sync.bfly.b32 %f5, %f9, 1, 31, 0xffffffff;
+    add.f32 %f10, %f9, %f5;
+    mov.u32 %r7, partials;
+    mov.u32 %r8, %tid.x;
+    shr.u32 %r9, %r8, 5;
+    mov.u32 %r10, %laneid;
+    setp.eq.u32 %p1, %r10, 0;
+    @!%p1 bra L_ENDIF_0;
+    mad.lo.u32 %r11, %r9, 4, %r7;
+    st.shared.f32 [%r11], %f10;
+L_ENDIF_0:
+    bar.sync 0;
+    add.u32 %r12, %r7, 0;
+    ld.shared.f32 %f11, [%r12];
+    add.u32 %r13, %r7, 4;
+    ld.shared.f32 %f12, [%r13];
+    add.u32 %r14, %r7, 8;
+    ld.shared.f32 %f13, [%r14];
+    add.u32 %r15, %r7, 12;
+    ld.shared.f32 %f14, [%r15];
+    add.u32 %r16, %r7, 16;
+    ld.shared.f32 %f15, [%r16];
+    add.u32 %r17, %r7, 20;
+    ld.shared.f32 %f16, [%r17];
+    add.u32 %r18, %r7, 24;
+    ld.shared.f32 %f17, [%r18];
+    add.u32 %r19, %r7, 28;
+    ld.shared.f32 %f18, [%r19];
+    add.f32 %f19, %f11, %f15;
+    add.f32 %f20, %f12, %f16;
+    add.f32 %f21, %f13, %f17;
+    add.f32 %f22, %f14, %f18;
+    add.f32 %f23, %f19, %f21;
+    add.f32 %f24, %f20, %f22;
+    add.f32 %f25, %f23, %f24;
+    bar.sync 0;
+    setp.eq.u32 %p2, %r5, 0;
+    @!%p2 bra L_ENDIF_1;
+    mov.f32 %f26, 0f437f0000;
+    min.f32 %f27, %f25, %f26;
+    cvt.rni.s32.f32 %r20, %f27;
+    mul.wide.u32 %rd7, %r1, 4;
+    add.u64 %rd8, %rd2, %rd7;
+    st.global.u32 [%rd8], %r20;
+L_ENDIF_1:
+    ret;
+}

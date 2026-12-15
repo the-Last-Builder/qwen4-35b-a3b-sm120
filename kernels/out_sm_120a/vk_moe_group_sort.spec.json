@@ -1,0 +1,202 @@
+{
+  "op_name": "moe_group_sort",
+  "dims": {
+    "chunks": {
+      "max": 2048,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "experts",
+      "shape": [
+        "chunks",
+        "128"
+      ],
+      "value_range": {
+        "max": 255.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "prefix",
+      "shape": [
+        "chunks",
+        "256"
+      ],
+      "value_range": {
+        "max": 262144.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "offsets",
+      "shape": [
+        "256"
+      ],
+      "value_range": {
+        "max": 8448.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "slot_ids",
+      "shape": [
+        "128"
+      ],
+      "value_range": {
+        "max": 127.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "destinations",
+      "shape": [
+        "chunks",
+        "128"
+      ]
+    },
+    {
+      "binds_dim": "chunks",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "chunks",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "input": "slot_ids",
+      "op": "reshape",
+      "out": "rows",
+      "shape": [
+        "128",
+        "1"
+      ]
+    },
+    {
+      "input": "slot_ids",
+      "op": "reshape",
+      "out": "cols",
+      "shape": [
+        "1",
+        "128"
+      ]
+    },
+    {
+      "func": "cmp_lt",
+      "inputs": [
+        "cols",
+        "rows"
+      ],
+      "op": "pointwise",
+      "out": "lt"
+    },
+    {
+      "input": "experts",
+      "op": "reshape",
+      "out": "lhs",
+      "shape": [
+        "chunks",
+        "128",
+        "1"
+      ]
+    },
+    {
+      "input": "experts",
+      "op": "reshape",
+      "out": "rhs",
+      "shape": [
+        "chunks",
+        "1",
+        "128"
+      ]
+    },
+    {
+      "func": "cmp_eq",
+      "inputs": [
+        "lhs",
+        "rhs"
+      ],
+      "op": "pointwise",
+      "out": "eq"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "lt",
+        "eq"
+      ],
+      "op": "pointwise",
+      "out": "matches"
+    },
+    {
+      "axis": 2,
+      "input": "matches",
+      "kind": "sum",
+      "op": "reduce",
+      "out": "within"
+    },
+    {
+      "indices": "experts",
+      "op": "gather",
+      "out": "tile",
+      "table": "offsets"
+    },
+    {
+      "const_f64": 32.0,
+      "func": "scale",
+      "inputs": [
+        "tile"
+      ],
+      "op": "pointwise",
+      "out": "base"
+    },
+    {
+      "axis": 1,
+      "batch_dims": 1,
+      "indices": "experts",
+      "op": "gather",
+      "out": "across",
+      "table": "prefix"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "base",
+        "across"
+      ],
+      "op": "pointwise",
+      "out": "start"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "start",
+        "within"
+      ],
+      "op": "pointwise",
+      "out": "destinations"
+    }
+  ]
+}

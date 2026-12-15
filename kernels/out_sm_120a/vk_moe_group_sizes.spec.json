@@ -1,0 +1,54 @@
+{
+  "op_name": "moe_group_sizes",
+  "dims": {},
+  "params": [
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "counts",
+      "shape": [
+        "256"
+      ],
+      "value_range": {
+        "max": 262144.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "ceil_tiles",
+      "shape": [
+        "262145"
+      ],
+      "value_range": {
+        "max": 8192.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "sizes",
+      "shape": [
+        "256"
+      ]
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "indices": "counts",
+      "op": "gather",
+      "out": "sizes",
+      "table": "ceil_tiles"
+    }
+  ]
+}

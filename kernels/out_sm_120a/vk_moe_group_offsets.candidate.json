@@ -1,0 +1,91 @@
+{
+  "op": "moe_group_offsets",
+  "provenance": {
+    "target_sm": "sm_120a",
+    "repro_cmd": "verikernel compile --ptx vk_moe_group_offsets.ptx --spec vk_moe_group_offsets.spec.json --launch vk_moe_group_offsets.launch.json --out-cubin vk_moe_group_offsets.cubin --out-candidate vk_moe_group_offsets.candidate.json --op moe_group_offsets --module-name vk_moe_group_offsets --timeout-ms 30000"
+  },
+  "modules": [
+    {
+      "name": "vk_moe_group_offsets",
+      "sha256": "783e78fbda8fc216e1ecddb50e9bb24f20fceeb66f69ada09cc54ed439e61b0f",
+      "source": "vk_moe_group_offsets.cubin",
+      "kind": "Cubin",
+      "target_sm": "sm_120a"
+    }
+  ],
+  "locals": [],
+  "launches": [
+    {
+      "when": null,
+      "action": {
+        "Kernel": {
+          "module": 0,
+          "entry": "vk_moe_group_offsets",
+          "grid": [
+            {
+              "Const": 1
+            },
+            {
+              "Const": 1
+            },
+            {
+              "Const": 1
+            }
+          ],
+          "block": [
+            256,
+            1,
+            1
+          ],
+          "shared_mem": {
+            "Const": 0
+          },
+          "cluster": null,
+          "pdl": false,
+          "args": [
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 0
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 1
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 2
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 3
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

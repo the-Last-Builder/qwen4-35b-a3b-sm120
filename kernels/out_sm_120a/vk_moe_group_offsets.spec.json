@@ -1,0 +1,125 @@
+{
+  "op_name": "moe_group_offsets",
+  "dims": {},
+  "params": [
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "sizes",
+      "shape": [
+        "256"
+      ],
+      "value_range": {
+        "max": 8192.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "expert_ids",
+      "shape": [
+        "256"
+      ],
+      "value_range": {
+        "max": 255.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "offsets",
+      "shape": [
+        "256"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "ends",
+      "shape": [
+        "256"
+      ]
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "input": "expert_ids",
+      "op": "reshape",
+      "out": "rows",
+      "shape": [
+        "256",
+        "1"
+      ]
+    },
+    {
+      "input": "expert_ids",
+      "op": "reshape",
+      "out": "cols",
+      "shape": [
+        "1",
+        "256"
+      ]
+    },
+    {
+      "func": "cmp_lt",
+      "inputs": [
+        "cols",
+        "rows"
+      ],
+      "op": "pointwise",
+      "out": "lt"
+    },
+    {
+      "func": "cmp_le",
+      "inputs": [
+        "cols",
+        "rows"
+      ],
+      "op": "pointwise",
+      "out": "le"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "lt",
+        "sizes"
+      ],
+      "op": "pointwise",
+      "out": "prior"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "le",
+        "sizes"
+      ],
+      "op": "pointwise",
+      "out": "through"
+    },
+    {
+      "axis": 1,
+      "input": "prior",
+      "kind": "sum",
+      "op": "reduce",
+      "out": "offsets"
+    },
+    {
+      "axis": 1,
+      "input": "through",
+      "kind": "sum",
+      "op": "reduce",
+      "out": "ends"
+    }
+  ]
+}

@@ -1,0 +1,67 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_moe_group_sort(.param .u64 experts, .param .u64 prefix, .param .u64 offsets, .param .u64 slot_ids, .param .u64 destinations, .param .u32 chunks)
+{
+    .reg .pred %p<3>;
+    .reg .b32 %r<13>;
+    .reg .b64 %rd<19>;
+    .reg .f32 %f<14>;
+    ld.param.u64 %rd0, [experts];
+    ld.param.u64 %rd1, [prefix];
+    ld.param.u64 %rd2, [offsets];
+    ld.param.u64 %rd3, [slot_ids];
+    ld.param.u64 %rd4, [destinations];
+    ld.param.u32 %r0, [chunks];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %tid.x;
+    mad.lo.u32 %r3, %r1, 128, %r2;
+    mul.wide.u32 %rd5, %r3, 4;
+    add.u64 %rd6, %rd0, %rd5;
+    ld.global.u32 %r4, [%rd6];
+    mul.wide.u32 %rd7, %r4, 4;
+    add.u64 %rd8, %rd2, %rd7;
+    ld.global.f32 %f0, [%rd8];
+    mad.lo.u32 %r5, %r1, 256, %r4;
+    mul.wide.u32 %rd9, %r5, 4;
+    add.u64 %rd10, %rd1, %rd9;
+    ld.global.f32 %f1, [%rd10];
+    cvt.rn.f32.u32 %f2, %r4;
+    mul.wide.u32 %rd11, %r2, 4;
+    add.u64 %rd12, %rd3, %rd11;
+    ld.global.u32 %r6, [%rd12];
+    cvt.rn.f32.u32 %f3, %r6;
+    mov.f32 %f4, 0f00000000;
+    mov.f32 %f5, 0f00000000;
+    mov.f32 %f6, 0f3f800000;
+    mov.u32 %r7, 0;
+    mov.u32 %r8, 128;
+L_LOOP_0:
+    setp.lt.u32 %p0, %r7, %r8;
+    @!%p0 bra L_EXIT_1;
+    mad.lo.u32 %r9, %r1, 128, %r7;
+    mul.wide.u32 %rd13, %r9, 4;
+    add.u64 %rd14, %rd0, %rd13;
+    ld.global.u32 %r10, [%rd14];
+    cvt.rn.f32.u32 %f7, %r10;
+    mul.wide.u32 %rd15, %r7, 4;
+    add.u64 %rd16, %rd3, %rd15;
+    ld.global.u32 %r11, [%rd16];
+    cvt.rn.f32.u32 %f8, %r11;
+    setp.lt.f32 %p1, %f8, %f3;
+    setp.eq.f32 %p2, %f2, %f7;
+    selp.f32 %f9, %f6, %f5, %p1;
+    selp.f32 %f10, %f6, %f5, %p2;
+    fma.rn.f32 %f4, %f9, %f10, %f4;
+    add.u32 %r7, %r7, 1;
+    bra L_LOOP_0;
+L_EXIT_1:
+    mul.f32 %f11, %f0, 0f42000000;
+    add.f32 %f12, %f11, %f1;
+    add.f32 %f13, %f12, %f4;
+    cvt.rni.s32.f32 %r12, %f13;
+    mul.wide.u32 %rd17, %r3, 4;
+    add.u64 %rd18, %rd4, %rd17;
+    st.global.u32 [%rd18], %r12;
+    ret;
+}
