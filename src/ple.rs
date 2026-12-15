@@ -136,20 +136,33 @@ impl SlotHistory {
             if query == 0 {
                 continue;
             }
+            if slot == 0 {
+                for &token in tokens.by_ref().take(query as usize) {
+                    params.append(&mut rows, [SENTINEL; 2], token);
+                }
+                continue;
+            }
             let history = &mut self.0[slot as usize];
             let start = batch.seq_lens[s] - query;
             let mut ids = if start == 0 {
                 [SENTINEL; 2]
-            } else if let Some(payload) = batch
-                .seq_custom_inputs
-                .get(s)
-                .and_then(|m| m.get("ple_prev_ids"))
-            {
+            } else if let Some((payload, hydrated)) = batch.seq_custom_inputs.get(s).and_then(|m| {
+                m.get("prefix_tail_tokens_u32")
+                    .map(|v| (v, true))
+                    .or_else(|| m.get("ple_prev_ids").map(|v| (v, false)))
+            }) {
                 let (older, prev) = payload.split_at_checked(4)?;
                 let ids = [
                     u32::from_le_bytes(older.try_into().ok()?),
                     u32::from_le_bytes(prev.try_into().ok()?),
-                ];
+                ]
+                .map(|v| {
+                    if hydrated && v == u32::MAX {
+                        SENTINEL
+                    } else {
+                        v
+                    }
+                });
                 if ids.iter().any(|&v| u64::from(v) >= VOCAB) || (start == 1 && ids[0] != SENTINEL)
                 {
                     return None;

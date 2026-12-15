@@ -1,0 +1,51 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_qsa_attn_score_gather_2048(.param .u64 group_rows, .param .u64 token_seq_indices, .param .u64 groups, .param .u64 ranks, .param .u64 counts, .param .u64 tails, .param .u64 selected, .param .u32 tokens)
+{
+    .reg .pred %p<2>;
+    .reg .b32 %r<11>;
+    .reg .b64 %rd<24>;
+    ld.param.u64 %rd0, [group_rows];
+    ld.param.u64 %rd1, [token_seq_indices];
+    ld.param.u64 %rd2, [groups];
+    ld.param.u64 %rd3, [ranks];
+    ld.param.u64 %rd4, [counts];
+    ld.param.u64 %rd5, [tails];
+    ld.param.u64 %rd6, [selected];
+    ld.param.u32 %r0, [tokens];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %tid.x;
+    mad.lo.u32 %r3, %r1, 512, %r2;
+    mul.wide.u32 %rd7, %r3, 4;
+    add.u64 %rd8, %rd2, %rd7;
+    ld.global.u32 %r4, [%rd8];
+    mul.wide.u32 %rd9, %r1, 4;
+    add.u64 %rd10, %rd1, %rd9;
+    ld.global.u32 %r5, [%rd10];
+    mul.wide.u32 %rd11, %r5, 8192;
+    mad.wide.u32 %rd12, %r4, 4, %rd11;
+    add.u64 %rd13, %rd0, %rd12;
+    ld.global.u32 %r6, [%rd13];
+    mul.wide.u32 %rd14, %r2, 4;
+    add.u64 %rd15, %rd3, %rd14;
+    ld.global.u32 %r7, [%rd15];
+    mul.wide.u32 %rd16, %r1, 4;
+    add.u64 %rd17, %rd4, %rd16;
+    ld.global.u32 %r8, [%rd17];
+    mul.wide.u32 %rd18, %r1, 4;
+    add.u64 %rd19, %rd5, %rd18;
+    ld.global.u32 %r9, [%rd19];
+    setp.eq.u32 %p0, %r7, %r8;
+    selp.u32 %r10, %r9, %r6, %p0;
+    mul.wide.u32 %rd20, %r1, 2052;
+    mad.wide.u32 %rd21, %r2, 4, %rd20;
+    add.u64 %rd22, %rd6, %rd21;
+    st.global.u32 [%rd22], %r10;
+    setp.eq.u32 %p1, %r2, 0;
+    @!%p1 bra L_ENDIF_0;
+    add.u64 %rd23, %rd22, 2048;
+    st.global.u32 [%rd23], %r9;
+L_ENDIF_0:
+    ret;
+}

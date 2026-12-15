@@ -23,7 +23,11 @@ pub fn kernels() -> Vec<Kernel> {
         rope(Head::IndexKey),
         kv_scatter(),
         ik_scatter(),
-        score_gather(),
+        score_gather(None),
+        score_gather(Some(512)),
+        score_gather(Some(1024)),
+        score_gather(Some(2048)),
+        score_gather(Some(4096)),
         index_decode(),
         index_prefill(),
         index_commit(),
@@ -540,11 +544,18 @@ fn ik_scatter() -> Kernel {
 
 // The ranked list is zero-padded. Insert the unfinished group after the
 // valid ranks, not necessarily at rank 512 (dense and sparse rows may mix).
-fn score_gather() -> Kernel {
-    let (mut s, mut k) = OpSpec::new("qsa_attn_score_gather");
-    let table = s.ids(&mut k, "group_rows", &["32", "262144"], KV_GROUPS);
+// The indirect load requires a static bound on group IDs. Match the short
+// score buckets and retain a full-context kernel for longer sequences.
+fn score_gather(bucket: Option<u32>) -> Kernel {
+    let name = match bucket {
+        Some(width) => format!("qsa_attn_score_gather_{width}"),
+        None => "qsa_attn_score_gather".to_owned(),
+    };
+    let width = bucket.unwrap_or(262144);
+    let (mut s, mut k) = OpSpec::new(&name);
+    let table = s.ids(&mut k, "group_rows", &["32", &width.to_string()], KV_GROUPS);
     let seqs = s.ids(&mut k, "token_seq_indices", &["tokens"], 32);
-    let groups = s.ids(&mut k, "groups", &["tokens", "512"], 262144);
+    let groups = s.ids(&mut k, "groups", &["tokens", "512"], width);
     let ranks = s.ids(&mut k, "ranks", &["512"], 512);
     let counts = s.ids(&mut k, "counts", &["tokens", "1"], 513);
     let tails = s.ids(&mut k, "tails", &["tokens", "1"], KV_GROUPS);
@@ -555,7 +566,7 @@ fn score_gather() -> Kernel {
     let i = k.mad_lo_u32_imm(t, 512, tid);
     let id = id_at(&mut k, groups, i);
     let seq = id_at(&mut k, seqs, t);
-    let ptr = k.global_addr_2d(table, seq, 1048576, id, 4);
+    let ptr = k.global_addr_2d(table, seq, 4 * width, id, 4);
     let page = k.ld_global_u32(ptr);
     let rank = id_at(&mut k, ranks, tid);
     let count = id_at(&mut k, counts, t);

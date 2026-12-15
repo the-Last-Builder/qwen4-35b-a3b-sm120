@@ -423,6 +423,7 @@ fn inventory(name: &str) -> &'static str {
         | "qsa_attention_split"
         | "qsa_attention_reduce_gate"
         | "qsa_attention_gate_bf16" => "manifest.json",
+        op if op.starts_with("qsa_attn_score_gather_") => "manifest.json",
         op if op.starts_with("gdn_wy_") || op == "gdn_log_gates" => UNIFIED,
         "gather_tail_masked"
         | "logits_argmax_parallel"
@@ -437,7 +438,7 @@ fn inventory(name: &str) -> &'static str {
 
 fn included(name: &str, op: &str) -> bool {
     if inventory(op) == GROUPED {
-        return name == GROUPED;
+        return matches!(name, GROUPED | "manifest.json");
     }
     match name {
         PREVIOUS => !matches!(inventory(op), UNIFIED | "manifest.json"),
@@ -458,6 +459,8 @@ fn included(name: &str, op: &str) -> bool {
                 | "logits_argmax"
                 | "moe_down"
                 | "moe_gate_up"
+                | "moe_fp8_gate_up"
+                | "moe_fp8_down"
                 | "moe_fp8_reduce_topk_bf16"
                 | "ple_conv_window"
                 | "ple_dilated_conv"

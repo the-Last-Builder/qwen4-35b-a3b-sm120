@@ -1,6 +1,7 @@
 //! Host simulation of the paged attention, split packing and gated LSE merge.
 use super::{
-    ModelPackage, Qwen4Config, RuntimeOptions, StepBatch, StepInputs, package, state, word,
+    ModelPackage, Qwen4Config, RuntimeOptions, StepBatch, StepInputs, decode_len, package, state,
+    word,
 };
 use std::collections::BTreeMap;
 use std::f32::consts::{LN_2, LOG2_E};
@@ -111,13 +112,17 @@ fn qsa_split_attention_matches_paged_bf16_gate() {
     let mut inputs = StepInputs::default();
     assert_eq!(pkg.plan_step(&batch, &mut inputs).program_name, "decode");
     for (t, len) in [1, 5, 512, 2051].into_iter().enumerate() {
-        assert_eq!(word(&inputs, "kv_lens", t) as usize, len);
+        assert_eq!(decode_len(&inputs, t) as usize, len);
         let key = |rank: usize, lane: usize| {
             let group = if rank == word(&inputs, "counts", t) as usize {
                 word(&inputs, "tails", t)
             } else {
                 let id = if t == 3 { 512 - rank } else { rank };
-                word(&inputs, "group_rows", t * 262144 + id)
+                word(
+                    &inputs,
+                    "group_rows",
+                    t * inputs.vars["group_stride"] as usize + id,
+                )
             };
             group * 4 + lane as u32
         };

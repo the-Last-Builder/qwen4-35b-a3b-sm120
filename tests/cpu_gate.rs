@@ -97,7 +97,7 @@ fn graph_roles_profiles_and_layer_counts() {
         caps.tool_parser_hint,
     )
     .unwrap();
-    assert_eq!(roles.step_programs.len(), 2);
+    assert_eq!(roles.step_programs.len(), 3);
     assert!(roles.outputs.contains_key(&OutputRole::Logits));
     assert!(roles.outputs.contains_key(&OutputRole::SampledTokens));
     pkg.weight_bindings()
@@ -129,8 +129,15 @@ fn graph_roles_profiles_and_layer_counts() {
             let op = graph.op_id(name).unwrap();
             program.calls.iter().filter(|call| call.op == op).count()
         };
-        let prefill = program.name == "prefill";
-        assert_eq!(program.calls.len(), if prefill { 5945 } else { 1731 });
+        let prefill = program.name != "decode";
+        let grouped = program.name == "prefill_grouped";
+        let calls = match program.name.as_str() {
+            "prefill" => 5945,
+            "prefill_grouped" => 6385,
+            "decode" => 1731,
+            name => panic!("unexpected program {name}"),
+        };
+        assert_eq!(program.calls.len(), calls);
         for op in [
             "ple_ngram_gather",
             "ple_gate_bf16",
@@ -212,11 +219,32 @@ fn graph_roles_profiles_and_layer_counts() {
         for op in ["moe_route", "swiglu", "moe_merge"] {
             assert_eq!(count(op), 40, "{op}");
         }
-        for op in ["moe_fp8_gate_up", "moe_fp8_down"] {
-            assert_eq!(count(op), if prefill { 40 } else { 0 });
-            assert_eq!(count(&format!("{op}_decode")), if prefill { 0 } else { 40 });
+        for op in ["moe_fp8_gate_up_decode", "moe_fp8_down_decode"] {
+            assert_eq!(count(op), if grouped { 0 } else { 40 });
         }
-        assert_eq!(count("moe_fp8_quant_act_bf16"), 120);
+        assert_eq!(
+            count("moe_fp8_quant_act_bf16"),
+            if grouped { 0 } else { 120 }
+        );
+        for op in ["moe_fp8_quant_act_e4m3", "moe_fp8_grouped_gate_up_mma"] {
+            assert_eq!(count(op), if grouped { 80 } else { 0 }, "{op}");
+        }
+        for op in [
+            "moe_group_histogram",
+            "moe_group_prefix",
+            "moe_group_counts",
+            "moe_group_sizes",
+            "moe_group_offsets",
+            "moe_group_sort",
+            "moe_group_tiles",
+            "moe_group_clear",
+            "moe_pack_e4m3",
+            "moe_group_swiglu",
+            "moe_fp8_grouped_down_mma",
+            "moe_unpack_bf16",
+        ] {
+            assert_eq!(count(op), if grouped { 40 } else { 0 }, "{op}");
+        }
         assert_eq!(count("hc_add"), 80);
         assert_eq!(count("hc_mix"), 81);
         assert_eq!(count("gather_tail_masked"), if prefill { 11 } else { 0 });
@@ -257,6 +285,18 @@ fn audit_verikernel_certificates() {
                     let artifact = &graph.modules[module.index()];
                     if let Some(width) = op.name.strip_prefix("gemm_bf16_k") {
                         assert_eq!(entry, &format!("vk_decode_gemv_bf16_k{width}"));
+                    } else if op.name == "qsa_attn_score_gather" {
+                        let guard = launch.when.unwrap();
+                        assert_eq!(op.params[guard.param.index()].name, "max_groups");
+                        if let Some(suffix) = entry.strip_prefix("vk_qsa_attn_score_gather_") {
+                            let width = suffix.parse::<u64>().unwrap();
+                            assert!([512, 1024, 2048, 4096].contains(&width));
+                            assert_eq!(guard.max, width);
+                            assert_eq!(guard.min, if width == 512 { 1 } else { width / 2 + 1 });
+                        } else {
+                            assert_eq!(entry, "vk_qsa_attn_score_gather");
+                            assert_eq!((guard.min, guard.max), (4097, 262144));
+                        }
                     } else if op.name == "qsa_topk_select" {
                         let guard = launch.when.unwrap();
                         assert_eq!(op.params[guard.param.index()].name, "max_groups");
@@ -374,7 +414,7 @@ fn audit_verikernel_certificates() {
             }
         }
     }
-    assert_eq!(kernels.len(), 76);
+    assert_eq!(kernels.len(), 92);
     assert_eq!(graph.modules.len(), kernels.len());
 }
 
@@ -433,30 +473,40 @@ fn packed_chunk_mixed_and_decode_dispatch() {
                     .collect::<Vec<_>>()
             );
         }
-        assert_eq!(inputs.buffers.len(), 49);
+        let decode = expected == "decode";
+        assert_eq!(inputs.buffers.len(), if decode { 33 } else { 45 });
         assert_eq!(word(&inputs, "kv_rows", 0), 42 * 660 + 31);
         assert_eq!(word(&inputs, "kv_rows", 1), 42 * 660 + 63);
         assert_eq!(word(&inputs, "tail_rows", 0), 126064 * 2);
-        assert_eq!(word(&inputs, "index_sources", 0), 126064 * 2);
-        assert_eq!(word(&inputs, "index_rows", 0), 0);
-        assert_eq!(word(&inputs, "index_rows", 1), 32768);
+        if !decode {
+            assert_eq!(word(&inputs, "index_sources", 0), 126064 * 2);
+            assert_eq!(word(&inputs, "index_rows", 0), 0);
+            assert_eq!(word(&inputs, "index_rows", 1), 32768);
+        }
         assert_eq!(word(&inputs, "completed", 0), 0);
         assert_eq!(word(&inputs, "ik_rows", 0), 42 * 2640 + 7);
         assert_eq!(word(&inputs, "group_rows", 7), 42 * 165 + 7);
         assert_eq!(word(&inputs, "i_rows", 7), 42 * 2640 + 7);
         assert_eq!(word(&inputs, "counts", 0), 8);
         assert_eq!(word(&inputs, "tails", 0), 0);
-        assert_eq!(word(&inputs, "kv_lens", 0), 32);
         let second = batch.query_lens[0] as usize;
         assert_eq!(word(&inputs, "tails", second), 29 * 165 + 2);
-        assert_eq!(word(&inputs, "kv_lens", second), 201);
+        if decode {
+            assert_eq!(decode_len(&inputs, 0), 32);
+            assert_eq!(decode_len(&inputs, second), 201);
+        } else {
+            assert_eq!(word(&inputs, "kv_lens", 0), 32);
+            assert_eq!(word(&inputs, "kv_lens", second), 201);
+        }
         assert_eq!(word(&inputs, "matrix_sources", 256), 2 * 7879);
         assert_eq!(word(&inputs, "matrix_destinations", 767), 5 * 7879 + 255);
         assert_eq!(word(&inputs, "ple_sources", 18), 2 * 7879);
         assert_eq!(word(&inputs, "gdn_sources", 11), 2 * 7879 + 5);
-        assert_eq!(word(&inputs, "gdn_chunk_rows", 64), second as u32);
-        assert_eq!(inputs.vars["gdn_chunks"], 2);
-        assert_eq!(inputs.vars["gdn_num_chunks"], 1);
+        if !decode {
+            assert_eq!(word(&inputs, "gdn_chunk_rows", 64), second as u32);
+            assert_eq!(inputs.vars["gdn_chunks"], 2);
+            assert_eq!(inputs.vars["gdn_num_chunks"], 1);
+        }
         assert_eq!(
             word(&inputs, "in_rope_angles", 0),
             (31f64.rem_euclid(std::f64::consts::TAU) as f32).to_bits()
@@ -659,6 +709,12 @@ fn word(inputs: &StepInputs, name: &str, index: usize) -> u32 {
     )
 }
 
+fn decode_len(inputs: &StepInputs, seq: usize) -> u32 {
+    (seq * 16..(seq + 1) * 16)
+        .map(|i| word(inputs, "split_kv_lens", i) * word(inputs, "split_active", i))
+        .sum()
+}
+
 fn one_slot(start: u32, tokens: &[u32]) -> StepBatch {
     let end = start + tokens.len() as u32;
     let mut pages = vec![0; state::PAGES_PER_SEQUENCE as usize];
@@ -743,8 +799,9 @@ fn invalid_batch_does_not_dispatch_or_advance_ple() {
     bad.positions[0] = 1;
     reject(&bad);
     bad.positions[0] = 0;
-    bad.slot_ids.get_mut(state::SEQUENCE).unwrap()[0] = 0;
-    reject(&bad);
+    let mut bad_pad = one_slot(0, &[0, 0]);
+    bad_pad.slot_ids.get_mut(state::SEQUENCE).unwrap()[0] = 0;
+    reject(&bad_pad);
     bad.slot_ids.get_mut(state::SEQUENCE).unwrap()[0] = 32;
     reject(&bad);
     bad.slot_ids.get_mut(state::SEQUENCE).unwrap()[0] = 1;
@@ -792,7 +849,10 @@ fn qsa_decode_buckets_only_the_score_stride() {
         assert_eq!(out.vars["max_groups"], width as u64);
         assert_eq!(out.buffers["i_rows"].len(), 32 * width * 4);
         assert_eq!(word(&out, "positions", 0), end - 1);
-        assert_eq!(word(&out, "kv_lens", 0), 2048 + end % 4);
+        assert_eq!(decode_len(&out, 0), 2048 + end % 4);
+        let stride = width.next_power_of_two();
+        assert_eq!(out.vars["group_stride"], stride as u64);
+        assert_eq!(out.buffers["group_rows"].len(), 32 * stride * 4);
         let n = end / 4;
         let last = n - 1;
         assert_eq!(
@@ -837,7 +897,7 @@ fn qsa_upper_bounds_sparse_selection_and_empty_segment() {
     assert_eq!(word(&out, "kv_lens", 1), 2048);
     assert_eq!(word(&out, "tail_indices", 1), 32768);
     assert_eq!(word(&out, "tail_rows", 1), 0);
-    assert_eq!(word(&out, "compact_slots", 1), 0);
+    assert!(!out.buffers.contains_key("compact_slots"));
     assert_eq!(word(&out, "matrix_destinations", 512), 0);
 }
 
@@ -917,7 +977,10 @@ fn wy_full_batch_uses_exactly_sixty_four_depths() {
     let mut out = StepInputs::default();
     let mut batch = one_slot(0, &[42; 4096]);
     batch.page_tables.get_mut(state::KV).unwrap().truncate(512);
-    assert_eq!(pkg.plan_step(&batch, &mut out).program_name, "prefill");
+    assert_eq!(
+        pkg.plan_step(&batch, &mut out).program_name,
+        "prefill_grouped"
+    );
     assert_eq!(out.vars["gdn_chunks"], 64);
     assert_eq!(out.vars["gdn_num_chunks"], 64);
     assert_eq!(word(&out, "gdn_chunk_rows", 4095), 4095);
@@ -939,5 +1002,165 @@ fn wy_full_batch_uses_exactly_sixty_four_depths() {
                 .count();
         }
     }
-    assert_eq!(guarded, 30 * 64 * 4);
+    assert_eq!(guarded, 2 * 30 * 64 * 4);
+}
+
+#[test]
+fn padded_decode_and_all_pad_graph_warmup_isolate_mutable_state() {
+    let pkg = package(Qwen4Config::default());
+    let mut out = StepInputs::default();
+    let stride = state::PAGES_PER_SEQUENCE as usize;
+    for slots in [vec![1, 0, 0, 0], vec![0; 16]] {
+        let seqs = slots.len();
+        let mut pages = vec![0; seqs * stride];
+        for (s, &slot) in slots.iter().enumerate() {
+            pages[s * stride] = if slot == 0 { 49151 } else { 5 };
+        }
+        let mut batch = StepBatch {
+            tokens: vec![0; seqs],
+            positions: vec![0; seqs],
+            token_seq_indices: (0..seqs as u32).collect(),
+            seq_lens: vec![1; seqs],
+            query_lens: vec![1; seqs],
+            page_tables: BTreeMap::from([(state::KV.into(), pages)]),
+            slot_ids: BTreeMap::from([(state::SEQUENCE.into(), slots.clone())]),
+            ..Default::default()
+        };
+        assert_eq!(pkg.plan_step(&batch, &mut out).program_name, "decode");
+        assert_eq!(out.vars["tokens"], seqs as u64);
+        assert_eq!(out.vars["seqs"], seqs as u64);
+        assert_eq!(out.vars["completed_groups"], 0);
+        assert_eq!(out.buffers["group_rows"].len(), 65536);
+        assert_eq!(out.buffers.len(), 33);
+        assert!(!out.vars.contains_key("gdn_chunks"));
+        for name in [
+            "index_rows",
+            "gdn_tril",
+            "gdn_indices",
+            "gdn_chunk_rows",
+            "gdn_taps",
+            "moe_ids",
+            "ceil_tiles",
+            "tail_indices",
+        ] {
+            assert!(!out.buffers.contains_key(name), "{name}");
+        }
+        let mut kv_rows = BTreeSet::new();
+        for (s, &slot) in slots.iter().enumerate() {
+            let page = batch.page_tables[state::KV][s * stride];
+            let k = word(&out, "kv_rows", 2 * s);
+            let v = word(&out, "kv_rows", 2 * s + 1);
+            assert!((660 * page..660 * page + 32).contains(&k));
+            assert_eq!(v, k + 32);
+            assert!(kv_rows.insert(k) && kv_rows.insert(v));
+            assert_eq!(decode_len(&out, s), 1);
+            assert_eq!(word(&out, "tails", s), 165 * page);
+            assert_eq!(word(&out, "tail_rows", s), 126064 * slot);
+            assert_eq!(word(&out, "compact_slots", s), slot);
+            assert_eq!(word(&out, "active", s), f32::from(slot != 0).to_bits());
+            assert_eq!(
+                &out.buffers["in_ple_rows"][64 * s..64 * (s + 1)],
+                &out.buffers["in_ple_rows"][..64]
+            );
+            for (prefix, chunks) in [("matrix", 256), ("ple", 18), ("gdn", 6)] {
+                for i in 0..chunks {
+                    let index = (s + 1) * chunks + i;
+                    assert_eq!(word(&out, &format!("{prefix}_sources"), index), 0);
+                    let dst = word(&out, &format!("{prefix}_destinations"), index);
+                    assert_eq!(dst, if slot == 0 { 0 } else { 7879 + i as u32 });
+                }
+            }
+        }
+        if slots[0] != 0 {
+            batch.page_tables.get_mut(state::KV).unwrap()[stride] = 5;
+            assert_eq!(
+                pkg.plan_step(&batch, &mut out).program_name,
+                "invalid_batch"
+            );
+            batch.page_tables.get_mut(state::KV).unwrap()[stride] = 6;
+            batch.slot_ids.get_mut(state::SEQUENCE).unwrap()[1] = 1;
+            assert_eq!(
+                pkg.plan_step(&batch, &mut out).program_name,
+                "invalid_batch"
+            );
+        }
+    }
+}
+
+#[test]
+fn prefix_tail_tokens_hydrate_ple_after_a_vericache_block() {
+    let pkg = package(Qwen4Config::default());
+    let mut out = StepInputs::default();
+    let mut chunk = one_slot(512, &[10, 11]);
+    let tail = |ids: [u32; 2]| {
+        ids.into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect::<Vec<_>>()
+    };
+    let hydrate =
+        |bytes| std::sync::Arc::new(BTreeMap::from([("prefix_tail_tokens_u32".into(), bytes)]));
+    for malformed in [vec![0; 7], vec![0; 9], tail([248320, 0])] {
+        chunk.seq_custom_inputs = vec![hydrate(malformed)];
+        assert_eq!(
+            pkg.plan_step(&chunk, &mut out).program_name,
+            "invalid_batch"
+        );
+        assert!(out.buffers.is_empty());
+    }
+    chunk.seq_custom_inputs = vec![hydrate(tail([23, 248319]))];
+    assert_eq!(pkg.plan_step(&chunk, &mut out).program_name, "prefill");
+    assert_eq!(word(&out, "in_ple_rows", 0), 9458220);
+    assert_eq!(word(&out, "in_ple_rows", 8), 86700434);
+    assert_eq!(word(&out, "matrix_sources", 256), 31 * 7879);
+    let resumed = out.buffers["in_ple_rows"].clone();
+    assert_eq!(
+        pkg.plan_step(&one_slot(514, &[12]), &mut out).program_name,
+        "decode"
+    );
+    let next = out.buffers["in_ple_rows"].clone();
+    assert_eq!(
+        pkg.plan_step(&one_slot(0, &[23, 248319, 10, 11, 12]), &mut out)
+            .program_name,
+        "prefill"
+    );
+    assert_eq!(resumed, out.buffers["in_ple_rows"][128..256]);
+    assert_eq!(next, out.buffers["in_ple_rows"][256..]);
+    let second = out.buffers["in_ple_rows"][64..128].to_vec();
+    let mut single = one_slot(1, &[248319]);
+    single.seq_custom_inputs = vec![hydrate(tail([u32::MAX, 23]))];
+    assert_eq!(pkg.plan_step(&single, &mut out).program_name, "decode");
+    assert_eq!(out.buffers["in_ple_rows"], second);
+}
+
+#[test]
+fn grouped_prefill_dispatch_and_immutable_routing_tables() {
+    let pkg = package(Qwen4Config::default());
+    let mut out = StepInputs::default();
+    for (tokens, program) in [
+        (15, "prefill"),
+        (16, "prefill_grouped"),
+        (17, "prefill"),
+        (32, "prefill_grouped"),
+        (1, "decode"),
+    ] {
+        let batch = one_slot(0, &vec![42; tokens]);
+        assert_eq!(pkg.plan_step(&batch, &mut out).program_name, program);
+        if program == "prefill_grouped" {
+            assert_eq!(out.buffers.len(), 47);
+            assert_eq!(out.buffers["moe_ids"].len(), 8448 * 4);
+            assert_eq!(out.buffers["ceil_tiles"].len(), 262145 * 4);
+            for i in 0..8448 {
+                assert_eq!(word(&out, "moe_ids", i), i as u32);
+            }
+            for i in [0usize, 1, 31, 32, 33, 262143, 262144] {
+                assert_eq!(
+                    word(&out, "ceil_tiles", i),
+                    (i.div_ceil(32) as f32).to_bits()
+                );
+            }
+        } else {
+            assert!(!out.buffers.contains_key("ceil_tiles"));
+            assert!(!out.buffers.contains_key("moe_ids"));
+        }
+    }
 }

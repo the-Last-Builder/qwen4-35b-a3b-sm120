@@ -60,8 +60,14 @@ fn kernel(
     };
     let (module, symbol) = declare(name, threads)?;
     let mut selectors = Vec::new();
-    if name == "qsa_topk_select" {
-        for (width, block) in [(512, 256), (1024, 512), (2048, 1024), (4096, 1024)] {
+    let gather = name == "qsa_attn_score_gather";
+    if gather || name == "qsa_topk_select" {
+        for width in [512, 1024, 2048, 4096] {
+            let block = if gather {
+                threads
+            } else {
+                (width as u32 / 2).min(1024)
+            };
             let (id, entry) = declare(&format!("{name}_{width}"), block)?;
             selectors.push((width, block, id, entry));
         }
@@ -118,16 +124,23 @@ fn kernel(
             "gdn_wy_vnew" | "gdn_wy_out" | "gdn_wy_state_update" | "gdn_wy_unpack_out"
         )
         .then(|| op.dim("depth_active"));
-        if name == "qsa_topk_select" {
-            // Makos requires contiguous guard coverage. Keep the variable-stride kernel
-            // for other context caps; the 16K planner emits only the four exact widths.
-            let max_groups = ParamIdx(5);
+        if !selectors.is_empty() {
+            // Selection requires exact widths. The gather has a static table stride
+            // rounded up to the next bucket; its guard is not a native argument.
+            let max_groups = if gather {
+                op.dim("max_groups")
+            } else {
+                ParamIdx(5)
+            };
             let mut start = 1;
             for (width, block, id, entry) in selectors {
-                op.kernel(module, &symbol, grid.clone(), [threads, 1, 1], args.clone())
-                    .when(max_groups, start, width - 1);
+                if !gather {
+                    op.kernel(module, &symbol, grid.clone(), [threads, 1, 1], args.clone())
+                        .when(max_groups, start, width - 1);
+                    start = width;
+                }
                 op.kernel(id, entry, grid.clone(), [block, 1, 1], args.clone())
-                    .when(max_groups, width, width);
+                    .when(max_groups, start, width);
                 start = width + 1;
             }
             op.kernel(module, symbol, grid, [threads, 1, 1], args).when(
@@ -286,10 +299,24 @@ declare_ops! {
 
     moe_route ["tokens", "1", "1"; 128] (scores: Read(BF16), experts: Write(U32), weights: Write(BF16), tokens: Dim);
     moe_fp8_quant_act_bf16 ["tokens", "16", "1"; 32] (x: Read(BF16), x_q: Write(BF16), x_scale: Write(F32), tokens: Dim);
-    moe_fp8_gate_up ["tokens", "8", "16"; 32] (x: Read(BF16), experts: Read(U32), x_scale: Read(F32), gate: Read(FP8E4M3), gate_scale: Read(F32), up: Read(FP8E4M3), up_scale: Read(F32), act: Write(BF16), tokens: Dim);
-    moe_fp8_down ["tokens", "8", "64"; 32] (act: Read(BF16), experts: Read(U32), act_scale: Read(F32), down: Read(FP8E4M3), down_scale: Read(F32), routed: Write(BF16), tokens: Dim);
     moe_fp8_gate_up_decode ["tokens", "8", "16"; 256] (x: Read(BF16), experts: Read(U32), x_scale: Read(F32), gate: Read(FP8E4M3), gate_scale: Read(F32), up: Read(FP8E4M3), up_scale: Read(F32), act: Write(BF16), tokens: Dim);
     moe_fp8_down_decode ["tokens", "8", "64"; 256] (act: Read(BF16), experts: Read(U32), act_scale: Read(F32), down: Read(FP8E4M3), down_scale: Read(F32), routed: Write(BF16), tokens: Dim);
+
+    moe_fp8_quant_act_e4m3 ["tokens", "16", "1"; 32] (x: Read(BF16), x_q: Write(FP8E4M3), x_scale: Write(F32), tokens: Dim);
+    moe_group_histogram ["chunks", "1", "1"; 256] (experts: Read(U32), expert_ids: Read(U32), hist: Write(F32), chunks: Dim);
+    moe_group_prefix ["chunks", "1", "1"; 256] (hist: Read(F32), chunk_ids: Read(U32), prefix: Write(F32), chunks: Dim);
+    moe_group_counts ["1", "1", "1"; 256] (hist: Read(F32), counts: Write(U32), chunks: Dim);
+    moe_group_sizes ["1", "1", "1"; 256] (counts: Read(U32), ceil_tiles: Read(F32), sizes: Write(F32));
+    moe_group_offsets ["1", "1", "1"; 256] (sizes: Read(F32), expert_ids: Read(U32), offsets: Write(F32), ends: Write(F32));
+    moe_group_sort ["chunks", "1", "1"; 128] (experts: Read(U32), prefix: Read(F32), offsets: Read(F32), slot_ids: Read(U32), destinations: Write(U32), chunks: Dim);
+    moe_group_tiles ["tiles", "1", "1"; 256] (ends: Read(F32), tile_ids: Read(U32), tile_expert_ids: Write(U32), tiles: Dim);
+    moe_group_clear ["tiles", "32", "1"; 256] (tile_ids: Read(U32), row_ids: Read(U32), column_ids: Read(U32), sorted: Write(FP8E4M3), scales: Write(F32), tiles: Dim);
+    moe_pack_e4m3 ["tokens", "8", "1"; 256] (x: Read(FP8E4M3), scale: Read(F32), destinations: Read(U32), sorted: Update(FP8E4M3), scales: Update(F32), tokens: Dim);
+    moe_fp8_grouped_gate_up_mma ["8", "tiles", "1"; 128] (x: Read(FP8E4M3), tile_expert_ids: Read(U32), x_scale: Read(F32), w: Read(FP8E4M3), w_scale: Read(F32), y: Write(BF16), tiles: Dim);
+    moe_group_swiglu ["64*tiles", "1", "1"; 256] (gate: Read(BF16), up: Read(BF16), act: Write(BF16), tiles: Dim);
+    moe_fp8_grouped_down_mma ["32", "tiles", "1"; 128] (x: Read(FP8E4M3), tile_expert_ids: Read(U32), x_scale: Read(F32), w: Read(FP8E4M3), w_scale: Read(F32), y: Write(BF16), tiles: Dim);
+    moe_unpack_bf16 ["tokens", "8", "1"; 256] (sorted: Read(BF16), destinations: Read(U32), routed: Write(BF16), tokens: Dim);
+
     swiglu ["2*tokens", "1", "1"; 256] (gate: Read(BF16), up: Read(BF16), act: Write(BF16), tokens: Dim);
     moe_merge ["8*tokens", "1", "1"; 256] (routed: Read(BF16), weights: Read(BF16), shared: Read(BF16), shared_gate: Read(BF16), y: Write(BF16), tokens: Dim);
     gather_tail_masked ["seqs", "1", "1"; 256] (x: Read(BF16), tail_indices: Read(U32), tail: Write(BF16), seqs: Dim);

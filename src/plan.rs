@@ -9,10 +9,11 @@ use makos::model::{
     BatchRole, InputRole, OutputRole, ServingBindings, StepBatch, StepDispatch, StepInputs,
 };
 use makos::step::{BufId, DType, DimExpr, StepBuilder, VarId};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 pub const PREFILL: &str = "prefill";
+pub const PREFILL_GROUPED: &str = "prefill_grouped";
 pub const DECODE: &str = "decode";
 pub const QSA_SPLITS: u64 = 16;
 pub const QSA_SPLIT_GROUPS: u64 = 513u64.div_ceil(QSA_SPLITS);
@@ -20,6 +21,11 @@ const TOKENS: &str = "tokens";
 const SEQS: &str = "seqs";
 const GROUPS: &str = "groups";
 const MAX_GROUPS: &str = "max_groups";
+const GROUP_STRIDE: &str = "group_stride";
+const MOE_IDS: &str = "moe_ids";
+const CEIL_TILES: &str = "ceil_tiles";
+const MAX_TILES: u64 = 8448;
+const TILE_COUNTS: u64 = 262145;
 const COMPLETED: &str = "completed_groups";
 const PAGES: &str = "page_table";
 const SLOTS: &str = "slot_ids";
@@ -161,6 +167,8 @@ pub struct Batch {
     pub split_indices: BufId,
     pub split_kv_lens: BufId,
     pub split_active: BufId,
+    pub moe_ids: BufId,
+    pub ceil_tiles: BufId,
     pub logits: BufId,
     pub sampled: BufId,
 }
@@ -173,7 +181,9 @@ impl Batch {
         let seqs = b.var(SEQS, options.max_batch_seqs as u64);
         let groups = b.var(GROUPS, limit);
         let completed_groups = b.var_from_zero(COMPLETED, limit);
-        let max_groups = b.var(MAX_GROUPS, score_capacity(options.max_model_len) as u64);
+        let capacity = score_capacity(options.max_model_len);
+        let max_groups = b.var(MAX_GROUPS, capacity as u64);
+        let stride = b.var(GROUP_STRIDE, group_stride(capacity) as u64);
         let pages = options.max_model_len.div_ceil(TOKENS_PER_PAGE as usize) as u64;
         let t = DimExpr::var(tokens);
         let s = DimExpr::var(seqs);
@@ -212,7 +222,7 @@ impl Batch {
             ik_rows: b.input("ik_rows", U32, [groups]),
             i_rows: b.input("i_rows", U32, [DimExpr::Const(32), max_groups.into()]),
             ranks: b.input("ranks", U32, [max_groups]),
-            group_rows: b.input("group_rows", U32, [32u64, GROUP_CAPACITY as u64]),
+            group_rows: b.input("group_rows", U32, [DimExpr::Const(32), stride.into()]),
             counts: b.input("counts", U32, [tokens]),
             tails: b.input("tails", U32, [tokens]),
             kv_lens: b.input("kv_lens", U32, [tokens]),
@@ -223,6 +233,8 @@ impl Batch {
             ),
             split_kv_lens: b.input("split_kv_lens", U32, [s.clone(), QSA_SPLITS.into()]),
             split_active: b.input("split_active", U32, [s.clone(), QSA_SPLITS.into()]),
+            moe_ids: b.input(MOE_IDS, U32, [MAX_TILES]),
+            ceil_tiles: b.input(CEIL_TILES, F32, [TILE_COUNTS]),
             logits: b.output(LOGITS, F32, [s, VOCAB.into()]),
             sampled: b.output(SAMPLED, U32, [seqs]),
         }
@@ -246,8 +258,11 @@ pub fn bindings() -> ServingBindings {
         .output(OutputRole::Logits, LOGITS)
         .output(OutputRole::SampledTokens, SAMPLED)
         .program_batch(PREFILL, BatchRole::tokens_and_seqs(TOKENS, SEQS))
+        .program_batch(PREFILL_GROUPED, BatchRole::tokens_and_seqs(TOKENS, SEQS))
         .program_batch(DECODE, BatchRole::tokens_and_seqs(TOKENS, SEQS));
     for name in [
+        MOE_IDS,
+        CEIL_TILES,
         "gdn_chunk_rows",
         "gdn_sentinel",
         "gdn_tril",
@@ -302,6 +317,7 @@ struct Segment<'a> {
     len: u32,
     slot: u32,
     pages: &'a [u32],
+    pad_offset: u32,
 }
 
 fn segments<'a>(batch: &'a StepBatch, options: RuntimeOptions) -> Option<Vec<Segment<'a>>> {
@@ -326,6 +342,7 @@ fn segments<'a>(batch: &'a StepBatch, options: RuntimeOptions) -> Option<Vec<Seg
     let mut active = BTreeSet::new();
     let mut writers = BTreeSet::new();
     let mut readers = BTreeSet::new();
+    let mut pad_pages = BTreeMap::new();
     for (i, row) in pages.chunks_exact(stride).enumerate() {
         let end = batch.seq_lens[i];
         let len = batch.query_lens[i];
@@ -333,7 +350,8 @@ fn segments<'a>(batch: &'a StepBatch, options: RuntimeOptions) -> Option<Vec<Seg
         let slot = slots[i];
         if end as usize > options.max_model_len
             || slot >= options.per_seq_slots
-            || (len != 0 && (slot == 0 || !active.insert(slot)))
+            || (len != 0 && slot != 0 && !active.insert(slot))
+            || (slot == 0 && len != 0 && (len != 1 || base != 0))
         {
             return None;
         }
@@ -357,11 +375,18 @@ fn segments<'a>(batch: &'a StepBatch, options: RuntimeOptions) -> Option<Vec<Seg
         } else {
             end.div_ceil(32) as usize
         };
+        let mut pad_offset = 0;
         for (j, &page) in row[..used].iter().enumerate() {
             if page >= options.kv_pool_pages {
                 return None;
             }
-            if j < (base / 32) as usize {
+            if slot == 0 {
+                // A graph bucket can repeat one isolated page. KV scatter still
+                // requires unique rows; at most 31 sequences share a 32-row page.
+                let next = pad_pages.entry(page).or_insert(0);
+                pad_offset = *next;
+                *next += 1;
+            } else if j < (base / 32) as usize {
                 readers.insert(page);
             } else if !writers.insert(page) {
                 return None;
@@ -373,10 +398,16 @@ fn segments<'a>(batch: &'a StepBatch, options: RuntimeOptions) -> Option<Vec<Seg
             len,
             slot: if len == 0 { 0 } else { slot },
             pages: row,
+            pad_offset,
         });
         start += len;
     }
-    (start as usize == t && readers.is_disjoint(&writers)).then_some(result)
+    (start as usize == t
+        && readers.is_disjoint(&writers)
+        && pad_pages
+            .keys()
+            .all(|page| !readers.contains(page) && !writers.contains(page)))
+    .then_some(result)
 }
 
 // Reserve compact slot zero. Each state row occupies two 8192-byte chunks.
@@ -390,10 +421,15 @@ fn convolution(
     decode: bool,
 ) {
     let depth = 3 * dilation;
-    let mut sources = vec![0; (2 * depth) as usize];
-    let mut tail = sources.clone();
-    let mut destinations = sources.clone();
-    let mut taps = Vec::with_capacity(t as usize * 4);
+    let chunks = || {
+        let mut codes = Vec::with_capacity((segments.len() + 1) * (2 * depth) as usize);
+        codes.resize((2 * depth) as usize, 0);
+        codes
+    };
+    let mut sources = chunks();
+    let mut tail = chunks();
+    let mut destinations = chunks();
+    let mut taps = Vec::with_capacity(if decode { 0 } else { t as usize * 4 });
     for (i, seg) in segments.iter().enumerate() {
         let compact = (i as u32 + 1) * depth;
         // j is shifted by depth, so negative relative indices do not underflow.
@@ -404,8 +440,10 @@ fn convolution(
                 seg.start + j - depth
             }
         };
-        for r in 0..seg.len {
-            taps.extend((0..4).map(|tap| row(r + tap * dilation)));
+        if !decode {
+            for r in 0..seg.len {
+                taps.extend((0..4).map(|tap| row(r + tap * dilation)));
+            }
         }
         for lag in 0..depth {
             for half in 0..2 {
@@ -429,39 +467,52 @@ fn convolution(
         ("sources", sources),
         ("tail", tail),
         ("destinations", destinations),
-        ("taps", taps),
     ] {
         out.set_u32_slice(format!("{prefix}_{suffix}"), &values);
+    }
+    if !decode {
+        out.set_u32_slice(format!("{prefix}_taps"), &taps);
     }
 }
 
 fn recurrent(out: &mut StepInputs, segments: &[Segment<'_>], t: u32, decode: bool) {
-    let mut sources = vec![0; 256];
-    let mut destinations = vec![0; 256];
-    let mut slots = Vec::new();
-    let mut indices = Vec::new();
+    let mut sources = vec![0; (segments.len() + 1) * 256];
+    let mut destinations = vec![0; sources.len()];
+    let mut indices = Vec::with_capacity(segments.len());
+    let mut active = Vec::with_capacity(t as usize);
     for (i, seg) in segments.iter().enumerate() {
-        slots.push(if seg.slot == 0 { 0 } else { i as u32 + 1 });
-        indices.push(if seg.len == 0 {
+        active.extend(std::iter::repeat_n(
+            f32::from(seg.slot != 0),
+            seg.len as usize,
+        ));
+        indices.push(if decode {
+            if seg.slot == 0 { 0 } else { i as u32 + 1 }
+        } else if seg.len == 0 {
             ZERO_ROW
         } else {
             seg.start + seg.len - 1
         });
-        for c in 0..256 {
-            let code = if seg.slot == 0 {
-                0
-            } else {
-                seg.slot * CHUNK_STRIDE + c
-            };
-            sources.push(if seg.base == 0 { 0 } else { code });
-            destinations.push(code);
+        if seg.slot != 0 {
+            let start = (i + 1) * 256;
+            for (c, dst) in destinations[start..start + 256].iter_mut().enumerate() {
+                *dst = seg.slot * CHUNK_STRIDE + c as u32;
+            }
+            if seg.base != 0 {
+                sources[start..start + 256].copy_from_slice(&destinations[start..start + 256]);
+            }
         }
     }
-    out.set_u32_slice("compact_slots", &slots);
-    out.set_u32_slice("tail_indices", &indices);
+    out.set_u32_slice(
+        if decode {
+            "compact_slots"
+        } else {
+            "tail_indices"
+        },
+        &indices,
+    );
     out.set_u32_slice("matrix_sources", &sources);
     out.set_u32_slice("matrix_destinations", &destinations);
-    out.set_f32_slice("active", &vec![1.; t as usize]);
+    out.set_f32_slice("active", &active);
     convolution(out, segments, t, "ple", 3, false);
     convolution(out, segments, t, "gdn", 1, decode);
 }
@@ -542,11 +593,21 @@ fn wy_inputs(out: &mut StepInputs, segments: &[Segment<'_>], tokens: u32, max_to
 }
 
 fn angles(positions: &[u32]) -> Vec<f32> {
-    let frequencies: [f64; 32] = std::array::from_fn(|j| 10_000_000f64.powf(-2. * j as f64 / 64.));
+    static FREQUENCIES: std::sync::OnceLock<[f64; 32]> = std::sync::OnceLock::new();
+    let frequencies = FREQUENCIES
+        .get_or_init(|| std::array::from_fn(|j| 10_000_000f64.powf(-2. * j as f64 / 64.)));
     positions
         .iter()
         .flat_map(|&p| frequencies.map(|f| (p as f64 * f).rem_euclid(std::f64::consts::TAU) as f32))
         .collect()
+}
+
+fn group_stride(width: usize) -> usize {
+    if width <= 4096 {
+        width.next_power_of_two()
+    } else {
+        GROUP_CAPACITY
+    }
 }
 
 fn score_capacity(context: usize) -> usize {
@@ -555,7 +616,8 @@ fn score_capacity(context: usize) -> usize {
 
 // Distribute complete virtual pages round-robin, so the longest split is at
 // most four keys longer than the shortest. Only the last group may be partial.
-fn split_attention(out: &mut StepInputs, lengths: &[u32], seqs: usize) {
+fn split_attention(out: &mut StepInputs, lengths: &[u32]) {
+    let seqs = lengths.len();
     const SPLITS: usize = QSA_SPLITS as usize;
     const GROUPS: usize = QSA_SPLIT_GROUPS as usize;
     let mut indices = vec![0; seqs * SPLITS * GROUPS];
@@ -578,6 +640,31 @@ fn split_attention(out: &mut StepInputs, lengths: &[u32], seqs: usize) {
     out.set_u32_slice("split_active", &active);
 }
 
+// Start with a recycled StepInputs payload. Supplying a fresh Vec via set_bytes
+// would grow the runner's recycled buffer pool on every decode step.
+fn group_table(
+    out: &mut StepInputs,
+    name: &str,
+    segments: &[Segment<'_>],
+    stride: usize,
+    scale: u32,
+) {
+    out.set_u32_slice(name, &[]);
+    let rows = out.buffers.entry(name.to_owned()).or_default();
+    rows.resize(32 * stride * 4, 0);
+    for (s, seg) in segments.iter().enumerate() {
+        if seg.len == 0 {
+            continue;
+        }
+        // Partial groups have a separate tail code, possibly past the last column.
+        for g in 0..((seg.base + seg.len) / 4) as usize {
+            let code = scale * seg.pages[g / 8] + (g % 8) as u32;
+            let at = (s * stride + g) * 4;
+            rows[at..at + 4].copy_from_slice(&code.to_le_bytes());
+        }
+    }
+}
+
 fn attention(
     out: &mut StepInputs,
     segments: &[Segment<'_>],
@@ -594,20 +681,23 @@ fn attention(
         .max(512)
         .next_power_of_two()
         .min(score_capacity(context));
-    let mut i_rows = vec![0; 32 * width];
-    let mut group_rows = vec![0u8; 32 * GROUP_CAPACITY * 4];
-    let mut kv_rows = Vec::new();
-    let mut tail_rows = Vec::new();
+    let stride = group_stride(width);
+    group_table(out, "i_rows", segments, width, 2640);
+    group_table(out, "group_rows", segments, stride, 165);
+    let tokens = positions.len();
+    let seqs = segments.len();
+    let mut kv_rows = Vec::with_capacity(tokens * 2);
+    let mut tail_rows = Vec::with_capacity(seqs);
     let mut index_rows = Vec::new();
     let mut sources = Vec::new();
     let mut last = Vec::new();
-    let mut completed = Vec::new();
-    let mut ik_rows = Vec::new();
-    let mut group_positions = Vec::new();
-    let mut counts = Vec::new();
-    let mut tails = Vec::new();
-    let mut kv_lens = Vec::new();
-    for (s, seg) in segments.iter().enumerate() {
+    let mut completed = Vec::with_capacity(tokens);
+    let mut ik_rows = Vec::with_capacity(tokens);
+    let mut group_positions = Vec::with_capacity(tokens);
+    let mut counts = Vec::with_capacity(tokens);
+    let mut tails = Vec::with_capacity(tokens);
+    let mut kv_lens = Vec::with_capacity(tokens);
+    for seg in segments {
         let tail = 126064 * seg.slot;
         tail_rows.push(tail);
         if seg.len == 0 {
@@ -615,19 +705,10 @@ fn attention(
             continue;
         }
         let end = seg.base + seg.len;
-        for g in 0..end.div_ceil(4) as usize {
-            let page = seg.pages[g / 8];
-            let offset = g as u32 % 8;
-            let at = (s * GROUP_CAPACITY + g) * 4;
-            group_rows[at..at + 4].copy_from_slice(&(165 * page + offset).to_le_bytes());
-            if g < (end / 4) as usize {
-                i_rows[s * width + g] = 2640 * page + offset;
-            }
-        }
         for p in seg.base..end {
             let page = seg.pages[(p / 32) as usize];
             let r = p % 32;
-            let k = 660 * page + r;
+            let k = 660 * page + r + seg.pad_offset;
             kv_rows.extend([k, k + 32]);
             let count = ((p + 1) / 4).min(512);
             let partial = (p + 1) % 4;
@@ -635,43 +716,62 @@ fn attention(
             tails.push(if partial == 0 { 0 } else { 165 * page + r / 4 });
             kv_lens.push(4 * count + partial);
             if p == seg.base || p % 4 == 0 {
-                sources.push(if p % 4 != 0 { tail } else { 0 });
                 group_positions.push(p - p % 4);
-                index_rows.extend([ZERO_ROW; 4]);
+                if !decode {
+                    sources.push(if p % 4 != 0 { tail } else { 0 });
+                    index_rows.extend([ZERO_ROW; 4]);
+                }
             }
-            let group = sources.len() - 1;
-            let first = seg.base.max(p - p % 4);
-            index_rows[4 * group + (p - first) as usize] = seg.start + p - seg.base;
+            let group = group_positions.len() - 1;
+            if !decode {
+                let first = seg.base.max(p - p % 4);
+                index_rows[4 * group + (p - first) as usize] = seg.start + p - seg.base;
+            }
             if p % 4 == 3 {
                 completed.push(group as u32);
                 ik_rows.push(2640 * page + r / 4);
             }
         }
-        last.push(sources.len() as u32 - 1);
+        if !decode {
+            last.push(sources.len() as u32 - 1);
+        }
     }
     out.set_var(MAX_GROUPS, width as u64);
-    out.set_var(GROUPS, sources.len() as u64);
+    out.set_var(GROUP_STRIDE, stride as u64);
+    out.set_var(GROUPS, group_positions.len() as u64);
     out.set_var(COMPLETED, completed.len() as u64);
-    completed.resize(sources.len(), 0);
-    ik_rows.resize(sources.len(), 0);
+    completed.resize(group_positions.len(), 0);
+    ik_rows.resize(group_positions.len(), 0);
     out.set_f32_slice("in_rope_angles", &angles(positions));
     out.set_f32_slice("in_ik_rope_angles", &angles(&group_positions));
     out.set_u32_slice("kv_rows", &kv_rows);
     out.set_u32_slice("tail_rows", &tail_rows);
-    out.set_u32_slice("zero_row", &[ZERO_ROW]);
-    out.set_u32_slice("index_rows", &index_rows);
-    out.set_u32_slice("index_sources", &sources);
-    out.set_u32_slice("index_last", &last);
+    if decode {
+        split_attention(out, &kv_lens);
+    } else {
+        out.set_u32_slice("zero_row", &[ZERO_ROW]);
+        out.set_u32_slice("index_rows", &index_rows);
+        out.set_u32_slice("index_sources", &sources);
+        out.set_u32_slice("index_last", &last);
+        out.set_u32_slice("kv_lens", &kv_lens);
+    }
     out.set_u32_slice("completed", &completed);
     out.set_u32_slice("ik_rows", &ik_rows);
-    out.set_u32_slice("i_rows", &i_rows);
-    out.set_bytes("group_rows", group_rows);
     out.set_u32_slice("ranks", &(0..width as u32).collect::<Vec<_>>());
     out.set_u32_slice("counts", &counts);
     out.set_u32_slice("tails", &tails);
-    out.set_u32_slice("kv_lens", &kv_lens);
-    // All serving inputs must be bound. Prefill never launches a split op.
-    split_attention(out, if decode { &kv_lens } else { &[] }, segments.len());
+}
+
+fn grouped_inputs(out: &mut StepInputs) {
+    static TABLES: std::sync::OnceLock<(Vec<u32>, Vec<f32>)> = std::sync::OnceLock::new();
+    let (ids, ceil_tiles) = TABLES.get_or_init(|| {
+        (
+            (0..MAX_TILES as u32).collect(),
+            (0..TILE_COUNTS).map(|n| n.div_ceil(32) as f32).collect(),
+        )
+    });
+    out.set_u32_slice(MOE_IDS, ids);
+    out.set_f32_slice(CEIL_TILES, ceil_tiles);
 }
 
 pub fn plan_step(
@@ -706,12 +806,22 @@ pub fn plan_step(
     out.set_u32_slice(QUERIES, &batch.query_lens);
     out.set_u32_slice("in_ple_rows", &rows);
     recurrent(out, &segments, batch.tokens.len() as u32, decode);
-    wy_inputs(
-        out,
-        &segments,
-        batch.tokens.len() as u32,
-        config.runtime.max_batch_tokens,
-    );
+    let program = if decode {
+        DECODE
+    } else {
+        wy_inputs(
+            out,
+            &segments,
+            batch.tokens.len() as u32,
+            config.runtime.max_batch_tokens,
+        );
+        if batch.tokens.len().is_multiple_of(16) {
+            grouped_inputs(out);
+            PREFILL_GROUPED
+        } else {
+            PREFILL
+        }
+    };
     attention(
         out,
         &segments,
@@ -720,5 +830,5 @@ pub fn plan_step(
         decode,
     );
     *current = next;
-    StepDispatch::program(if decode { DECODE } else { PREFILL })
+    StepDispatch::program(program)
 }

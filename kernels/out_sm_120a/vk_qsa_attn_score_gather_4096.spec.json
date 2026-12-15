@@ -1,0 +1,159 @@
+{
+  "op_name": "qsa_attn_score_gather_4096",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "group_rows",
+      "shape": [
+        "32",
+        "4096"
+      ],
+      "value_range": {
+        "max": 8109922.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "token_seq_indices",
+      "shape": [
+        "tokens"
+      ],
+      "value_range": {
+        "max": 31.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "groups",
+      "shape": [
+        "tokens",
+        "512"
+      ],
+      "value_range": {
+        "max": 4095.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "ranks",
+      "shape": [
+        "512"
+      ],
+      "value_range": {
+        "max": 511.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "counts",
+      "shape": [
+        "tokens",
+        "1"
+      ],
+      "value_range": {
+        "max": 512.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "tails",
+      "shape": [
+        "tokens",
+        "1"
+      ],
+      "value_range": {
+        "max": 8109922.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "selected",
+      "shape": [
+        "tokens",
+        "513"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "indices": "token_seq_indices",
+      "op": "gather",
+      "out": "table",
+      "table": "group_rows"
+    },
+    {
+      "axis": 1,
+      "batch_dims": 1,
+      "indices": "groups",
+      "op": "gather",
+      "out": "ranked",
+      "table": "table"
+    },
+    {
+      "func": "cmp_eq",
+      "inputs": [
+        "ranks",
+        "counts"
+      ],
+      "op": "pointwise",
+      "out": "is_tail"
+    },
+    {
+      "func": "where",
+      "inputs": [
+        "is_tail",
+        "tails",
+        "ranked"
+      ],
+      "op": "pointwise",
+      "out": "prefix"
+    },
+    {
+      "axis": 1,
+      "inputs": [
+        "prefix",
+        "tails"
+      ],
+      "op": "concat",
+      "out": "selected"
+    }
+  ]
+}
