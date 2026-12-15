@@ -1,6 +1,6 @@
 # Qwen4 text kernel ABI · sm_120a
 
-The package requires **69 custom entries** and cuBLASLt. Each entry uses its own module. Only a complete, validated `kernels/out_sm_120a/manifest.json` enables the CLI. The canonical manifest includes only graph-reachable symbols, including separate decode and prefill FP8 expert projections and four BF16 boundary variants.
+The package requires **72 custom entries** and cuBLASLt. Each entry uses its own module. Only a complete, validated `kernels/out_sm_120a/manifest.json` enables the CLI. The canonical manifest includes only graph-reachable symbols, including separate decode and prefill FP8 expert projections and four BF16 boundary variants.
 
 ## Artifact contract
 
@@ -22,6 +22,10 @@ The native certificate has `format_version=1`, `solver="dual"`, `target_sm="sm_1
 - All BF16 dense projections select GEMV for `1<=m<=8` rows and cuBLASLt `X Wᵀ` when `m>=9`. The LM head uses `m=seqs`, not packed tokens. Each GEMV CTA stages one activation row in FP32 shared planes; eight warps compute up to eight columns, including partial tiles for `n=1` and `n=4`. The vocabulary head uses 31,040 CTAs per sequence.
 - FP8 expert scales are per 128×128 weight block and dynamic per 1×128 activation block. Quantize both packed inputs and the post-SwiGLU activations with E4M3 rounding widened to BF16. For each contraction multiply each FP32 block partial by both scales. Eight 512-wide ranks flatten into two 2048-wide rows per token: quantize in two contiguous halves, each with `tokens` rows. The shared expert uses BF16 projections. Decode assigns eight lanes to each expert output row and sums them by XOR distances 4, 2 and 1. Prefill retains its serial per-row reduction. Reassociation can change FP32 rounding.
 - The logits kernel widens eight BF16 scores per vector, then scans the same input in 512 strided partitions for the lowest-ID maximum.
+
+For QSA, `prefill` runs one eight-warp block per (KV head, token) and a separate BF16 gate. Both attention variants load scalar coalesced stripes in the original dot-product order and rely on cache reuse between warps, not shared-memory staging. The index scorer loads one 128-bit vector per participating lane for each of four query heads and the shared index key. Its 16 zero-padded lane sums can round differently from the old 32-lane dot product.
+
+`decode` assigns virtual group rank `r` to split `r % 16`, local group `r / 16`. `split_indices[seqs,16,33]` contains the corresponding ranks into `selected`. `split_kv_lens[seqs,16]` counts keys, including only the live part of the last group. Each empty split uses a one-key dummy from rank zero and `split_active[seqs,16]=0`; nonempty splits use `1`. `pack` physically replicates the query for each split and gathers its page table. `split` produces normalized FP32 partial vectors and natural-log partition sums. `reduce_gate` masks the inactive splits, weights each vector by `exp(lse - max_active_lse)`, divides by the weight sum, rounds to BF16, multiplies by the sigmoid gate, and rounds to BF16 again. Decode binds `tokens=seqs` and `splits=16`. This is algebraically equivalent to the unsplit attention and gate, but regrouping the FP32 sum can move a value across a BF16 midpoint.
 
 BF16 materialization boundaries are explicit: PLE rounds elementwise key/query products, their sum, the scaled dot, magnitude and sigmoid before gating. Its convolution epilogue rounds the convolution, SiLU and residual delta before accumulation. GDN rounds the attention result *before* RMS normalization (not the normalized result), and QSA before its sigmoid output gate. These interfaces still accept FP32 accumulators. The deployment variants coexist with their original inventory entries.
 
@@ -161,8 +165,14 @@ For each depth `d`, the final op-only parameter `depth_active = clamp(gdn_num_ch
   `scores:f32[tokens,max_groups], positions:u32[tokens,1], ranks:u32[512], out groups:u32[tokens,512], tokens:u32, max_groups:u32`
 * **`vk_qsa_attn_score_gather` · `vk_qsa_attn_score_gather.cubin` · grid `[tokens,1,1]` · 512 threads**
   `group_rows:u32[32,262144], token_seq_indices:u32[tokens], groups:u32[tokens,512], ranks:u32[512], counts:u32[tokens,1], tails:u32[tokens,1], out selected:u32[tokens,513], tokens:u32`
-* **`vk_qsa_attention` · `vk_qsa_attention.cubin` · grid `[16,tokens,1]` · 32 threads**
+* **`vk_qsa_attention` · `vk_qsa_attention.cubin` · grid `[2,tokens,1]` · 256 threads**
   `q:bf16[tokens,16,1,256], k:bf16[8109923,4,2,256], v:bf16[8109923,4,2,256], selected:u32[tokens,513], kv_lens:u32[tokens], out out:f32[tokens,16,1,256], tokens:u32`
+* **`vk_qsa_attention_pack` · `vk_qsa_attention_pack.cubin` · grid `[16*tokens,1,1]` · 512 threads**
+  `q:bf16[tokens,1,4096], selected:u32[tokens,513], indices:u32[tokens,16,33], out queries:bf16[tokens,16,4096], out pages:u32[tokens,16,33], tokens:u32`
+* **`vk_qsa_attention_split` · `vk_qsa_attention_split.cubin` · grid `[2,tokens,16]` · 256 threads**
+  `q:bf16[16*tokens,16,1,256], k:bf16[8109923,4,2,256], v:bf16[8109923,4,2,256], selected:u32[16*tokens,33], kv_lens:u32[16*tokens], out out:f32[16*tokens,16,1,256], out lse:f32[16*tokens,16,1], tokens:u32`
+* **`vk_qsa_attention_reduce_gate` · `vk_qsa_attention_reduce_gate.cubin` · grid `[16,tokens,1]` · 256 threads**
+  `parts:f32[tokens,16,16,256], lse:f32[tokens,16,16,1], active:u32[tokens,16,1,1], qg:bf16[tokens,16,512], out y:bf16[tokens,16,256], tokens:u32, splits:u32`
 * **`vk_qsa_attention_gate_bf16` · `vk_qsa_attention_gate_bf16.cubin` · grid `[16*tokens,1,1]` · 256 threads**
   `out:f32[16*tokens,256], qg:bf16[16*tokens,512], out y:bf16[16*tokens,256], tokens:u32`
 

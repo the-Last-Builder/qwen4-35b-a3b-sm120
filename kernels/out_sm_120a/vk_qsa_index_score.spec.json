@@ -186,8 +186,176 @@
       "out": "product"
     },
     {
-      "axis": 3,
       "input": "product",
+      "op": "reshape",
+      "out": "vectors",
+      "shape": [
+        "tokens",
+        "max_groups",
+        "4",
+        "16",
+        "8"
+      ]
+    },
+    {
+      "axis": 4,
+      "end": "1",
+      "input": "vectors",
+      "op": "slice",
+      "out": "sum0",
+      "start": "0"
+    },
+    {
+      "axis": 4,
+      "end": "2",
+      "input": "vectors",
+      "op": "slice",
+      "out": "element1",
+      "start": "1"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sum0",
+        "element1"
+      ],
+      "op": "pointwise",
+      "out": "sum1"
+    },
+    {
+      "axis": 4,
+      "end": "3",
+      "input": "vectors",
+      "op": "slice",
+      "out": "element2",
+      "start": "2"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sum1",
+        "element2"
+      ],
+      "op": "pointwise",
+      "out": "sum2"
+    },
+    {
+      "axis": 4,
+      "end": "4",
+      "input": "vectors",
+      "op": "slice",
+      "out": "element3",
+      "start": "3"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sum2",
+        "element3"
+      ],
+      "op": "pointwise",
+      "out": "sum3"
+    },
+    {
+      "axis": 4,
+      "end": "5",
+      "input": "vectors",
+      "op": "slice",
+      "out": "element4",
+      "start": "4"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sum3",
+        "element4"
+      ],
+      "op": "pointwise",
+      "out": "sum4"
+    },
+    {
+      "axis": 4,
+      "end": "6",
+      "input": "vectors",
+      "op": "slice",
+      "out": "element5",
+      "start": "5"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sum4",
+        "element5"
+      ],
+      "op": "pointwise",
+      "out": "sum5"
+    },
+    {
+      "axis": 4,
+      "end": "7",
+      "input": "vectors",
+      "op": "slice",
+      "out": "element6",
+      "start": "6"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sum5",
+        "element6"
+      ],
+      "op": "pointwise",
+      "out": "sum6"
+    },
+    {
+      "axis": 4,
+      "end": "8",
+      "input": "vectors",
+      "op": "slice",
+      "out": "element7",
+      "start": "7"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sum6",
+        "element7"
+      ],
+      "op": "pointwise",
+      "out": "sum7"
+    },
+    {
+      "input": "sum7",
+      "op": "reshape",
+      "out": "sums",
+      "shape": [
+        "tokens",
+        "max_groups",
+        "4",
+        "16"
+      ]
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "sums"
+      ],
+      "op": "pointwise",
+      "out": "zero_lanes"
+    },
+    {
+      "axis": 3,
+      "inputs": [
+        "sums",
+        "zero_lanes"
+      ],
+      "op": "concat",
+      "out": "padded"
+    },
+    {
+      "axis": 3,
+      "input": "padded",
       "kind": "sum",
       "op": "reduce",
       "out": "dots"

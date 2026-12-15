@@ -1,0 +1,122 @@
+{
+  "op_name": "qsa_attention_pack",
+  "dims": {
+    "tokens": {
+      "max": 32,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "q",
+      "shape": [
+        "tokens",
+        "1",
+        "4096"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "selected",
+      "shape": [
+        "tokens",
+        "513"
+      ],
+      "value_range": {
+        "max": 8109922.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "indices",
+      "shape": [
+        "tokens",
+        "16",
+        "33"
+      ],
+      "value_range": {
+        "max": 512.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "queries",
+      "shape": [
+        "tokens",
+        "16",
+        "4096"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "pages",
+      "shape": [
+        "tokens",
+        "16",
+        "33"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "axis": 1,
+      "inputs": [
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q"
+      ],
+      "op": "concat",
+      "out": "queries"
+    },
+    {
+      "axis": 1,
+      "batch_dims": 1,
+      "indices": "indices",
+      "op": "gather",
+      "out": "pages",
+      "table": "selected"
+    }
+  ]
+}

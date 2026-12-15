@@ -408,6 +408,9 @@ fn inventory(name: &str) -> &'static str {
         | "ple_gate_bf16"
         | "ple_silu_add_bf16"
         | "gdn_output_bf16"
+        | "qsa_attention_pack"
+        | "qsa_attention_split"
+        | "qsa_attention_reduce_gate"
         | "qsa_attention_gate_bf16" => "manifest.json",
         op if op.starts_with("gdn_wy_") || op == "gdn_log_gates" => UNIFIED,
         "gather_tail_masked"
@@ -814,6 +817,26 @@ mod tests {
             "where",
             &["is_tail", "tails", "ranked"]
         )));
+        assert_eq!(attention.launch.grid, ["2", "tokens", "1"]);
+        assert_eq!(attention.launch.block, [256, 1, 1]);
+        let split = generated
+            .iter()
+            .find(|k| k.spec.op_name == "qsa_attention_split")
+            .unwrap();
+        assert_eq!(split.launch.grid, ["2", "tokens", "16"]);
+        assert_eq!(split.launch.block, attention.launch.block);
+        assert_eq!(split.spec.math[0]["out_lse"], "lse");
+        let merge = generated
+            .iter()
+            .find(|k| k.spec.op_name == "qsa_attention_reduce_gate")
+            .unwrap();
+        assert!(merge.spec.math.ends_with(&[
+            common::pw("attn", "cast_bf16", &["normalized"]),
+            common::slice("z", "qg", 2, 256, 512),
+            common::pw("g", "sigmoid", &["z"]),
+            common::pw("product", "mul", &["attn", "g"]),
+            common::pw("y", "cast_bf16", &["product"]),
+        ]));
         assert_eq!(attention.spec.math[0]["scale"], 0.0625);
         let table = attention
             .spec

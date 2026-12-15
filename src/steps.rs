@@ -2,7 +2,9 @@
 use crate::config::{HIDDEN, PLE_LAYER, RuntimeOptions, VOCAB, WIDTH};
 use crate::manifest::KernelManifest;
 use crate::ops::Ops;
-use crate::plan::{Batch, ConvInputs, DECODE, DEPTH_ROWS, DEPTH_SLOTS, PREFILL};
+use crate::plan::{
+    Batch, ConvInputs, DECODE, DEPTH_ROWS, DEPTH_SLOTS, PREFILL, QSA_SPLIT_GROUPS, QSA_SPLITS,
+};
 use crate::state::{self, State};
 use crate::weights::{self, Attention, Connection, Gdn, Linear, Mixer, Moe, Ple, Qsa, Weights};
 use makos::Diagnostic;
@@ -130,6 +132,10 @@ struct Workspace {
     ik: BufId,
     index_scores: BufId,
     selected: BufId,
+    split_queries: BufId,
+    split_pages: BufId,
+    split_parts: BufId,
+    split_lse: BufId,
     z: BufId,
     a: BufId,
     b: BufId,
@@ -228,6 +234,28 @@ impl Workspace {
             ik: b.workspace("qsa_index_key", DType::BF16, [32768u64, 128]),
             index_scores: b.workspace("qsa_scores", DType::F32, [batch.tokens, batch.max_groups]),
             selected: b.workspace("qsa_selected", DType::U32, [t.clone(), 513.into()]),
+            // Decode has one query per sequence. Bound the split workspace by
+            // sequence count rather than the much larger packed token capacity.
+            split_queries: b.workspace(
+                "qsa_split_queries",
+                DType::BF16,
+                [s.clone(), (QSA_SPLITS * 4096).into()],
+            ),
+            split_pages: b.workspace(
+                "qsa_split_pages",
+                DType::U32,
+                [s.clone(), (QSA_SPLITS * QSA_SPLIT_GROUPS).into()],
+            ),
+            split_parts: b.workspace(
+                "qsa_split_parts",
+                DType::F32,
+                [s.clone(), (QSA_SPLITS * 4096).into()],
+            ),
+            split_lse: b.workspace(
+                "qsa_split_lse",
+                DType::F32,
+                [s.clone(), (QSA_SPLITS * 16).into()],
+            ),
             groups: b.workspace("selected_groups", DType::U32, [t.clone(), 512.into()]),
             scales: b.workspace("expert_scales", DType::F32, [t.clone(), 32.into()]),
             experts: b.workspace("selected_experts", DType::U32, [t, 8.into()]),
@@ -712,16 +740,49 @@ impl Step<'_> {
             ],
             b.tokens,
         );
-        self.program.call(ops.qsa_attention, |c| {
-            c.buf(w.q)
-                .state_at(self.state.kv, plane)
-                .state_at(self.state.kv, plane + 32768)
-                .buf(w.selected)
-                .buf(b.kv_lens)
-                .buf(w.o)
-                .dim(b.tokens);
-        });
-        self.rows(ops.qsa_attention_gate_bf16, &[w.o, w.qg, w.heads], b.tokens);
+        if decode {
+            self.rows(
+                ops.qsa_attention_pack,
+                &[
+                    w.q,
+                    w.selected,
+                    b.split_indices,
+                    w.split_queries,
+                    w.split_pages,
+                ],
+                b.seqs,
+            );
+            self.program.call(ops.qsa_attention_split, |c| {
+                c.buf(w.split_queries)
+                    .state_at(self.state.kv, plane)
+                    .state_at(self.state.kv, plane + 32768)
+                    .buf(w.split_pages)
+                    .buf(b.split_kv_lens)
+                    .buf(w.split_parts)
+                    .buf(w.split_lse)
+                    .dim(b.seqs);
+            });
+            self.program.call(ops.qsa_attention_reduce_gate, |c| {
+                c.buf(w.split_parts)
+                    .buf(w.split_lse)
+                    .buf(b.split_active)
+                    .buf(w.qg)
+                    .buf(w.heads)
+                    .dim(b.seqs)
+                    .dim(QSA_SPLITS);
+            });
+        } else {
+            self.program.call(ops.qsa_attention, |c| {
+                c.buf(w.q)
+                    .state_at(self.state.kv, plane)
+                    .state_at(self.state.kv, plane + 32768)
+                    .buf(w.selected)
+                    .buf(b.kv_lens)
+                    .buf(w.o)
+                    .dim(b.tokens);
+            });
+            self.rows(ops.qsa_attention_gate_bf16, &[w.o, w.qg, w.heads], b.tokens);
+        }
         self.project(w.heads, q.out, w.y, b.tokens);
     }
 

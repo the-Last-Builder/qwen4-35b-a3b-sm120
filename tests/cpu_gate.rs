@@ -14,6 +14,8 @@
     )
 )]
 
+mod qsa;
+
 use makos::app::{run_weightless_with_package, try_parse_cli_from};
 use makos::model::{ModelPackage, ModelTokenizer, OutputRole, StepBatch, StepInputs};
 use makos::serve::TextFrontend;
@@ -128,7 +130,7 @@ fn graph_roles_profiles_and_layer_counts() {
             program.calls.iter().filter(|call| call.op == op).count()
         };
         let prefill = program.name == "prefill";
-        assert_eq!(program.calls.len(), if prefill { 5945 } else { 1721 });
+        assert_eq!(program.calls.len(), if prefill { 5945 } else { 1731 });
         for op in [
             "ple_ngram_gather",
             "ple_gate_bf16",
@@ -191,10 +193,18 @@ fn graph_roles_profiles_and_layer_counts() {
             "qsa_index_score",
             "qsa_topk_select",
             "qsa_attn_score_gather",
-            "qsa_attention",
-            "qsa_attention_gate_bf16",
         ] {
             assert_eq!(count(op), 10, "{op}");
+        }
+        for op in ["qsa_attention", "qsa_attention_gate_bf16"] {
+            assert_eq!(count(op), if prefill { 10 } else { 0 }, "{op}");
+        }
+        for op in [
+            "qsa_attention_pack",
+            "qsa_attention_split",
+            "qsa_attention_reduce_gate",
+        ] {
+            assert_eq!(count(op), if prefill { 0 } else { 10 }, "{op}");
         }
         assert_eq!(count("qsa_index_prefill"), if prefill { 10 } else { 0 });
         assert_eq!(count("qsa_index_commit"), if prefill { 10 } else { 0 });
@@ -345,7 +355,7 @@ fn audit_verikernel_certificates() {
             }
         }
     }
-    assert_eq!(kernels.len(), 69);
+    assert_eq!(kernels.len(), 72);
     assert_eq!(graph.modules.len(), kernels.len());
 }
 
@@ -404,7 +414,7 @@ fn packed_chunk_mixed_and_decode_dispatch() {
                     .collect::<Vec<_>>()
             );
         }
-        assert_eq!(inputs.buffers.len(), 46);
+        assert_eq!(inputs.buffers.len(), 49);
         assert_eq!(word(&inputs, "kv_rows", 0), 42 * 660 + 31);
         assert_eq!(word(&inputs, "kv_rows", 1), 42 * 660 + 63);
         assert_eq!(word(&inputs, "tail_rows", 0), 126064 * 2);

@@ -1,0 +1,15 @@
+{
+  "entry": "vk_qsa_attention_pack",
+  "target_sm": "sm_120a",
+  "grid": [
+    "16*tokens",
+    "1",
+    "1"
+  ],
+  "block": [
+    512,
+    1,
+    1
+  ],
+  "static_smem_bytes": 0
+}

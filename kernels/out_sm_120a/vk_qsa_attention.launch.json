@@ -2,12 +2,12 @@
   "entry": "vk_qsa_attention",
   "target_sm": "sm_120a",
   "grid": [
-    "16",
+    "2",
     "tokens",
     "1"
   ],
   "block": [
-    32,
+    256,
     1,
     1
   ],
