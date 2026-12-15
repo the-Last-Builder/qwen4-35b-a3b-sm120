@@ -1,0 +1,227 @@
+{
+  "op_name": "fused_hc_add_norm",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in_out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "h",
+      "shape": [
+        "tokens",
+        "4",
+        "2048"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "y",
+      "shape": [
+        "tokens",
+        "2048"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "inject",
+      "shape": [
+        "tokens",
+        "4"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "weight",
+      "shape": [
+        "4",
+        "2048"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "norm",
+      "shape": [
+        "tokens",
+        "4",
+        "2048"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "input": "inject",
+      "op": "reshape",
+      "out": "inj",
+      "shape": [
+        "tokens",
+        "4",
+        "1"
+      ]
+    },
+    {
+      "const_f64": 0.25,
+      "func": "scale",
+      "inputs": [
+        "inj"
+      ],
+      "op": "pointwise",
+      "out": "quarter"
+    },
+    {
+      "func": "sigmoid",
+      "inputs": [
+        "quarter"
+      ],
+      "op": "pointwise",
+      "out": "gate"
+    },
+    {
+      "const_f64": 2.0,
+      "func": "scale",
+      "inputs": [
+        "gate"
+      ],
+      "op": "pointwise",
+      "out": "beta"
+    },
+    {
+      "input": "y",
+      "op": "reshape",
+      "out": "value",
+      "shape": [
+        "tokens",
+        "1",
+        "2048"
+      ]
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "beta",
+        "value"
+      ],
+      "op": "pointwise",
+      "out": "update"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "h",
+        "update"
+      ],
+      "op": "pointwise",
+      "out": "next"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "next"
+      ],
+      "op": "pointwise",
+      "out": "rounded"
+    },
+    {
+      "input": "rounded",
+      "op": "reshape",
+      "out": "h",
+      "shape": [
+        "tokens",
+        "4",
+        "2048"
+      ]
+    },
+    {
+      "axis": 2,
+      "eps": 9.999999974752427e-7,
+      "input": "rounded",
+      "keepdims": true,
+      "kind": "mean_sq",
+      "op": "reduce",
+      "out": "var"
+    },
+    {
+      "func": "rsqrt",
+      "inputs": [
+        "var"
+      ],
+      "op": "pointwise",
+      "out": "inv"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "rounded",
+        "inv"
+      ],
+      "op": "pointwise",
+      "out": "scaled"
+    },
+    {
+      "const_f64": 1.0,
+      "func": "add",
+      "inputs": [
+        "weight"
+      ],
+      "op": "pointwise",
+      "out": "coeff"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "scaled",
+        "coeff"
+      ],
+      "op": "pointwise",
+      "out": "prod"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "prod"
+      ],
+      "op": "pointwise",
+      "out": "norm"
+    }
+  ]
+}

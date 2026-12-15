@@ -1,0 +1,117 @@
+{
+  "op_name": "hc_mix_v4",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "norm",
+      "shape": [
+        "tokens",
+        "4",
+        "8",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "up",
+      "shape": [
+        "tokens",
+        "4",
+        "8",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "x",
+      "shape": [
+        "8*tokens",
+        "256"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "func": "sigmoid",
+      "inputs": [
+        "up"
+      ],
+      "op": "pointwise",
+      "out": "gate"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "gate",
+        "norm"
+      ],
+      "op": "pointwise",
+      "out": "product"
+    },
+    {
+      "axis": 1,
+      "input": "product",
+      "kind": "sum",
+      "op": "reduce",
+      "out": "total"
+    },
+    {
+      "const_f64": 0.25,
+      "func": "scale",
+      "inputs": [
+        "total"
+      ],
+      "op": "pointwise",
+      "out": "scaled"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "scaled"
+      ],
+      "op": "pointwise",
+      "out": "rounded"
+    },
+    {
+      "input": "rounded",
+      "op": "reshape",
+      "out": "x",
+      "shape": [
+        "8*tokens",
+        "256"
+      ]
+    }
+  ]
+}

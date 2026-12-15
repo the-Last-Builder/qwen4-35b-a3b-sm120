@@ -2,11 +2,19 @@ use crate::common::*;
 use serde_json::json;
 
 pub fn kernels() -> Vec<Kernel> {
-    vec![mix(), combine(false), combine(true)]
+    vec![
+        mix(false),
+        combine(false),
+        combine(true),
+        mix(true),
+        norm(false),
+        norm(true),
+        merge_add(),
+    ]
 }
 
-fn mix() -> Kernel {
-    let (mut s, mut k) = OpSpec::new("hc_mix");
+fn mix(vector: bool) -> Kernel {
+    let (mut s, mut k) = OpSpec::new(if vector { "hc_mix_v4" } else { "hc_mix" });
     let shape = ["tokens", "4", "8", "256"];
     let norm = s.bf16(&mut k, "norm", &shape, "in");
     let up = s.bf16(&mut k, "up", &shape, "in");
@@ -16,19 +24,37 @@ fn mix() -> Kernel {
     let token = k.shr_u32_imm(block, 3);
     let tile = k.and_b32_imm(block, 7);
     let tid = k.tid_x();
-    let col = k.mad_lo_u32_imm(tile, 256, tid);
-    let mut sum = k.const_f32(0.);
-    let base = k.mad_lo_u32_imm(token, 4 * HIDDEN, col);
-    for stream in 0..4 {
-        let i = k.add_u32_imm(base, stream * HIDDEN);
-        let a = load(&mut k, up, i);
-        let b = load(&mut k, norm, i);
-        let g = sigmoid(&mut k, a);
-        sum = k.fma_f32(g, b, sum);
+    if vector {
+        let col = k.mad_lo_u32_imm(tile, 32, tid);
+        let a = k.global_addr_2d(up, token, 16384, col, 16);
+        let b = k.global_addr_2d(norm, token, 16384, col, 16);
+        let mut sums = [k.const_f32(0.); 8];
+        for stream in 0..4 {
+            let gates = load8(&mut k, a, stream * 4096);
+            let values = load8(&mut k, b, stream * 4096);
+            for i in 0..8 {
+                let gate = sigmoid(&mut k, gates[i]);
+                sums[i] = k.fma_f32(gate, values[i], sums[i]);
+            }
+        }
+        let result = sums.map(|x| k.mul_f32_imm(x, 0.25));
+        let dst = k.global_addr_2d(out, block, 512, tid, 16);
+        store8(&mut k, dst, 0, result);
+    } else {
+        let col = k.mad_lo_u32_imm(tile, 256, tid);
+        let mut sum = k.const_f32(0.);
+        let base = k.mad_lo_u32_imm(token, 4 * HIDDEN, col);
+        for stream in 0..4 {
+            let i = k.add_u32_imm(base, stream * HIDDEN);
+            let a = load(&mut k, up, i);
+            let b = load(&mut k, norm, i);
+            let g = sigmoid(&mut k, a);
+            sum = k.fma_f32(g, b, sum);
+        }
+        let quarter = k.mul_f32_imm(sum, 0.25);
+        let idx = k.mad_lo_u32_imm(block, 256, tid);
+        store(&mut k, out, idx, quarter);
     }
-    let quarter = k.mul_f32_imm(sum, 0.25);
-    let idx = k.mad_lo_u32_imm(block, 256, tid);
-    store(&mut k, out, idx, quarter);
     s.math = vec![
         pw("gate", "sigmoid", &["up"]),
         pw("product", "mul", &["gate", "norm"]),
@@ -37,7 +63,11 @@ fn mix() -> Kernel {
         pw("rounded", "cast_bf16", &["scaled"]),
         reshape("x", "rounded", &["8*tokens", "256"]),
     ];
-    s.reference(k, "8*tokens")
+    if vector {
+        s.finish(k, "decode_opt", ["8*tokens", "1", "1"], 32)
+    } else {
+        s.reference(k, "8*tokens")
+    }
 }
 
 fn combine(fused: bool) -> Kernel {
@@ -81,11 +111,7 @@ fn combine(fused: bool) -> Kernel {
         }
         None => a,
     };
-    let addr = k.global_addr_2d(inject, token, 8, stream, 2);
-    let x = k.ld_global_bf16_as_f32(addr);
-    let scaled = k.mul_f32_imm(x, 0.25);
-    let gate = sigmoid(&mut k, scaled);
-    let beta = k.mul_f32_imm(gate, 2.);
+    let beta = injection(&mut k, inject, token, stream);
     let prev = load(&mut k, h, hidx);
     let result = k.fma_f32(beta, value, prev);
     store(&mut k, h, hidx, result);
@@ -114,4 +140,215 @@ fn combine(fused: bool) -> Kernel {
         ];
         s.reference(k, "32*tokens")
     }
+}
+
+fn injection(k: &mut KernelBuilder, inject: Reg64, token: Reg32, group: Reg32) -> RegF32 {
+    let ptr = k.global_addr_2d(inject, token, 8, group, 2);
+    let x = k.ld_global_bf16_as_f32(ptr);
+    let scaled = k.mul_f32_imm(x, 0.25);
+    let gate = sigmoid(k, scaled);
+    k.mul_f32_imm(gate, 2.)
+}
+
+fn norm(fused: bool) -> Kernel {
+    let (mut s, mut k) = OpSpec::new(if fused {
+        "fused_hc_add_norm"
+    } else {
+        "hc_norm_v4"
+    });
+    let shape = ["tokens", "4", "2048"];
+    let (input, update) = if fused {
+        let h = s.bf16(&mut k, "h", &shape, "in_out");
+        let y = s.bf16(&mut k, "y", &["tokens", "2048"], "in");
+        let inject = s.bf16(&mut k, "inject", &["tokens", "4"], "in");
+        (h, Some((y, inject)))
+    } else {
+        (s.bf16(&mut k, "x", &shape, "in"), None)
+    };
+    let weight = s.bf16(&mut k, "weight", &shape[1..], "in");
+    let output = if fused { "norm" } else { "y" };
+    let out = s.bf16(&mut k, output, &shape, "out");
+    s.tokens(&mut k);
+    let row = k.ctaid_x();
+    let tid = reduction_thread(&mut k);
+    let group = k.and_b32_imm(row, 3);
+    let stride = if fused { 2 } else { 16 };
+    let src = k.global_addr_2d(input, row, 4096, tid, stride);
+    let w = k.global_addr_2d(weight, group, 4096, tid, stride);
+    let dst = k.global_addr_2d(out, row, 4096, tid, stride);
+    let values = if let Some((y, inject)) = update {
+        // Retain the reference strided FMA tree and round h once before RMS.
+        let t = k.shr_u32_imm(row, 2);
+        let y = k.global_addr_2d(y, t, 4096, tid, 2);
+        // Short sigmoid for this candidate only. The residual FMA, BF16
+        // rounding boundary and RMS accumulation order are unchanged.
+        let p = k.global_addr_2d(inject, t, 8, group, 2);
+        let x = k.ld_global_bf16_as_f32(p);
+        let scaled = k.mul_f32_imm(x, 0.25);
+        let exponent = k.mul_f32_imm(scaled, -std::f32::consts::LOG2_E);
+        let e = k.ex2_approx_f32(exponent);
+        let den = k.add_f32_imm(e, 1.);
+        let gate = k.rcp_rn_f32(den);
+        let beta = k.mul_f32_imm(gate, 2.);
+        s.math.extend([
+            reshape("inj", "inject", &["tokens", "4", "1"]),
+            constant("quarter", "scale", "inj", 0.25),
+            pw("gate", "sigmoid", &["quarter"]),
+            constant("beta", "scale", "gate", 2.),
+            reshape("value", "y", &["tokens", "1", "2048"]),
+            pw("update", "mul", &["beta", "value"]),
+            pw("next", "add", &["h", "update"]),
+            pw("rounded", "cast_bf16", &["next"]),
+            reshape("h", "rounded", &shape),
+        ]);
+        std::array::from_fn(|chunk| {
+            let offset = 512 * chunk as u64;
+            let p = k.add_u64_imm(src, offset);
+            let q = k.add_u64_imm(y, offset);
+            let prev = k.ld_global_bf16_as_f32(p);
+            let v = k.ld_global_bf16_as_f32(q);
+            let result = k.fma_f32(beta, v, prev);
+            k.st_global_f32_as_bf16(p, result);
+            round_bf16(&mut k, result)
+        })
+    } else {
+        load8(&mut k, src, 0)
+    };
+    let mut ss = k.const_f32(0.);
+    for v in values {
+        ss = k.fma_f32(v, v, ss);
+    }
+    let total = block_sum(&mut k, ss, 256);
+    let scale = k.const_f32(1. / 2048.);
+    let eps = k.const_f32(EPSILON);
+    let var = k.fma_f32(total, scale, eps);
+    let inv = k.rsqrt_approx_f32(var);
+    let weights = if fused {
+        std::array::from_fn(|chunk| {
+            let ptr = k.add_u64_imm(w, 512 * chunk as u64);
+            k.ld_global_bf16_as_f32(ptr)
+        })
+    } else {
+        load8(&mut k, w, 0)
+    };
+    let result = std::array::from_fn(|i| {
+        let coeff = k.add_f32_imm(weights[i], 1.);
+        let v = k.mul_f32(values[i], inv);
+        k.mul_f32(v, coeff)
+    });
+    if fused {
+        for (chunk, v) in result.into_iter().enumerate() {
+            let p = k.add_u64_imm(dst, 512 * chunk as u64);
+            k.st_global_f32_as_bf16(p, v);
+        }
+    } else {
+        store8(&mut k, dst, 0, result);
+    }
+    let x = if fused { "rounded" } else { "x" };
+    if fused {
+        s.math.push(json!({"op":"reduce","out":"var","kind":"mean_sq","input":x,"axis":2,"keepdims":true,"eps":f64::from(EPSILON)}));
+    } else {
+        vector_mean_square(&mut s);
+    }
+    s.math.extend([
+        pw("inv", "rsqrt", &["var"]),
+        pw("scaled", "mul", &[x, "inv"]),
+        constant("coeff", "add", "weight", 1.),
+        pw("prod", "mul", &["scaled", "coeff"]),
+        pw(output, "cast_bf16", &["prod"]),
+    ]);
+    s.finish(
+        k,
+        if fused { "fused" } else { "decode_opt" },
+        ["4*tokens", "1", "1"],
+        256,
+    )
+}
+
+fn merge_add() -> Kernel {
+    let op = "fused_moe_merge_hc_add";
+    let (mut s, mut k) = OpSpec::new(op);
+    let routed = s.bf16(&mut k, "routed", &["tokens", "8", "8", "256"], "in");
+    let weights = s.buffer(
+        &mut k,
+        "weights",
+        "bf16",
+        &["tokens", "8", "1", "1"],
+        "in",
+        Some((0., 1.)),
+    );
+    let shared = s.bf16(&mut k, "shared", &["tokens", "8", "256"], "in");
+    let sg = s.bf16(&mut k, "shared_gate", &["tokens", "1", "1"], "in");
+    let h = s.bf16(&mut k, "h", &["32*tokens", "256"], "in_out");
+    let inject = s.bf16(&mut k, "inject", &["tokens", "4"], "in");
+    s.tokens(&mut k);
+    let token = k.ctaid_x();
+    let tile = k.ctaid_y();
+    let tid = k.tid_x();
+    let col = k.mad_lo_u32_imm(tile, 256, tid);
+    let total = crate::moe_stages::routed_sum(&mut k, token, col, routed, weights);
+    let pre = load(&mut k, sg, token);
+    let gate = sigmoid(&mut k, pre);
+    let i = k.mad_lo_u32_imm(token, HIDDEN, col);
+    let v = load(&mut k, shared, i);
+    let merged = k.fma_f32(gate, v, total);
+    let y = round_bf16(&mut k, merged);
+    // A single top-eight reduction supplies all four streams.
+    for stream in 0..4 {
+        let group = k.const_u32(stream);
+        let row = k.mad_lo_u32_imm(token, 4, group);
+        let beta = injection(&mut k, inject, token, group);
+        let p = k.global_addr_2d(h, row, 4096, col, 2);
+        let prev = k.ld_global_bf16_as_f32(p);
+        let updated = k.fma_f32(beta, y, prev);
+        k.st_global_f32_as_bf16(p, updated);
+    }
+    let mut kernel = s.finish(k, "fused", ["tokens", "8", "1"], 256);
+    kernel.fusion = Some(
+        json!({"fused_op_name":op,"cast_elision":"preserve","live_outputs":["h"],"stages":[
+            {"spec":crate::moe_stages::merge().spec,"args":{"routed":"routed","weights":"weights","shared":"shared","shared_gate":"shared_gate","y":"y","tokens":"tokens"}},
+            {"spec":combine(false).spec,"args":{"h":"h","y":"y","inject":"inject","tokens":"tokens"}}
+        ]}),
+    );
+    kernel
+}
+
+// Mirror the eight contiguous columns per lane and the reference's
+// shuffle-down merge of the eight warp sums in the mathematical DAG.
+fn vector_mean_square(s: &mut OpSpec) {
+    s.math.extend([
+        reshape("groups", "x", &["tokens", "4", "256", "8"]),
+        pw("sq", "mul", &["groups", "groups"]),
+        slice("acc0", "sq", 3, 0, 1),
+    ]);
+    for i in 1..8 {
+        let term = format!("term{i}");
+        s.math.push(slice(&term, "sq", 3, i, i + 1));
+        s.math.push(pw(
+            &format!("acc{i}"),
+            "add",
+            &[&format!("acc{}", i - 1), &term],
+        ));
+    }
+    s.math
+        .push(reshape("local", "acc7", &["tokens", "4", "256"]));
+    for i in 0..8 {
+        let warp = format!("warp{i}");
+        s.math.push(slice(&warp, "local", 2, 32 * i, 32 * (i + 1)));
+        s.math.push(json!({"op":"reduce", "axis":2, "kind":"sum", "input":warp, "out":format!("sum{i}"), "keepdims":true}));
+    }
+    for i in 0..4 {
+        s.math.push(pw(
+            &format!("pair{i}"),
+            "add",
+            &[&format!("sum{i}"), &format!("sum{}", i + 4)],
+        ));
+    }
+    s.math.extend([
+        pw("even", "add", &["pair0", "pair2"]),
+        pw("odd", "add", &["pair1", "pair3"]),
+        pw("total", "add", &["even", "odd"]),
+        constant("mean", "scale", "total", 1. / 2048.),
+        constant("var", "add", "mean", f64::from(EPSILON)),
+    ]);
 }

@@ -1,0 +1,15 @@
+{
+  "entry": "vk_gdn_conv_decode_direct",
+  "target_sm": "sm_120a",
+  "grid": [
+    "tokens",
+    "16",
+    "2"
+  ],
+  "block": [
+    256,
+    1,
+    1
+  ],
+  "static_smem_bytes": 0
+}

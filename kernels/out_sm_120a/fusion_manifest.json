@@ -1,0 +1,215 @@
+{
+  "target_sm": "sm_120a",
+  "kernels": [
+    {
+      "op_name": "fused_gdn_silu_qk_norm",
+      "variant": "fused",
+      "symbol": "vk_fused_gdn_silu_qk_norm",
+      "cubin": "vk_fused_gdn_silu_qk_norm.cubin",
+      "cubin_sha256": "801b443f1e4dd469a35e7016647be3f504ecb82d7b300b9d92a3df843787c9a8",
+      "vkcert": "vk_fused_gdn_silu_qk_norm.cubin.vkcert.json",
+      "vkcert_sha256": "1d0d37be0e483981fc0cfd89bc43e53feaf3119da4d03b41ebc1d7c6411eb8e2",
+      "candidate": "vk_fused_gdn_silu_qk_norm.candidate.json",
+      "params": [
+        "conv",
+        "active",
+        "qkv",
+        "qk",
+        "tokens"
+      ],
+      "grid": [
+        "32",
+        "tokens",
+        "1"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 20,
+      "spills": 0
+    },
+    {
+      "op_name": "fused_hc_add_norm",
+      "variant": "fused",
+      "symbol": "vk_fused_hc_add_norm",
+      "cubin": "vk_fused_hc_add_norm.cubin",
+      "cubin_sha256": "cbcc4d5c94d98e9f458f5da2e94455aa5ece9ff339a737a5d707a3d8800ad510",
+      "vkcert": "vk_fused_hc_add_norm.cubin.vkcert.json",
+      "vkcert_sha256": "a80e581cccbee167993c22af1f92f008b8647623981c9439a76478ecedaaf597",
+      "candidate": "vk_fused_hc_add_norm.candidate.json",
+      "params": [
+        "h",
+        "y",
+        "inject",
+        "weight",
+        "norm",
+        "tokens"
+      ],
+      "grid": [
+        "4*tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 33,
+      "spills": 0
+    },
+    {
+      "op_name": "fused_moe_merge_hc_add",
+      "variant": "fused",
+      "symbol": "vk_fused_moe_merge_hc_add",
+      "cubin": "vk_fused_moe_merge_hc_add.cubin",
+      "cubin_sha256": "75f1ec3f0f6d5dcb462bda461e8f3243f2db2537cc8dd433f9d8bb3e2e4bcdf0",
+      "vkcert": "vk_fused_moe_merge_hc_add.cubin.vkcert.json",
+      "vkcert_sha256": "683032d67fb81fad885759452ed27c784f79322433bec41f6ca2ca5fd3496ced",
+      "candidate": "vk_fused_moe_merge_hc_add.candidate.json",
+      "params": [
+        "routed",
+        "weights",
+        "shared",
+        "shared_gate",
+        "h",
+        "inject",
+        "tokens"
+      ],
+      "grid": [
+        "tokens",
+        "8",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 40,
+      "spills": 0
+    },
+    {
+      "op_name": "gdn_conv_decode_direct",
+      "variant": "decode",
+      "symbol": "vk_gdn_conv_decode_direct",
+      "cubin": "vk_gdn_conv_decode_direct.cubin",
+      "cubin_sha256": "973a10b05cc3027f5a4c623c1397fdfea74eab70c8f27170448cc3e2d76b86a6",
+      "vkcert": "vk_gdn_conv_decode_direct.cubin.vkcert.json",
+      "vkcert_sha256": "c10c5a62ae8c7ca6a39ebec21de9ae36083bdc73a21c79a2e4a98297d8a2ae8f",
+      "candidate": "vk_gdn_conv_decode_direct.candidate.json",
+      "params": [
+        "raw",
+        "weight",
+        "destinations",
+        "positions",
+        "history",
+        "conv",
+        "tokens"
+      ],
+      "grid": [
+        "tokens",
+        "16",
+        "2"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 26,
+      "spills": 0
+    },
+    {
+      "op_name": "gdn_recurrent_decode_direct",
+      "variant": "decode",
+      "symbol": "vk_gdn_recurrent_decode_direct",
+      "cubin": "vk_gdn_recurrent_decode_direct.cubin",
+      "cubin_sha256": "72bc16164dd26020c46d9df02ee05187779a5cdec42bb65c9112e65e34295a16",
+      "vkcert": "vk_gdn_recurrent_decode_direct.cubin.vkcert.json",
+      "vkcert_sha256": "fdb6c9095cd760bce6bb7ad5bd0abfc9a6ac3abbf1259ab7f5c0a09b5c9c6675",
+      "candidate": "vk_gdn_recurrent_decode_direct.candidate.json",
+      "params": [
+        "qk",
+        "qkv",
+        "decay",
+        "beta",
+        "destinations",
+        "positions",
+        "matrix",
+        "o",
+        "tokens"
+      ],
+      "grid": [
+        "32",
+        "tokens",
+        "1"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 40,
+      "spills": 0
+    },
+    {
+      "op_name": "hc_mix_v4",
+      "variant": "decode_opt",
+      "symbol": "vk_hc_mix_v4",
+      "cubin": "vk_hc_mix_v4.cubin",
+      "cubin_sha256": "d1320e286a63f7e9be10c699d0fd618dbc9a574ff02be385080b6095b25d398a",
+      "vkcert": "vk_hc_mix_v4.cubin.vkcert.json",
+      "vkcert_sha256": "adaa5977be0798516ada3000272bf6b6b2dbcad7ae024aac50e6c066ee406350",
+      "candidate": "vk_hc_mix_v4.candidate.json",
+      "params": [
+        "norm",
+        "up",
+        "x",
+        "tokens"
+      ],
+      "grid": [
+        "8*tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        32,
+        1,
+        1
+      ],
+      "regs": 39,
+      "spills": 0
+    },
+    {
+      "op_name": "hc_norm_v4",
+      "variant": "decode_opt",
+      "symbol": "vk_hc_norm_v4",
+      "cubin": "vk_hc_norm_v4.cubin",
+      "cubin_sha256": "b0f7cefad0200fbf0dce7daaec8c4a56dc9fc68f0bd56740ca98dd8f63c5f7d9",
+      "vkcert": "vk_hc_norm_v4.cubin.vkcert.json",
+      "vkcert_sha256": "abbf3f2fcddf1f2c419c336a235a94039c4d5b5b2778d635822a79a931d75875",
+      "candidate": "vk_hc_norm_v4.candidate.json",
+      "params": [
+        "x",
+        "weight",
+        "y",
+        "tokens"
+      ],
+      "grid": [
+        "4*tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 27,
+      "spills": 0
+    }
+  ]
+}

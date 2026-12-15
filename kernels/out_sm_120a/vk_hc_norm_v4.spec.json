@@ -1,0 +1,474 @@
+{
+  "op_name": "hc_norm_v4",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "x",
+      "shape": [
+        "tokens",
+        "4",
+        "2048"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "weight",
+      "shape": [
+        "4",
+        "2048"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "y",
+      "shape": [
+        "tokens",
+        "4",
+        "2048"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "input": "x",
+      "op": "reshape",
+      "out": "groups",
+      "shape": [
+        "tokens",
+        "4",
+        "256",
+        "8"
+      ]
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "groups",
+        "groups"
+      ],
+      "op": "pointwise",
+      "out": "sq"
+    },
+    {
+      "axis": 3,
+      "end": "1",
+      "input": "sq",
+      "op": "slice",
+      "out": "acc0",
+      "start": "0"
+    },
+    {
+      "axis": 3,
+      "end": "2",
+      "input": "sq",
+      "op": "slice",
+      "out": "term1",
+      "start": "1"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "acc0",
+        "term1"
+      ],
+      "op": "pointwise",
+      "out": "acc1"
+    },
+    {
+      "axis": 3,
+      "end": "3",
+      "input": "sq",
+      "op": "slice",
+      "out": "term2",
+      "start": "2"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "acc1",
+        "term2"
+      ],
+      "op": "pointwise",
+      "out": "acc2"
+    },
+    {
+      "axis": 3,
+      "end": "4",
+      "input": "sq",
+      "op": "slice",
+      "out": "term3",
+      "start": "3"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "acc2",
+        "term3"
+      ],
+      "op": "pointwise",
+      "out": "acc3"
+    },
+    {
+      "axis": 3,
+      "end": "5",
+      "input": "sq",
+      "op": "slice",
+      "out": "term4",
+      "start": "4"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "acc3",
+        "term4"
+      ],
+      "op": "pointwise",
+      "out": "acc4"
+    },
+    {
+      "axis": 3,
+      "end": "6",
+      "input": "sq",
+      "op": "slice",
+      "out": "term5",
+      "start": "5"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "acc4",
+        "term5"
+      ],
+      "op": "pointwise",
+      "out": "acc5"
+    },
+    {
+      "axis": 3,
+      "end": "7",
+      "input": "sq",
+      "op": "slice",
+      "out": "term6",
+      "start": "6"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "acc5",
+        "term6"
+      ],
+      "op": "pointwise",
+      "out": "acc6"
+    },
+    {
+      "axis": 3,
+      "end": "8",
+      "input": "sq",
+      "op": "slice",
+      "out": "term7",
+      "start": "7"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "acc6",
+        "term7"
+      ],
+      "op": "pointwise",
+      "out": "acc7"
+    },
+    {
+      "input": "acc7",
+      "op": "reshape",
+      "out": "local",
+      "shape": [
+        "tokens",
+        "4",
+        "256"
+      ]
+    },
+    {
+      "axis": 2,
+      "end": "32",
+      "input": "local",
+      "op": "slice",
+      "out": "warp0",
+      "start": "0"
+    },
+    {
+      "axis": 2,
+      "input": "warp0",
+      "keepdims": true,
+      "kind": "sum",
+      "op": "reduce",
+      "out": "sum0"
+    },
+    {
+      "axis": 2,
+      "end": "64",
+      "input": "local",
+      "op": "slice",
+      "out": "warp1",
+      "start": "32"
+    },
+    {
+      "axis": 2,
+      "input": "warp1",
+      "keepdims": true,
+      "kind": "sum",
+      "op": "reduce",
+      "out": "sum1"
+    },
+    {
+      "axis": 2,
+      "end": "96",
+      "input": "local",
+      "op": "slice",
+      "out": "warp2",
+      "start": "64"
+    },
+    {
+      "axis": 2,
+      "input": "warp2",
+      "keepdims": true,
+      "kind": "sum",
+      "op": "reduce",
+      "out": "sum2"
+    },
+    {
+      "axis": 2,
+      "end": "128",
+      "input": "local",
+      "op": "slice",
+      "out": "warp3",
+      "start": "96"
+    },
+    {
+      "axis": 2,
+      "input": "warp3",
+      "keepdims": true,
+      "kind": "sum",
+      "op": "reduce",
+      "out": "sum3"
+    },
+    {
+      "axis": 2,
+      "end": "160",
+      "input": "local",
+      "op": "slice",
+      "out": "warp4",
+      "start": "128"
+    },
+    {
+      "axis": 2,
+      "input": "warp4",
+      "keepdims": true,
+      "kind": "sum",
+      "op": "reduce",
+      "out": "sum4"
+    },
+    {
+      "axis": 2,
+      "end": "192",
+      "input": "local",
+      "op": "slice",
+      "out": "warp5",
+      "start": "160"
+    },
+    {
+      "axis": 2,
+      "input": "warp5",
+      "keepdims": true,
+      "kind": "sum",
+      "op": "reduce",
+      "out": "sum5"
+    },
+    {
+      "axis": 2,
+      "end": "224",
+      "input": "local",
+      "op": "slice",
+      "out": "warp6",
+      "start": "192"
+    },
+    {
+      "axis": 2,
+      "input": "warp6",
+      "keepdims": true,
+      "kind": "sum",
+      "op": "reduce",
+      "out": "sum6"
+    },
+    {
+      "axis": 2,
+      "end": "256",
+      "input": "local",
+      "op": "slice",
+      "out": "warp7",
+      "start": "224"
+    },
+    {
+      "axis": 2,
+      "input": "warp7",
+      "keepdims": true,
+      "kind": "sum",
+      "op": "reduce",
+      "out": "sum7"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sum0",
+        "sum4"
+      ],
+      "op": "pointwise",
+      "out": "pair0"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sum1",
+        "sum5"
+      ],
+      "op": "pointwise",
+      "out": "pair1"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sum2",
+        "sum6"
+      ],
+      "op": "pointwise",
+      "out": "pair2"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sum3",
+        "sum7"
+      ],
+      "op": "pointwise",
+      "out": "pair3"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "pair0",
+        "pair2"
+      ],
+      "op": "pointwise",
+      "out": "even"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "pair1",
+        "pair3"
+      ],
+      "op": "pointwise",
+      "out": "odd"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "even",
+        "odd"
+      ],
+      "op": "pointwise",
+      "out": "total"
+    },
+    {
+      "const_f64": 0.00048828125,
+      "func": "scale",
+      "inputs": [
+        "total"
+      ],
+      "op": "pointwise",
+      "out": "mean"
+    },
+    {
+      "const_f64": 9.999999974752427e-7,
+      "func": "add",
+      "inputs": [
+        "mean"
+      ],
+      "op": "pointwise",
+      "out": "var"
+    },
+    {
+      "func": "rsqrt",
+      "inputs": [
+        "var"
+      ],
+      "op": "pointwise",
+      "out": "inv"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "x",
+        "inv"
+      ],
+      "op": "pointwise",
+      "out": "scaled"
+    },
+    {
+      "const_f64": 1.0,
+      "func": "add",
+      "inputs": [
+        "weight"
+      ],
+      "op": "pointwise",
+      "out": "coeff"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "scaled",
+        "coeff"
+      ],
+      "op": "pointwise",
+      "out": "prod"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "prod"
+      ],
+      "op": "pointwise",
+      "out": "y"
+    }
+  ]
+}
