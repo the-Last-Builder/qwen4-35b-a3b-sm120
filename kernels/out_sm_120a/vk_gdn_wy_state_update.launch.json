@@ -4,12 +4,12 @@
   "grid": [
     "seqs",
     "32",
-    "128"
+    "4"
   ],
   "block": [
-    128,
+    256,
     1,
     1
   ],
-  "static_smem_bytes": 0
+  "static_smem_bytes": 20480
 }

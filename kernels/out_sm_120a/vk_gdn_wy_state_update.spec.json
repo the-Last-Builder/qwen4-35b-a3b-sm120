@@ -105,8 +105,7 @@
       "shape": [
         "32",
         "32",
-        "128",
-        "128"
+        "16384"
       ],
       "value_range": {
         "max": 65536.0,
@@ -142,7 +141,7 @@
     {
       "indices": "slot_ids",
       "op": "gather",
-      "out": "prev",
+      "out": "prev_flat",
       "table": "matrix"
     },
     {
@@ -177,6 +176,17 @@
       "out": "carry"
     },
     {
+      "input": "prev_flat",
+      "op": "reshape",
+      "out": "prev",
+      "shape": [
+        "seqs",
+        "32",
+        "128",
+        "128"
+      ]
+    },
+    {
       "input": "y",
       "op": "reshape",
       "out": "decay",
@@ -208,11 +218,2043 @@
       ]
     },
     {
-      "lhs": "kt",
+      "axis": 3,
+      "end": "1",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_0",
+      "start": "0"
+    },
+    {
+      "axis": 2,
+      "end": "1",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_0",
+      "start": "0"
+    },
+    {
+      "lhs": "delta_lhs_0",
       "op": "contract",
-      "out": "delta",
-      "rhs": "v_new",
+      "out": "delta_product_0",
+      "rhs": "delta_rhs_0",
       "transpose_rhs": false
+    },
+    {
+      "axis": 3,
+      "end": "2",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_1",
+      "start": "1"
+    },
+    {
+      "axis": 2,
+      "end": "2",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_1",
+      "start": "1"
+    },
+    {
+      "lhs": "delta_lhs_1",
+      "op": "contract",
+      "out": "delta_product_1",
+      "rhs": "delta_rhs_1",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_product_0",
+        "delta_product_1"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_2"
+    },
+    {
+      "axis": 3,
+      "end": "3",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_2",
+      "start": "2"
+    },
+    {
+      "axis": 2,
+      "end": "3",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_2",
+      "start": "2"
+    },
+    {
+      "lhs": "delta_lhs_2",
+      "op": "contract",
+      "out": "delta_product_2",
+      "rhs": "delta_rhs_2",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_2",
+        "delta_product_2"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_3"
+    },
+    {
+      "axis": 3,
+      "end": "4",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_3",
+      "start": "3"
+    },
+    {
+      "axis": 2,
+      "end": "4",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_3",
+      "start": "3"
+    },
+    {
+      "lhs": "delta_lhs_3",
+      "op": "contract",
+      "out": "delta_product_3",
+      "rhs": "delta_rhs_3",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_3",
+        "delta_product_3"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_4"
+    },
+    {
+      "axis": 3,
+      "end": "5",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_4",
+      "start": "4"
+    },
+    {
+      "axis": 2,
+      "end": "5",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_4",
+      "start": "4"
+    },
+    {
+      "lhs": "delta_lhs_4",
+      "op": "contract",
+      "out": "delta_product_4",
+      "rhs": "delta_rhs_4",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_4",
+        "delta_product_4"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_5"
+    },
+    {
+      "axis": 3,
+      "end": "6",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_5",
+      "start": "5"
+    },
+    {
+      "axis": 2,
+      "end": "6",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_5",
+      "start": "5"
+    },
+    {
+      "lhs": "delta_lhs_5",
+      "op": "contract",
+      "out": "delta_product_5",
+      "rhs": "delta_rhs_5",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_5",
+        "delta_product_5"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_6"
+    },
+    {
+      "axis": 3,
+      "end": "7",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_6",
+      "start": "6"
+    },
+    {
+      "axis": 2,
+      "end": "7",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_6",
+      "start": "6"
+    },
+    {
+      "lhs": "delta_lhs_6",
+      "op": "contract",
+      "out": "delta_product_6",
+      "rhs": "delta_rhs_6",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_6",
+        "delta_product_6"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_7"
+    },
+    {
+      "axis": 3,
+      "end": "8",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_7",
+      "start": "7"
+    },
+    {
+      "axis": 2,
+      "end": "8",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_7",
+      "start": "7"
+    },
+    {
+      "lhs": "delta_lhs_7",
+      "op": "contract",
+      "out": "delta_product_7",
+      "rhs": "delta_rhs_7",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_7",
+        "delta_product_7"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_8"
+    },
+    {
+      "axis": 3,
+      "end": "9",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_8",
+      "start": "8"
+    },
+    {
+      "axis": 2,
+      "end": "9",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_8",
+      "start": "8"
+    },
+    {
+      "lhs": "delta_lhs_8",
+      "op": "contract",
+      "out": "delta_product_8",
+      "rhs": "delta_rhs_8",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_8",
+        "delta_product_8"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_9"
+    },
+    {
+      "axis": 3,
+      "end": "10",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_9",
+      "start": "9"
+    },
+    {
+      "axis": 2,
+      "end": "10",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_9",
+      "start": "9"
+    },
+    {
+      "lhs": "delta_lhs_9",
+      "op": "contract",
+      "out": "delta_product_9",
+      "rhs": "delta_rhs_9",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_9",
+        "delta_product_9"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_10"
+    },
+    {
+      "axis": 3,
+      "end": "11",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_10",
+      "start": "10"
+    },
+    {
+      "axis": 2,
+      "end": "11",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_10",
+      "start": "10"
+    },
+    {
+      "lhs": "delta_lhs_10",
+      "op": "contract",
+      "out": "delta_product_10",
+      "rhs": "delta_rhs_10",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_10",
+        "delta_product_10"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_11"
+    },
+    {
+      "axis": 3,
+      "end": "12",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_11",
+      "start": "11"
+    },
+    {
+      "axis": 2,
+      "end": "12",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_11",
+      "start": "11"
+    },
+    {
+      "lhs": "delta_lhs_11",
+      "op": "contract",
+      "out": "delta_product_11",
+      "rhs": "delta_rhs_11",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_11",
+        "delta_product_11"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_12"
+    },
+    {
+      "axis": 3,
+      "end": "13",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_12",
+      "start": "12"
+    },
+    {
+      "axis": 2,
+      "end": "13",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_12",
+      "start": "12"
+    },
+    {
+      "lhs": "delta_lhs_12",
+      "op": "contract",
+      "out": "delta_product_12",
+      "rhs": "delta_rhs_12",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_12",
+        "delta_product_12"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_13"
+    },
+    {
+      "axis": 3,
+      "end": "14",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_13",
+      "start": "13"
+    },
+    {
+      "axis": 2,
+      "end": "14",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_13",
+      "start": "13"
+    },
+    {
+      "lhs": "delta_lhs_13",
+      "op": "contract",
+      "out": "delta_product_13",
+      "rhs": "delta_rhs_13",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_13",
+        "delta_product_13"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_14"
+    },
+    {
+      "axis": 3,
+      "end": "15",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_14",
+      "start": "14"
+    },
+    {
+      "axis": 2,
+      "end": "15",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_14",
+      "start": "14"
+    },
+    {
+      "lhs": "delta_lhs_14",
+      "op": "contract",
+      "out": "delta_product_14",
+      "rhs": "delta_rhs_14",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_14",
+        "delta_product_14"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_15"
+    },
+    {
+      "axis": 3,
+      "end": "16",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_15",
+      "start": "15"
+    },
+    {
+      "axis": 2,
+      "end": "16",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_15",
+      "start": "15"
+    },
+    {
+      "lhs": "delta_lhs_15",
+      "op": "contract",
+      "out": "delta_product_15",
+      "rhs": "delta_rhs_15",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_15",
+        "delta_product_15"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_16"
+    },
+    {
+      "axis": 3,
+      "end": "17",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_16",
+      "start": "16"
+    },
+    {
+      "axis": 2,
+      "end": "17",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_16",
+      "start": "16"
+    },
+    {
+      "lhs": "delta_lhs_16",
+      "op": "contract",
+      "out": "delta_product_16",
+      "rhs": "delta_rhs_16",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_16",
+        "delta_product_16"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_17"
+    },
+    {
+      "axis": 3,
+      "end": "18",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_17",
+      "start": "17"
+    },
+    {
+      "axis": 2,
+      "end": "18",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_17",
+      "start": "17"
+    },
+    {
+      "lhs": "delta_lhs_17",
+      "op": "contract",
+      "out": "delta_product_17",
+      "rhs": "delta_rhs_17",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_17",
+        "delta_product_17"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_18"
+    },
+    {
+      "axis": 3,
+      "end": "19",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_18",
+      "start": "18"
+    },
+    {
+      "axis": 2,
+      "end": "19",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_18",
+      "start": "18"
+    },
+    {
+      "lhs": "delta_lhs_18",
+      "op": "contract",
+      "out": "delta_product_18",
+      "rhs": "delta_rhs_18",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_18",
+        "delta_product_18"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_19"
+    },
+    {
+      "axis": 3,
+      "end": "20",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_19",
+      "start": "19"
+    },
+    {
+      "axis": 2,
+      "end": "20",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_19",
+      "start": "19"
+    },
+    {
+      "lhs": "delta_lhs_19",
+      "op": "contract",
+      "out": "delta_product_19",
+      "rhs": "delta_rhs_19",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_19",
+        "delta_product_19"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_20"
+    },
+    {
+      "axis": 3,
+      "end": "21",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_20",
+      "start": "20"
+    },
+    {
+      "axis": 2,
+      "end": "21",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_20",
+      "start": "20"
+    },
+    {
+      "lhs": "delta_lhs_20",
+      "op": "contract",
+      "out": "delta_product_20",
+      "rhs": "delta_rhs_20",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_20",
+        "delta_product_20"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_21"
+    },
+    {
+      "axis": 3,
+      "end": "22",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_21",
+      "start": "21"
+    },
+    {
+      "axis": 2,
+      "end": "22",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_21",
+      "start": "21"
+    },
+    {
+      "lhs": "delta_lhs_21",
+      "op": "contract",
+      "out": "delta_product_21",
+      "rhs": "delta_rhs_21",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_21",
+        "delta_product_21"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_22"
+    },
+    {
+      "axis": 3,
+      "end": "23",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_22",
+      "start": "22"
+    },
+    {
+      "axis": 2,
+      "end": "23",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_22",
+      "start": "22"
+    },
+    {
+      "lhs": "delta_lhs_22",
+      "op": "contract",
+      "out": "delta_product_22",
+      "rhs": "delta_rhs_22",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_22",
+        "delta_product_22"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_23"
+    },
+    {
+      "axis": 3,
+      "end": "24",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_23",
+      "start": "23"
+    },
+    {
+      "axis": 2,
+      "end": "24",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_23",
+      "start": "23"
+    },
+    {
+      "lhs": "delta_lhs_23",
+      "op": "contract",
+      "out": "delta_product_23",
+      "rhs": "delta_rhs_23",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_23",
+        "delta_product_23"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_24"
+    },
+    {
+      "axis": 3,
+      "end": "25",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_24",
+      "start": "24"
+    },
+    {
+      "axis": 2,
+      "end": "25",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_24",
+      "start": "24"
+    },
+    {
+      "lhs": "delta_lhs_24",
+      "op": "contract",
+      "out": "delta_product_24",
+      "rhs": "delta_rhs_24",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_24",
+        "delta_product_24"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_25"
+    },
+    {
+      "axis": 3,
+      "end": "26",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_25",
+      "start": "25"
+    },
+    {
+      "axis": 2,
+      "end": "26",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_25",
+      "start": "25"
+    },
+    {
+      "lhs": "delta_lhs_25",
+      "op": "contract",
+      "out": "delta_product_25",
+      "rhs": "delta_rhs_25",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_25",
+        "delta_product_25"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_26"
+    },
+    {
+      "axis": 3,
+      "end": "27",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_26",
+      "start": "26"
+    },
+    {
+      "axis": 2,
+      "end": "27",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_26",
+      "start": "26"
+    },
+    {
+      "lhs": "delta_lhs_26",
+      "op": "contract",
+      "out": "delta_product_26",
+      "rhs": "delta_rhs_26",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_26",
+        "delta_product_26"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_27"
+    },
+    {
+      "axis": 3,
+      "end": "28",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_27",
+      "start": "27"
+    },
+    {
+      "axis": 2,
+      "end": "28",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_27",
+      "start": "27"
+    },
+    {
+      "lhs": "delta_lhs_27",
+      "op": "contract",
+      "out": "delta_product_27",
+      "rhs": "delta_rhs_27",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_27",
+        "delta_product_27"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_28"
+    },
+    {
+      "axis": 3,
+      "end": "29",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_28",
+      "start": "28"
+    },
+    {
+      "axis": 2,
+      "end": "29",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_28",
+      "start": "28"
+    },
+    {
+      "lhs": "delta_lhs_28",
+      "op": "contract",
+      "out": "delta_product_28",
+      "rhs": "delta_rhs_28",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_28",
+        "delta_product_28"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_29"
+    },
+    {
+      "axis": 3,
+      "end": "30",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_29",
+      "start": "29"
+    },
+    {
+      "axis": 2,
+      "end": "30",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_29",
+      "start": "29"
+    },
+    {
+      "lhs": "delta_lhs_29",
+      "op": "contract",
+      "out": "delta_product_29",
+      "rhs": "delta_rhs_29",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_29",
+        "delta_product_29"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_30"
+    },
+    {
+      "axis": 3,
+      "end": "31",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_30",
+      "start": "30"
+    },
+    {
+      "axis": 2,
+      "end": "31",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_30",
+      "start": "30"
+    },
+    {
+      "lhs": "delta_lhs_30",
+      "op": "contract",
+      "out": "delta_product_30",
+      "rhs": "delta_rhs_30",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_30",
+        "delta_product_30"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_31"
+    },
+    {
+      "axis": 3,
+      "end": "32",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_31",
+      "start": "31"
+    },
+    {
+      "axis": 2,
+      "end": "32",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_31",
+      "start": "31"
+    },
+    {
+      "lhs": "delta_lhs_31",
+      "op": "contract",
+      "out": "delta_product_31",
+      "rhs": "delta_rhs_31",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_31",
+        "delta_product_31"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_32"
+    },
+    {
+      "axis": 3,
+      "end": "33",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_32",
+      "start": "32"
+    },
+    {
+      "axis": 2,
+      "end": "33",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_32",
+      "start": "32"
+    },
+    {
+      "lhs": "delta_lhs_32",
+      "op": "contract",
+      "out": "delta_product_32",
+      "rhs": "delta_rhs_32",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_32",
+        "delta_product_32"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_33"
+    },
+    {
+      "axis": 3,
+      "end": "34",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_33",
+      "start": "33"
+    },
+    {
+      "axis": 2,
+      "end": "34",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_33",
+      "start": "33"
+    },
+    {
+      "lhs": "delta_lhs_33",
+      "op": "contract",
+      "out": "delta_product_33",
+      "rhs": "delta_rhs_33",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_33",
+        "delta_product_33"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_34"
+    },
+    {
+      "axis": 3,
+      "end": "35",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_34",
+      "start": "34"
+    },
+    {
+      "axis": 2,
+      "end": "35",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_34",
+      "start": "34"
+    },
+    {
+      "lhs": "delta_lhs_34",
+      "op": "contract",
+      "out": "delta_product_34",
+      "rhs": "delta_rhs_34",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_34",
+        "delta_product_34"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_35"
+    },
+    {
+      "axis": 3,
+      "end": "36",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_35",
+      "start": "35"
+    },
+    {
+      "axis": 2,
+      "end": "36",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_35",
+      "start": "35"
+    },
+    {
+      "lhs": "delta_lhs_35",
+      "op": "contract",
+      "out": "delta_product_35",
+      "rhs": "delta_rhs_35",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_35",
+        "delta_product_35"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_36"
+    },
+    {
+      "axis": 3,
+      "end": "37",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_36",
+      "start": "36"
+    },
+    {
+      "axis": 2,
+      "end": "37",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_36",
+      "start": "36"
+    },
+    {
+      "lhs": "delta_lhs_36",
+      "op": "contract",
+      "out": "delta_product_36",
+      "rhs": "delta_rhs_36",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_36",
+        "delta_product_36"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_37"
+    },
+    {
+      "axis": 3,
+      "end": "38",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_37",
+      "start": "37"
+    },
+    {
+      "axis": 2,
+      "end": "38",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_37",
+      "start": "37"
+    },
+    {
+      "lhs": "delta_lhs_37",
+      "op": "contract",
+      "out": "delta_product_37",
+      "rhs": "delta_rhs_37",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_37",
+        "delta_product_37"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_38"
+    },
+    {
+      "axis": 3,
+      "end": "39",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_38",
+      "start": "38"
+    },
+    {
+      "axis": 2,
+      "end": "39",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_38",
+      "start": "38"
+    },
+    {
+      "lhs": "delta_lhs_38",
+      "op": "contract",
+      "out": "delta_product_38",
+      "rhs": "delta_rhs_38",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_38",
+        "delta_product_38"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_39"
+    },
+    {
+      "axis": 3,
+      "end": "40",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_39",
+      "start": "39"
+    },
+    {
+      "axis": 2,
+      "end": "40",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_39",
+      "start": "39"
+    },
+    {
+      "lhs": "delta_lhs_39",
+      "op": "contract",
+      "out": "delta_product_39",
+      "rhs": "delta_rhs_39",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_39",
+        "delta_product_39"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_40"
+    },
+    {
+      "axis": 3,
+      "end": "41",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_40",
+      "start": "40"
+    },
+    {
+      "axis": 2,
+      "end": "41",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_40",
+      "start": "40"
+    },
+    {
+      "lhs": "delta_lhs_40",
+      "op": "contract",
+      "out": "delta_product_40",
+      "rhs": "delta_rhs_40",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_40",
+        "delta_product_40"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_41"
+    },
+    {
+      "axis": 3,
+      "end": "42",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_41",
+      "start": "41"
+    },
+    {
+      "axis": 2,
+      "end": "42",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_41",
+      "start": "41"
+    },
+    {
+      "lhs": "delta_lhs_41",
+      "op": "contract",
+      "out": "delta_product_41",
+      "rhs": "delta_rhs_41",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_41",
+        "delta_product_41"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_42"
+    },
+    {
+      "axis": 3,
+      "end": "43",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_42",
+      "start": "42"
+    },
+    {
+      "axis": 2,
+      "end": "43",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_42",
+      "start": "42"
+    },
+    {
+      "lhs": "delta_lhs_42",
+      "op": "contract",
+      "out": "delta_product_42",
+      "rhs": "delta_rhs_42",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_42",
+        "delta_product_42"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_43"
+    },
+    {
+      "axis": 3,
+      "end": "44",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_43",
+      "start": "43"
+    },
+    {
+      "axis": 2,
+      "end": "44",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_43",
+      "start": "43"
+    },
+    {
+      "lhs": "delta_lhs_43",
+      "op": "contract",
+      "out": "delta_product_43",
+      "rhs": "delta_rhs_43",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_43",
+        "delta_product_43"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_44"
+    },
+    {
+      "axis": 3,
+      "end": "45",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_44",
+      "start": "44"
+    },
+    {
+      "axis": 2,
+      "end": "45",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_44",
+      "start": "44"
+    },
+    {
+      "lhs": "delta_lhs_44",
+      "op": "contract",
+      "out": "delta_product_44",
+      "rhs": "delta_rhs_44",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_44",
+        "delta_product_44"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_45"
+    },
+    {
+      "axis": 3,
+      "end": "46",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_45",
+      "start": "45"
+    },
+    {
+      "axis": 2,
+      "end": "46",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_45",
+      "start": "45"
+    },
+    {
+      "lhs": "delta_lhs_45",
+      "op": "contract",
+      "out": "delta_product_45",
+      "rhs": "delta_rhs_45",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_45",
+        "delta_product_45"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_46"
+    },
+    {
+      "axis": 3,
+      "end": "47",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_46",
+      "start": "46"
+    },
+    {
+      "axis": 2,
+      "end": "47",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_46",
+      "start": "46"
+    },
+    {
+      "lhs": "delta_lhs_46",
+      "op": "contract",
+      "out": "delta_product_46",
+      "rhs": "delta_rhs_46",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_46",
+        "delta_product_46"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_47"
+    },
+    {
+      "axis": 3,
+      "end": "48",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_47",
+      "start": "47"
+    },
+    {
+      "axis": 2,
+      "end": "48",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_47",
+      "start": "47"
+    },
+    {
+      "lhs": "delta_lhs_47",
+      "op": "contract",
+      "out": "delta_product_47",
+      "rhs": "delta_rhs_47",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_47",
+        "delta_product_47"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_48"
+    },
+    {
+      "axis": 3,
+      "end": "49",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_48",
+      "start": "48"
+    },
+    {
+      "axis": 2,
+      "end": "49",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_48",
+      "start": "48"
+    },
+    {
+      "lhs": "delta_lhs_48",
+      "op": "contract",
+      "out": "delta_product_48",
+      "rhs": "delta_rhs_48",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_48",
+        "delta_product_48"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_49"
+    },
+    {
+      "axis": 3,
+      "end": "50",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_49",
+      "start": "49"
+    },
+    {
+      "axis": 2,
+      "end": "50",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_49",
+      "start": "49"
+    },
+    {
+      "lhs": "delta_lhs_49",
+      "op": "contract",
+      "out": "delta_product_49",
+      "rhs": "delta_rhs_49",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_49",
+        "delta_product_49"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_50"
+    },
+    {
+      "axis": 3,
+      "end": "51",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_50",
+      "start": "50"
+    },
+    {
+      "axis": 2,
+      "end": "51",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_50",
+      "start": "50"
+    },
+    {
+      "lhs": "delta_lhs_50",
+      "op": "contract",
+      "out": "delta_product_50",
+      "rhs": "delta_rhs_50",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_50",
+        "delta_product_50"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_51"
+    },
+    {
+      "axis": 3,
+      "end": "52",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_51",
+      "start": "51"
+    },
+    {
+      "axis": 2,
+      "end": "52",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_51",
+      "start": "51"
+    },
+    {
+      "lhs": "delta_lhs_51",
+      "op": "contract",
+      "out": "delta_product_51",
+      "rhs": "delta_rhs_51",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_51",
+        "delta_product_51"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_52"
+    },
+    {
+      "axis": 3,
+      "end": "53",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_52",
+      "start": "52"
+    },
+    {
+      "axis": 2,
+      "end": "53",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_52",
+      "start": "52"
+    },
+    {
+      "lhs": "delta_lhs_52",
+      "op": "contract",
+      "out": "delta_product_52",
+      "rhs": "delta_rhs_52",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_52",
+        "delta_product_52"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_53"
+    },
+    {
+      "axis": 3,
+      "end": "54",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_53",
+      "start": "53"
+    },
+    {
+      "axis": 2,
+      "end": "54",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_53",
+      "start": "53"
+    },
+    {
+      "lhs": "delta_lhs_53",
+      "op": "contract",
+      "out": "delta_product_53",
+      "rhs": "delta_rhs_53",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_53",
+        "delta_product_53"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_54"
+    },
+    {
+      "axis": 3,
+      "end": "55",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_54",
+      "start": "54"
+    },
+    {
+      "axis": 2,
+      "end": "55",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_54",
+      "start": "54"
+    },
+    {
+      "lhs": "delta_lhs_54",
+      "op": "contract",
+      "out": "delta_product_54",
+      "rhs": "delta_rhs_54",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_54",
+        "delta_product_54"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_55"
+    },
+    {
+      "axis": 3,
+      "end": "56",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_55",
+      "start": "55"
+    },
+    {
+      "axis": 2,
+      "end": "56",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_55",
+      "start": "55"
+    },
+    {
+      "lhs": "delta_lhs_55",
+      "op": "contract",
+      "out": "delta_product_55",
+      "rhs": "delta_rhs_55",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_55",
+        "delta_product_55"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_56"
+    },
+    {
+      "axis": 3,
+      "end": "57",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_56",
+      "start": "56"
+    },
+    {
+      "axis": 2,
+      "end": "57",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_56",
+      "start": "56"
+    },
+    {
+      "lhs": "delta_lhs_56",
+      "op": "contract",
+      "out": "delta_product_56",
+      "rhs": "delta_rhs_56",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_56",
+        "delta_product_56"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_57"
+    },
+    {
+      "axis": 3,
+      "end": "58",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_57",
+      "start": "57"
+    },
+    {
+      "axis": 2,
+      "end": "58",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_57",
+      "start": "57"
+    },
+    {
+      "lhs": "delta_lhs_57",
+      "op": "contract",
+      "out": "delta_product_57",
+      "rhs": "delta_rhs_57",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_57",
+        "delta_product_57"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_58"
+    },
+    {
+      "axis": 3,
+      "end": "59",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_58",
+      "start": "58"
+    },
+    {
+      "axis": 2,
+      "end": "59",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_58",
+      "start": "58"
+    },
+    {
+      "lhs": "delta_lhs_58",
+      "op": "contract",
+      "out": "delta_product_58",
+      "rhs": "delta_rhs_58",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_58",
+        "delta_product_58"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_59"
+    },
+    {
+      "axis": 3,
+      "end": "60",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_59",
+      "start": "59"
+    },
+    {
+      "axis": 2,
+      "end": "60",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_59",
+      "start": "59"
+    },
+    {
+      "lhs": "delta_lhs_59",
+      "op": "contract",
+      "out": "delta_product_59",
+      "rhs": "delta_rhs_59",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_59",
+        "delta_product_59"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_60"
+    },
+    {
+      "axis": 3,
+      "end": "61",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_60",
+      "start": "60"
+    },
+    {
+      "axis": 2,
+      "end": "61",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_60",
+      "start": "60"
+    },
+    {
+      "lhs": "delta_lhs_60",
+      "op": "contract",
+      "out": "delta_product_60",
+      "rhs": "delta_rhs_60",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_60",
+        "delta_product_60"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_61"
+    },
+    {
+      "axis": 3,
+      "end": "62",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_61",
+      "start": "61"
+    },
+    {
+      "axis": 2,
+      "end": "62",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_61",
+      "start": "61"
+    },
+    {
+      "lhs": "delta_lhs_61",
+      "op": "contract",
+      "out": "delta_product_61",
+      "rhs": "delta_rhs_61",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_61",
+        "delta_product_61"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_62"
+    },
+    {
+      "axis": 3,
+      "end": "63",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_62",
+      "start": "62"
+    },
+    {
+      "axis": 2,
+      "end": "63",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_62",
+      "start": "62"
+    },
+    {
+      "lhs": "delta_lhs_62",
+      "op": "contract",
+      "out": "delta_product_62",
+      "rhs": "delta_rhs_62",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_62",
+        "delta_product_62"
+      ],
+      "op": "pointwise",
+      "out": "delta_sum_63"
+    },
+    {
+      "axis": 3,
+      "end": "64",
+      "input": "kt",
+      "op": "slice",
+      "out": "delta_lhs_63",
+      "start": "63"
+    },
+    {
+      "axis": 2,
+      "end": "64",
+      "input": "v_new",
+      "op": "slice",
+      "out": "delta_rhs_63",
+      "start": "63"
+    },
+    {
+      "lhs": "delta_lhs_63",
+      "op": "contract",
+      "out": "delta_product_63",
+      "rhs": "delta_rhs_63",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "delta_sum_63",
+        "delta_product_63"
+      ],
+      "op": "pointwise",
+      "out": "delta"
     },
     {
       "const_f64": 0.0,
@@ -234,13 +2276,23 @@
       "out": "sum"
     },
     {
+      "input": "sum",
+      "op": "reshape",
+      "out": "sum_flat",
+      "shape": [
+        "seqs",
+        "32",
+        "16384"
+      ]
+    },
+    {
       "base": "matrix",
       "indices": "slot_ids",
       "mode": "write",
       "null_index": 0,
       "op": "scatter",
       "out": "matrix",
-      "values": "sum"
+      "values": "sum_flat"
     }
   ]
 }

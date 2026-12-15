@@ -555,9 +555,9 @@
       "variant": "prefill",
       "symbol": "vk_gdn_wy_gram",
       "cubin": "vk_gdn_wy_gram.cubin",
-      "cubin_sha256": "d832c9c9cad6b414683453f20df1bf255c914687b552ebb5f6ae7a8111b47e06",
+      "cubin_sha256": "1556bed324327dd8c7594cb1e0d4571087f3307a8dd7b24ed7c6b44e30f9a2c0",
       "vkcert": "vk_gdn_wy_gram.cubin.vkcert.json",
-      "vkcert_sha256": "4ebc2ecc32ee5826054ac0c6b83f90d65350975aa848f0e222b1258b119a2191",
+      "vkcert_sha256": "7397ccdee48638f57cce2bfe4c3b2a19aac528f3f7ce2ae23e57b06f8bec355f",
       "candidate": "vk_gdn_wy_gram.candidate.json",
       "params": [
         "q_chunk",
@@ -568,15 +568,15 @@
       ],
       "grid": [
         "32*chunks",
-        "64",
+        "1",
         "1"
       ],
       "block": [
-        64,
+        256,
         1,
         1
       ],
-      "regs": 24,
+      "regs": 128,
       "spills": 0
     },
     {
@@ -584,9 +584,9 @@
       "variant": "prefill",
       "symbol": "vk_gdn_wy_out",
       "cubin": "vk_gdn_wy_out.cubin",
-      "cubin_sha256": "8b054c9b5b7c85b92fb23da8ecd32b45e0cad9828109d6ec3de68e356f1562c8",
+      "cubin_sha256": "7bbf5e5caf3b7bad3a3e2afbb20b1588eba833dfe6c519a017de10712c76831f",
       "vkcert": "vk_gdn_wy_out.cubin.vkcert.json",
-      "vkcert_sha256": "74e803575fba6d29d1e8b810de2331e08b54d070a249063ab7a1964874f9466e",
+      "vkcert_sha256": "1b6ff8f420a8892dd8e860df42639539adf531eb7804107821914cf2d8ff9413",
       "candidate": "vk_gdn_wy_out.candidate.json",
       "params": [
         "q_scaled",
@@ -602,14 +602,14 @@
       "grid": [
         "seqs",
         "32",
-        "64"
+        "2"
       ],
       "block": [
-        128,
+        256,
         1,
         1
       ],
-      "regs": 22,
+      "regs": 128,
       "spills": 0
     },
     {
@@ -719,9 +719,9 @@
       "variant": "prefill",
       "symbol": "vk_gdn_wy_state_update",
       "cubin": "vk_gdn_wy_state_update.cubin",
-      "cubin_sha256": "e85de74410c3a1b2beb854acf27e2a59f3b7be54d8977e09aabb78db02d00a54",
+      "cubin_sha256": "4e98a1329d6bd36521d67a0e608c612b89081d377a640dbf8ff3f51bf741dd2a",
       "vkcert": "vk_gdn_wy_state_update.cubin.vkcert.json",
-      "vkcert_sha256": "47f33f58a06bcdcac3a4968323198ff1b5a72909d82230d61e29b20bb46b8253",
+      "vkcert_sha256": "551e3c72a042cdbb7070089e5b6ef5b95c63556ebe6480ce3454f28f7c138dcd",
       "candidate": "vk_gdn_wy_state_update.candidate.json",
       "params": [
         "k_scaled",
@@ -736,14 +736,14 @@
       "grid": [
         "seqs",
         "32",
-        "128"
+        "4"
       ],
       "block": [
-        128,
+        256,
         1,
         1
       ],
-      "regs": 22,
+      "regs": 64,
       "spills": 0
     },
     {
@@ -751,9 +751,9 @@
       "variant": "prefill",
       "symbol": "vk_gdn_wy_transform",
       "cubin": "vk_gdn_wy_transform.cubin",
-      "cubin_sha256": "1e2d70519688ef4e52c97466c652dcc0be5a531c926474b09df1aae7ee6858a7",
+      "cubin_sha256": "18ecb704d59d1c273eb0b3e27e81951013a968515c2dbd7f0edf144b8bf1b0b8",
       "vkcert": "vk_gdn_wy_transform.cubin.vkcert.json",
-      "vkcert_sha256": "1f774540299a2e0ba69165349000425e0c44bdfec9454191bcdb179d4318cb1b",
+      "vkcert_sha256": "38733a2ab91c41a112f7ddfc1d2c801f794dca4c505c0a1915cf72ccca944d15",
       "candidate": "vk_gdn_wy_transform.candidate.json",
       "params": [
         "inverse",
@@ -765,15 +765,15 @@
       ],
       "grid": [
         "32*chunks",
-        "64",
+        "2",
         "1"
       ],
       "block": [
-        128,
+        256,
         1,
         1
       ],
-      "regs": 22,
+      "regs": 80,
       "spills": 0
     },
     {
@@ -1045,9 +1045,9 @@
       "variant": "prefill",
       "symbol": "vk_gdn_wy_vnew",
       "cubin": "vk_gdn_wy_vnew.cubin",
-      "cubin_sha256": "326bfaec426d89f9b72b1ef07a2736a6ca33a17770c1b9139ef3132e480f1d06",
+      "cubin_sha256": "f3b5ca3ffd80726fe981af2c2415c3e3d346cb65339eb5e7e7581f1277b046bb",
       "vkcert": "vk_gdn_wy_vnew.cubin.vkcert.json",
-      "vkcert_sha256": "9fab4e8b77b64db2d0ec9f4cddea31de0421fdfd84d8361603db53c27617b90d",
+      "vkcert_sha256": "031e4bb32aa3b54580a4d0e04c9bb0ce39c8576dba5e4a683d27a9ce5e9abc95",
       "candidate": "vk_gdn_wy_vnew.candidate.json",
       "params": [
         "w",
@@ -1062,14 +1062,14 @@
       "grid": [
         "seqs",
         "32",
-        "64"
+        "2"
       ],
       "block": [
-        128,
+        256,
         1,
         1
       ],
-      "regs": 20,
+      "regs": 96,
       "spills": 0
     },
     {

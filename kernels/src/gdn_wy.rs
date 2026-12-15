@@ -472,39 +472,161 @@ fn scale_tril() -> Kernel {
     s.finish(k, "prefill", ["32*chunks", "64", "1"], 64)
 }
 
+// The functional lifter sees ordered rank-one updates in the tiled loops.
+// Expose those same K slices in the exact-algebraic DAG. For the interleaved
+// inverse, each 32-column half can instead be certified as one contraction.
+// Neither representation introduces partial sums into the PTX FMA chain.
+fn tiled_contract(
+    s: &mut OpSpec,
+    out: &str,
+    lhs: &str,
+    rhs: &str,
+    depth: u32,
+    width: u32,
+    transpose_rhs: bool,
+) {
+    let mut sum = String::new();
+    for start in (0..depth).step_by(width as usize) {
+        let end = start + width;
+        let a = format!("{out}_lhs_{start}");
+        let b = format!("{out}_rhs_{start}");
+        let product = format!("{out}_product_{start}");
+        s.math.extend([
+            slice(&a, lhs, 3, start, end),
+            slice(&b, rhs, if transpose_rhs { 3 } else { 2 }, start, end),
+            json!({"op":"contract", "out":product,"lhs":a,"rhs":b,"transpose_rhs":transpose_rhs}),
+        ]);
+        if start == 0 {
+            sum = product;
+        } else {
+            let dst = if end == depth {
+                out.to_owned()
+            } else {
+                format!("{out}_sum_{end}")
+            };
+            s.math.push(pw(&dst, "add", &[&sum, &product]));
+            sum = dst;
+        }
+    }
+}
+
+const THREADS: u32 = 256;
+type Fragment = [RegF32; 4];
+type Tile = [Fragment; 4];
+
+fn zero_tile(k: &mut KernelBuilder) -> Tile {
+    std::array::from_fn(|_| std::array::from_fn(|_| k.const_f32(0.)))
+}
+
+fn outer(k: &mut KernelBuilder, acc: Tile, a: Fragment, b: Fragment) {
+    for (row, x) in acc.into_iter().zip(a) {
+        for (sum, y) in row.into_iter().zip(b) {
+            k.fma_f32_into(sum, x, y, sum);
+        }
+    }
+}
+
+// Stage 256 vectors as four scalar planes. Each warp writes adjacent words
+// in each plane, and a consumer can read one component without a bank stride.
+fn panel(k: &mut KernelBuilder, name: &str) -> Reg32 {
+    let region = k.declare_shared(name, SmemAlign::B16, "f32", 4, 4 * THREADS);
+    k.smem_base(&region)
+}
+
+fn stage(k: &mut KernelBuilder, dst: Reg32, tid: Reg32, values: Fragment) {
+    let base = k.mad_lo_u32_imm(tid, 4, dst);
+    for (i, val) in values.into_iter().enumerate() {
+        let addr = k.add_u32_imm(base, i as u32 * THREADS * 4);
+        k.st_shared_f32(addr, val);
+    }
+}
+
+fn fragment(k: &mut KernelBuilder, base: Reg32, offset: u32, stride: u32) -> Fragment {
+    std::array::from_fn(|i| {
+        let p = k.add_u32_imm(base, (offset + i as u32 * stride) * 4);
+        k.ld_shared_f32(p)
+    })
+}
+
+fn store_tile(k: &mut KernelBuilder, dst: Reg64, stride: i32, acc: Tile) {
+    for (i, row) in acc.into_iter().enumerate() {
+        k.st_global_v4_f32(dst, i as i32 * stride, row);
+    }
+}
+
 fn gram() -> Kernel {
     let (mut s, mut k) = OpSpec::new("gdn_wy_gram");
     let [q, key] = ["q_chunk", "k_chunk"].map(|name| input(&mut s, &mut k, name, &VECTORS, 1.01));
-    let [kk, qk] = ["kk", "qk"].map(|name| output(&mut s, &mut k, name, &GRAM));
+    // Flatten only the two innermost axes of tiled outputs so the coverage
+    // proof can invert the four constant-offset vector stores per thread.
+    let [kk, qk] = ["kk", "qk"].map(|name| output(&mut s, &mut k, name, &["chunks", "32", "4096"]));
     s.dim(&mut k, "chunks", 1, CHUNKS);
     let bh = k.ctaid_x();
-    let t = k.ctaid_y();
-    let j = k.tid_x();
-    let i = k.mad_lo_u32_imm(bh, 64, t);
-    let z = k.mad_lo_u32_imm(bh, 64, j);
-    let row = k.global_addr_1d(key, i, 512);
-    let query = k.global_addr_1d(q, i, 512);
-    let col = k.global_addr_1d(key, z, 512);
-    let x = k.const_f32(0.);
-    let y = k.const_f32(0.);
-    let start = k.const_u32(0);
-    let end = k.const_u32(128);
-    k.while_lt_u32_step(start, end, 1, |k, p| {
-        let a = load_f32(k, row, p);
-        let b = load_f32(k, query, p);
-        let c = load_f32(k, col, p);
-        k.fma_f32_into(x, a, c, x);
-        k.fma_f32_into(y, b, c, y);
+    let tid = k.tid_x();
+    let row = k.shr_u32_imm(tid, 4);
+    let col = k.and_b32_imm(tid, 15);
+    // Use two 16-deep panels per barrier. A lane pair fetches one 32-byte
+    // sector. For logical row 4*r+j and vector v the writer is
+    // 64*j + 32*(v/2) + 2*r + v%2. Both operands can then broadcast their
+    // four consecutive rows with no shared bank conflicts.
+    let groups = k.mul_lo_u32_imm(tid, 4);
+    let pair = k.and_b32_imm(groups, 127);
+    let r = k.shr_u32_imm(pair, 3);
+    let j = k.shr_u32_imm(groups, 8);
+    let r = k.mad_lo_u32_imm(r, 4, j);
+    let v = k.shr_u32_imm(groups, 7);
+    let high = k.and_b32_imm(v, 1);
+    let low = k.and_b32_imm(groups, 7);
+    let offset = k.mad_lo_u32_imm(high, 8, low);
+    let src = k.mad_lo_u32_imm(bh, 64, r);
+    let [kp, qp] = [key, q].map(|p| k.global_addr_2d(p, src, 512, offset, 4));
+    let panels = ["lo", "hi"].map(|name| {
+        let ks = panel(&mut k, &format!("keys_{name}"));
+        let qs = panel(&mut k, &format!("queries_{name}"));
+        let kr = k.mad_lo_u32_imm(row, 8, ks);
+        let qr = k.mad_lo_u32_imm(row, 8, qs);
+        let kc = k.mad_lo_u32_imm(col, 8, ks);
+        (ks, qs, kr, qr, kc)
     });
-    let dst = k.mad_lo_u32_imm(i, 64, j);
-    store_f32(&mut k, kk, dst, x);
-    store_f32(&mut k, qk, dst, y);
-    for (out, lhs) in [("kk", "k_chunk"), ("qk", "q_chunk")] {
-        s.math.push(
-            json!({"op":"contract","lhs":lhs,"rhs":"k_chunk","transpose_rhs":true,"out":out}),
-        );
+    let x = zero_tile(&mut k);
+    let y = zero_tile(&mut k);
+    let start = k.const_u32(0);
+    let end = k.const_u32(4);
+    k.while_lt_u32_step(start, end, 1, |k, p| {
+        let kp = k.global_addr_1d(kp, p, 128);
+        let qp = k.global_addr_1d(qp, p, 128);
+        for (i, (ks, qs, ..)) in panels.into_iter().enumerate() {
+            let offset = i as i32 * 64;
+            let keys = k.ld_global_v4_f32(kp, offset);
+            let queries = k.ld_global_v4_f32(qp, offset);
+            stage(k, ks, tid, keys);
+            stage(k, qs, tid, queries);
+        }
+        k.bar_sync();
+        for (_, _, kr, qr, kc) in panels {
+            for i in 0..16 {
+                let off = i / 8 * 32 + i / 4 % 2 + (i % 4) * THREADS;
+                let a = fragment(k, kr, off, 64);
+                let b = fragment(k, qr, off, 64);
+                let c = fragment(k, kc, off, 64);
+                outer(k, x, a, c);
+                outer(k, y, b, c);
+            }
+        }
+        k.bar_sync();
+    });
+    let dst = k.mad_lo_u32_imm(bh, 16, row);
+    for (out, acc) in [(kk, x), (qk, y)] {
+        let p = k.global_addr_2d(out, dst, 1024, col, 16);
+        store_tile(&mut k, p, 256, acc);
     }
-    s.finish(k, "prefill", ["32*chunks", "64", "1"], 64)
+    for (out, lhs) in [("kk", "k_chunk"), ("qk", "q_chunk")] {
+        let product = format!("{out}_tile");
+        tiled_contract(&mut s, &product, lhs, "k_chunk", 128, 1, true);
+        s.math
+            .push(reshape(out, &product, &["chunks", "32", "4096"]));
+    }
+    s.finish(k, "prefill", ["32*chunks", "1", "1"], THREADS)
 }
 
 fn transform() -> Kernel {
@@ -518,45 +640,208 @@ fn transform() -> Kernel {
     );
     let wr = input(&mut s, &mut k, "w_raw", &VECTORS, 1.01);
     let ur = input(&mut s, &mut k, "u_raw", &VECTORS, 65536.);
-    let [w, u] = ["w", "u"].map(|name| output(&mut s, &mut k, name, &VECTORS));
+    let [w, u] = ["w", "u"].map(|name| output(&mut s, &mut k, name, &["chunks", "32", "8192"]));
     s.dim(&mut k, "chunks", 1, CHUNKS);
     let bh = k.ctaid_x();
-    let t = k.ctaid_y();
-    let j = k.tid_x();
-    let row = k.and_b32_imm(t, 31);
-    let bottom = k.shr_u32_imm(t, 5);
-    let ptr = k.global_addr_2d(inv, bh, 16384, row, 512);
-    let ptr = k.global_addr_1d(ptr, bottom, 8);
-    let w0 = k.global_addr_2d(wr, bh, 32768, j, 4);
-    let u0 = k.global_addr_2d(ur, bh, 32768, j, 4);
-    let x = k.const_f32(0.);
-    let y = k.const_f32(0.);
-    let start = k.const_u32(0);
-    let end = k.const_u32(64);
-    k.while_lt_u32_step(start, end, 1, |k, p| {
-        let col = k.and_b32_imm(p, 31);
-        let side = k.shr_u32_imm(p, 5);
-        let a = k.global_addr_2d(ptr, col, 16, side, 4);
-        let m = k.ld_global_f32(a);
-        let b = k.global_addr_1d(w0, p, 512);
-        let c = k.global_addr_1d(u0, p, 512);
-        let w = k.ld_global_f32(b);
-        let u = k.ld_global_f32(c);
-        k.fma_f32_into(x, m, w, x);
-        k.fma_f32_into(y, m, u, y);
+    let half = k.ctaid_y();
+    let tid = k.tid_x();
+    let row = k.shr_u32_imm(tid, 4);
+    let col = k.and_b32_imm(tid, 15);
+    // Each inverse vector holds the same entry of all four 32x32 quadrants.
+    // Store them in separate planes and consume both row halves in parallel.
+    let inv = k.global_addr_1d(inv, bh, 16384);
+    let inv = panel_ptr(&mut k, inv, tid, 32, 128);
+    let ts = std::array::from_fn::<_, 4, _>(|i| {
+        let smem = panel(&mut k, &format!("quadrants_{i}"));
+        let quad = k.ld_global_v4_f32(inv, i as i32 * 128);
+        stage(&mut k, smem, tid, quad);
+        k.mad_lo_u32_imm(row, 32, smem)
     });
-    let i = k.mad_lo_u32_imm(bh, 64, t);
-    let dst = k.mad_lo_u32_imm(i, 128, j);
-    store_f32(&mut k, w, dst, x);
-    store_f32(&mut k, u, dst, y);
+    let [ws, us] = ["weights", "values"].map(|name| panel(&mut k, name));
+    let [wp, up] = [wr, ur].map(|p| {
+        let src = k.global_addr_2d(p, bh, 32768, half, 256);
+        panel_ptr(&mut k, src, tid, 64, 128)
+    });
+    let [wc, uc] = [ws, us].map(|p| k.mad_lo_u32_imm(col, 4, p));
+    let x = zero_tile(&mut k);
+    let y = zero_tile(&mut k);
+    for p in 0..4 {
+        let w = k.ld_global_v4_f32(wp, p * 8192);
+        let u = k.ld_global_v4_f32(up, p * 8192);
+        stage(&mut k, ws, tid, w);
+        stage(&mut k, us, tid, u);
+        k.bar_sync();
+        for i in 0..16 {
+            let t = ts[(p as usize % 2) * 2 + i / 8];
+            let off = (p as u32 / 2 * THREADS + i as u32 % 8) * 4;
+            let a = [0, 128, 2 * THREADS, 2 * THREADS + 128].map(|delta| {
+                let ptr = k.add_u32_imm(t, off + 4 * delta);
+                k.ld_shared_f32(ptr)
+            });
+            let w = fragment(&mut k, wc, i as u32 * 16, THREADS);
+            let u = fragment(&mut k, uc, i as u32 * 16, THREADS);
+            outer(&mut k, x, a, w);
+            outer(&mut k, y, a, u);
+        }
+        if p != 3 {
+            k.bar_sync();
+        }
+    }
+    let row = k.mad_lo_u32_imm(bh, 64, row);
+    let col = k.mad_lo_u32_imm(half, 16, col);
+    for (out, acc) in [(w, x), (u, y)] {
+        let dst = k.global_addr_2d(out, row, 512, col, 16);
+        store_tile(&mut k, dst, 16 * 512, acc);
+    }
     s.math = vec![
         reshape("quad", "inverse", &["32*chunks", "32", "32", "2", "2"]),
         json!({"op":"transpose","input":"quad","out":"blocks","perm":[0,3,1,4,2]}),
         reshape("t", "blocks", &GRAM),
-        contract("w", "t", "w_raw"),
-        contract("u", "t", "u_raw"),
     ];
-    s.finish(k, "prefill", ["32*chunks", "64", "1"], 128)
+    tiled_contract(&mut s, "wt", "t", "w_raw", 64, 32, false);
+    s.math.push(reshape("w", "wt", &["chunks", "32", "8192"]));
+    tiled_contract(&mut s, "ut", "t", "u_raw", 64, 32, false);
+    s.math.push(reshape("u", "ut", &["chunks", "32", "8192"]));
+    s.finish(k, "prefill", ["32*chunks", "2", "1"], THREADS)
+}
+
+// Split a vector's first scalar offset into coordinates in a row-major panel.
+// Keep the indexing relative to tid.x so that each shared plane has one writer.
+fn panel_ptr(k: &mut KernelBuilder, src: Reg64, tid: Reg32, width: u32, pitch: u32) -> Reg64 {
+    let scalar = k.mul_lo_u32_imm(tid, 4);
+    let r = k.shr_u32_imm(scalar, width.ilog2());
+    let c = k.and_b32_imm(scalar, width - 1);
+    k.global_addr_2d(src, r, pitch * 4, c, 4)
+}
+
+// A 64 x 64 output tile per CTA. Threads cover rows r, r+16, r+32, r+48
+// and four adjacent columns; each half warp writes a contiguous 256 bytes.
+struct Projection {
+    tid: Reg32,
+    row: Reg32,
+    col: Reg32,
+    panels: [(Reg32, Reg32); 2],
+}
+
+impl Projection {
+    fn new(k: &mut KernelBuilder) -> Self {
+        let tid = k.tid_x();
+        Self {
+            tid,
+            row: k.shr_u32_imm(tid, 4),
+            col: k.and_b32_imm(tid, 15),
+            panels: ["lo", "hi"].map(|n| {
+                (
+                    panel(k, &format!("left_{n}")),
+                    panel(k, &format!("right_{n}")),
+                )
+            }),
+        }
+    }
+
+    fn contract(&self, k: &mut KernelBuilder, lhs: Reg64, rhs: Reg64, depth: u32, acc: Tile) {
+        let a = panel_ptr(k, lhs, self.tid, 16, depth);
+        let b = panel_ptr(k, rhs, self.tid, 64, 128);
+        let readers = self.panels.map(|(left, right)| {
+            let ar = k.mad_lo_u32_imm(self.row, 16, left);
+            let bc = k.mad_lo_u32_imm(self.col, 4, right);
+            (ar, bc)
+        });
+        let start = k.const_u32(0);
+        let end = k.const_u32(depth / 32);
+        k.while_lt_u32_step(start, end, 1, |k, p| {
+            let a = k.global_addr_1d(a, p, 128);
+            let b = k.global_addr_1d(b, p, 16384);
+            for (i, (left, right)) in self.panels.into_iter().enumerate() {
+                let slice = i as i32;
+                let x = k.ld_global_v4_f32(a, slice * 64);
+                let y = k.ld_global_v4_f32(b, slice * 8192);
+                stage(k, left, self.tid, x);
+                stage(k, right, self.tid, y);
+            }
+            k.bar_sync();
+            for (ar, bc) in readers {
+                for i in 0..16 {
+                    let x = fragment(k, ar, i / 4 + (i % 4) * THREADS, 64);
+                    let y = fragment(k, bc, i * 16, THREADS);
+                    outer(k, acc, x, y);
+                }
+            }
+            k.bar_sync();
+        });
+    }
+}
+
+// State update maps a 32 x 128 strip in four coalesced eight-row bands.
+// The state is flat per head so the scatter has a direct (CTA, thread) inverse.
+fn update_state(
+    k: &mut KernelBuilder,
+    [x, y, v, state]: [Reg64; 4],
+    bh: Reg32,
+    sh: Reg32,
+    clear: Reg32,
+    strip: Reg32,
+) {
+    let tid = k.tid_x();
+    let row = k.shr_u32_imm(tid, 5);
+    let col = k.and_b32_imm(tid, 31);
+    let entry = k.global_addr_2d(state, strip, 16384, tid, 16);
+    let prior = zero_tile(k);
+    let carry = k.setp_eq_u32_imm(clear, 0);
+    k.if_then(carry, |k| {
+        let d = load_f32(k, y, bh);
+        for (i, r) in prior.into_iter().enumerate() {
+            let old = k.ld_global_v4_f32(entry, i as i32 * 4096);
+            for (dst, m) in r.into_iter().zip(old) {
+                k.mul_f32_into(dst, d, m);
+            }
+        }
+    });
+    // Four eight-row strips fill a depth-32 tile. A warp fetches a contiguous
+    // 128-byte K row; the same warp reads four V columns per thread.
+    let panels = std::array::from_fn::<_, 4, _>(|i| {
+        let keys = k.declare_shared(format!("keys_{i}"), SmemAlign::B16, "f32", 4, THREADS);
+        let keys = k.smem_base(&keys);
+        let vs = panel(k, &format!("values_{i}"));
+        let kt = k.mad_lo_u32_imm(tid, 4, keys);
+        let kr = k.mad_lo_u32_imm(row, 4, keys);
+        let vc = k.mad_lo_u32_imm(col, 4, vs);
+        (kt, vs, kr, vc)
+    });
+    let x = k.global_addr_2d(x, bh, 32768, strip, 128);
+    let bytes = k.mul_lo_u32_imm(tid, 4);
+    let r = k.shr_u32_imm(bytes, 7);
+    let c = k.and_b32_imm(bytes, 127);
+    let c = k.shr_u32_imm(c, 2);
+    let xp = k.global_addr_2d(x, r, 512, c, 4);
+    let vp = k.global_addr_2d(v, sh, 32768, tid, 16);
+    let acc = zero_tile(k);
+    let start = k.const_u32(0);
+    let end = k.const_u32(2);
+    k.while_lt_u32_step(start, end, 1, |k, p| {
+        let xp = k.global_addr_1d(xp, p, 16384);
+        let vp = k.global_addr_1d(vp, p, 16384);
+        for (i, (kt, vs, ..)) in panels.into_iter().enumerate() {
+            let vals = k.ld_global_v4_f32(vp, i as i32 * 4096);
+            let key = k.add_u64_imm(xp, i as u64 * 4096);
+            let key = k.ld_global_f32(key);
+            k.st_shared_f32(kt, key);
+            stage(k, vs, tid, vals);
+        }
+        k.bar_sync();
+        for (_, _, kr, vc) in panels {
+            for t in 0..8 {
+                let a = fragment(k, kr, t * 32, 8);
+                let b = fragment(k, vc, t * 32, THREADS);
+                outer(k, acc, a, b);
+            }
+        }
+        k.bar_sync();
+    });
+    for (a, b) in acc.into_iter().flatten().zip(prior.into_iter().flatten()) {
+        k.add_f32_into(a, b, a);
+    }
+    store_tile(k, entry, 4096, acc);
 }
 
 enum StateStage {
@@ -595,7 +880,7 @@ fn state_step(stage: StateStage) -> Kernel {
     let slots = s.destinations(&mut k, "slot_ids", &["seqs"], SLOT_COUNT, true);
     let reset = s.ids(&mut k, "reset_mask", &["seqs"], 2);
     let matrix = if update {
-        s.state(&mut k, "matrix", "f32", &state, 65536.)
+        s.state(&mut k, "matrix", "f32", &["32", "32", "16384"], 65536.)
     } else {
         input(&mut s, &mut k, "matrix", &state, 65536.)
     };
@@ -604,121 +889,118 @@ fn state_step(stage: StateStage) -> Kernel {
             &mut s,
             &mut k,
             if vnew { "v_new" } else { "o_chunk" },
-            &step,
+            &["seqs", "32", "8192"],
         )
     });
     s.dim(&mut k, "seqs", 1, 32);
     let seq = k.ctaid_x();
     let h = k.ctaid_y();
-    let t = k.ctaid_z();
-    let j = k.tid_x();
+    let z = k.ctaid_z();
     let cid = id_at(&mut k, chunks, seq);
     let slot = id_at(&mut k, slots, seq);
     let clear = id_at(&mut k, reset, seq);
     let bh = k.mad_lo_u32_imm(cid, 32, h);
     let sh = k.mad_lo_u32_imm(seq, 32, h);
     let active = k.setp_ne_u32_imm(slot, 0);
-    let result = k.const_f32(0.);
-    k.if_then(active, |k| {
-        let state = k.global_addr_2d(matrix, slot, 2097152, h, 65536);
-        let col = k.global_addr_1d(state, j, 4);
-        let carry = k.setp_eq_u32_imm(clear, 0);
-        let prior = k.const_f32(0.);
-        let offset = k.mad_lo_u32_imm(bh, 64, t);
-        if update {
-            let entry = k.global_addr_1d(col, t, 512);
+    if let (true, Some(v)) = (update, v) {
+        k.if_then(active, |k| {
+            let state = k.global_addr_2d(matrix, slot, 2097152, h, 65536);
+            update_state(k, [x, y, v, state], bh, sh, clear, z);
+        });
+    } else if let Some(out) = out {
+        let tile = Projection::new(&mut k);
+        let col = k.mad_lo_u32_imm(z, 16, tile.col);
+        let result = zero_tile(&mut k);
+        k.if_then(active, |k| {
+            let matrix = k.global_addr_2d(matrix, slot, 2097152, h, 65536);
+            let carry = k.setp_eq_u32_imm(clear, 0);
+            let prior = zero_tile(k);
+            let x = k.global_addr_1d(x, bh, 32768);
             k.if_then(carry, |k| {
-                let d = load_f32(k, y, bh);
-                let old = k.ld_global_f32(entry);
-                k.mul_f32_into(prior, d, old);
+                let m = k.global_addr_1d(matrix, z, 256);
+                tile.contract(k, x, m, 128, prior);
             });
-        } else {
-            k.if_then(carry, |k| {
-                let row = k.global_addr_1d(x, offset, 512);
-                let start = k.const_u32(0);
-                let end = k.const_u32(128);
-                k.while_lt_u32_step(start, end, 1, |k, p| {
-                    let a = load_f32(k, row, p);
-                    let addr = k.global_addr_1d(col, p, 512);
-                    let b = k.ld_global_f32(addr);
-                    k.fma_f32_into(prior, a, b, prior);
-                });
-            });
-        }
-        if let Some(v) = v {
-            let row = if update {
-                k.global_addr_2d(x, bh, 32768, t, 4)
+            if let Some(v) = v {
+                let a = k.global_addr_1d(y, bh, 16384);
+                let vp = k.global_addr_2d(v, sh, 32768, z, 256);
+                let acc = zero_tile(k);
+                tile.contract(k, a, vp, 64, acc);
+                for ((dst, p), d) in result
+                    .into_iter()
+                    .flatten()
+                    .zip(prior.into_iter().flatten())
+                    .zip(acc.into_iter().flatten())
+                {
+                    k.add_f32_into(dst, p, d);
+                }
             } else {
-                k.global_addr_1d(y, offset, 256)
-            };
-            let vp = k.global_addr_2d(v, sh, 32768, j, 4);
-            let start = k.const_u32(0);
-            let end = k.const_u32(64);
-            let acc = k.const_f32(0.);
-            k.while_lt_u32_step(start, end, 1, |k, p| {
-                let addr = k.global_addr_1d(row, p, if update { 512 } else { 4 });
-                let a = k.ld_global_f32(addr);
-                let addr = k.global_addr_1d(vp, p, 512);
-                let b = k.ld_global_f32(addr);
-                k.fma_f32_into(acc, a, b, acc);
-            });
-            k.add_f32_into(result, prior, acc);
-            if update {
-                let entry = k.global_addr_1d(col, t, 512);
-                k.st_global_f32(entry, result);
+                let row = k.mad_lo_u32_imm(bh, 64, tile.row);
+                let ptr = k.global_addr_2d(y, row, 512, col, 16);
+                for (i, (dst, p)) in result.into_iter().zip(prior).enumerate() {
+                    let u = k.ld_global_v4_f32(ptr, i as i32 * 16 * 512);
+                    for ((d, v), m) in dst.into_iter().zip(u).zip(p) {
+                        let val = k.sub_f32(v, m);
+                        k.assign_f32(d, val);
+                    }
+                }
             }
-        } else {
-            let ptr = k.global_addr_2d(y, offset, 512, j, 4);
-            let u = k.ld_global_f32(ptr);
-            let val = k.sub_f32(u, prior);
-            k.assign_f32(result, val);
-        }
-    });
-    if let Some(out) = out {
-        let row = k.mad_lo_u32_imm(sh, 64, t);
-        let dst = k.global_addr_2d(out, row, 512, j, 4);
-        k.st_global_f32(dst, result);
+        });
+        let row = k.mad_lo_u32_imm(sh, 64, tile.row);
+        let dst = k.global_addr_2d(out, row, 512, col, 16);
+        store_tile(&mut k, dst, 16 * 512, result);
     }
     s.math = vec![
         gather("x", name, "chunk_ids"),
         gather("y", aux, "chunk_ids"),
-        gather("prev", "matrix", "slot_ids"),
+        gather(
+            if update { "prev_flat" } else { "prev" },
+            "matrix",
+            "slot_ids",
+        ),
         reshape("valid", "slot_ids", &["seqs", "1", "1", "1"]),
         reshape("reset", "reset_mask", &["seqs", "1", "1", "1"]),
         constant("carry", "cmp_eq", "reset", 0.),
     ];
     if update {
         s.math.extend([
+            reshape("prev", "prev_flat", &["seqs", "32", "128", "128"]),
             reshape("decay", "y", &["seqs", "32", "1", "1"]),
             pw("old", "mul", &["decay", "prev"]),
             json!({"op":"transpose","input":"x","out":"kt","perm":[0,1,3,2]}),
-            contract("delta", "kt", "v_new"),
         ]);
+        tiled_contract(&mut s, "delta", "kt", "v_new", 64, 1, false);
     } else {
-        s.math.push(contract("old", "x", "prev"));
+        tiled_contract(&mut s, "old", "x", "prev", 128, 1, false);
         if !vnew {
-            s.math.push(contract("delta", "y", "v_new"));
+            tiled_contract(&mut s, "delta", "y", "v_new", 64, 1, false);
         }
     }
     s.math.push(masked("prior", "carry", "old"));
     if vnew {
         s.math.extend([
             pw("err", "sub", &["y", "prior"]),
-            masked("v_new", "valid", "err"),
+            masked("value", "valid", "err"),
+            reshape("v_new", "value", &["seqs", "32", "8192"]),
         ]);
     } else {
         s.math.push(pw("sum", "add", &["prior", "delta"]));
-        s.math.push(if update {
-            scatter("matrix", "slot_ids", "sum", true)
+        if update {
+            s.math.extend([
+                reshape("sum_flat", "sum", &["seqs", "32", "16384"]),
+                scatter("matrix", "slot_ids", "sum_flat", true),
+            ]);
         } else {
-            masked("o_chunk", "valid", "sum")
-        });
+            s.math.extend([
+                masked("o_valid", "valid", "sum"),
+                reshape("o_chunk", "o_valid", &["seqs", "32", "8192"]),
+            ]);
+        }
     }
     s.finish(
         k,
         "prefill",
-        ["seqs", "32", if update { "128" } else { "64" }],
-        128,
+        ["seqs", "32", if update { "4" } else { "2" }],
+        THREADS,
     )
 }
 
@@ -955,6 +1237,37 @@ mod tests {
     }
 
     #[test]
+    fn wy_matrix_kernels_stage_vectors_and_accumulate_in_fp32() {
+        use super::{StateStage, gram, state_step, transform};
+        for (kernel, grid) in [
+            (gram(), ["32*chunks", "1", "1"]),
+            (transform(), ["32*chunks", "2", "1"]),
+            (state_step(StateStage::VNew), ["seqs", "32", "2"]),
+            (state_step(StateStage::Output), ["seqs", "32", "2"]),
+            (state_step(StateStage::Update), ["seqs", "32", "4"]),
+        ] {
+            assert_eq!(kernel.launch.grid, grid);
+            assert_eq!(kernel.launch.block, [256, 1, 1]);
+            for op in [
+                "ld.global.v4.f32",
+                "st.shared.f32",
+                "bar.sync",
+                "ld.shared.f32",
+                "fma.rn.f32",
+                "st.global.v4.f32",
+            ] {
+                assert!(
+                    kernel.ptx.contains(op),
+                    "{}: missing {op}",
+                    kernel.launch.entry
+                );
+            }
+            assert!(!kernel.ptx.contains("mma.sync"));
+            assert!(!kernel.ptx.contains("bf16"));
+        }
+    }
+
+    #[test]
     fn chunked_wy_matches_sequential_outputs_and_carry() {
         let mut seed = 0x41de1234u32;
         let mut sample = || {
@@ -995,7 +1308,7 @@ mod tests {
                     output_error = output_error.max(max_error(&wy, &seq));
                     state_error = state_error.max(max_error(&actual, &expected));
                     assert!(
-                        output_error < 1e-4 && state_error < 1e-4,
+                        output_error < 1e-6 && state_error < 1e-6,
                         "length={len} fresh={fresh} chunk={c} output={output_error} state={state_error}"
                     );
                 }

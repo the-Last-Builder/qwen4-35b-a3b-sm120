@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_wy_vnew",
-      "sha256": "326bfaec426d89f9b72b1ef07a2736a6ca33a17770c1b9139ef3132e480f1d06",
+      "sha256": "f3b5ca3ffd80726fe981af2c2415c3e3d346cb65339eb5e7e7581f1277b046bb",
       "source": "vk_gdn_wy_vnew.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -29,11 +29,11 @@
               "Const": 32
             },
             {
-              "Const": 64
+              "Const": 2
             }
           ],
           "block": [
-            128,
+            256,
             1,
             1
           ],

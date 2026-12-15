@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_wy_gram",
-      "sha256": "d832c9c9cad6b414683453f20df1bf255c914687b552ebb5f6ae7a8111b47e06",
+      "sha256": "1556bed324327dd8c7594cb1e0d4571087f3307a8dd7b24ed7c6b44e30f9a2c0",
       "source": "vk_gdn_wy_gram.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -33,14 +33,14 @@
               ]
             },
             {
-              "Const": 64
+              "Const": 1
             },
             {
               "Const": 1
             }
           ],
           "block": [
-            64,
+            256,
             1,
             1
           ],
