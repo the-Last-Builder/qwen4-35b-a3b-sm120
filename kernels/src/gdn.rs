@@ -1,7 +1,7 @@
 use crate::{common::*, conv_history};
 use serde_json::json;
 
-const MATRIX_ROWS: StridedRows = StridedRows::per_seq(512, 4096);
+const MATRIX_HEADS: StridedRows = StridedRows::per_seq(65536, 32);
 const MATRIX_CHUNKS: StridedRows = StridedRows::per_seq(8192, 256);
 
 pub fn kernels() -> Vec<Kernel> {
@@ -612,8 +612,8 @@ fn recurrent(mode: Recurrence) -> Kernel {
         s.destinations(
             &mut k,
             "destinations",
-            &["tokens", "32", "128"],
-            MATRIX_ROWS.max(),
+            &["tokens", "32"],
+            MATRIX_HEADS.max(),
             true,
         )
     } else {
@@ -625,7 +625,7 @@ fn recurrent(mode: Recurrence) -> Kernel {
             &mut k,
             "matrix",
             "f32",
-            &[&MATRIX_ROWS.shape(), "128"],
+            &[&MATRIX_HEADS.shape(), "128", "128"],
             65536.,
         )
     } else {
@@ -640,26 +640,216 @@ fn recurrent(mode: Recurrence) -> Kernel {
     let out = s.buffer(&mut k, "o", "f32", &["tokens", "32", "128"], "out", None);
     s.tokens(&mut k);
     let bound = if direct {
-        MATRIX_ROWS.bind(&mut s, &mut k)
+        MATRIX_HEADS.bind(&mut s, &mut k)
     } else {
         s.dim(&mut k, "seq_slots", 2, MAX_SEQ_SLOTS)
     };
     let max_rows = prefill.then(|| s.dim(&mut k, "max_rows", 1, MAX_TOKENS));
+    let scale = 1. / 128_f64.sqrt();
+    let inputs = [qk, qkv, decay, beta];
+    let history = [slots, positions, state];
+    if direct {
+        recurrent_direct(&mut k, inputs, history, out, bound, scale as f32);
+    } else {
+        recurrent_compact(
+            &mut k,
+            inputs,
+            history,
+            out,
+            bound,
+            scale as f32,
+            rows.zip(max_rows),
+        );
+    }
+    if prefill {
+        for name in ["qk", "qkv", "decay", "beta"] {
+            let padded = format!("{name}_padded");
+            s.math.extend(padded_table(&padded, &source(name)));
+            s.math.push(gather(name, &padded, "rows"));
+        }
+    }
+    let indices = if direct { "destinations" } else { "slot_ids" };
+    s.math.push(gather("state", "matrix", indices));
+    s.math.extend([
+        reshape("pos", "positions", &["tokens", "1", "1", "1"]),
+        reshape("coeff", "decay", &["tokens", "32", "1", "1"]),
+        masked("d", "pos", "coeff"),
+        pw("decayed", "mul", &["d", "state"]),
+        slice("v", "qkv", 1, 32, 64),
+    ]);
+    for (name, offset) in [("q", 0), ("k", 16)] {
+        let x = format!("{name}_slice");
+        let y = format!("{name}_single");
+        let z = format!("{name}_heads");
+        s.math.extend([
+            slice(&x, "qk", 1, offset, offset + 16),
+            reshape(&y, &x, &["tokens", "16", "1", "128"]),
+            json!({"op":"concat","out":z,"inputs":[y,y],"axis":2}),
+            reshape(name, &z, &["tokens", "32", "128", "1"]),
+        ]);
+    }
+    s.math.extend([
+        constant("query", "scale", "q", scale),
+        pw("products", "mul", &["k", "decayed"]),
+        json!({"op":"reduce","kind":"sum","out":"proj","input":"products","axis":2,"keepdims":false}),
+        pw("err", "sub", &["v", "proj"]),
+        reshape("b", "beta", &["tokens", "32", "1"]),
+        pw("delta", "mul", &["b", "err"]),
+        reshape("row", "delta", &["tokens", "32", "1", "128"]),
+        pw("update", "mul", &["k", "row"]),
+        pw("next", "add", &["decayed", "update"]),
+    ]);
+    s.math.extend([
+        pw("oprod", "mul", &["query", "next"]),
+        json!({"op":"reduce","kind":"sum","out":"readout","input":"oprod","axis":2,"keepdims":false}),
+    ]);
+    if direct {
+        // Select the readout only for in-bounds head IDs. The final row is
+        // virtual zero padding, not an additional physical head.
+        s.math.extend([
+            slice("head", "matrix", 1, 0, 1),
+            slice("col", "head", 2, 0, 1),
+            reshape("axis4", "col", &[&MATRIX_HEADS.shape(), "1", "1", "1"]),
+            json!({"op":"transpose","input":"axis4","out":"axis","perm":[1,2,0,3]}),
+            constant("zeros", "scale", "axis", 0.),
+            reshape("value", "readout", &["tokens", "32", "1", "128"]),
+            pw("broadcast", "add", &["value", "zeros"]),
+            constant("padding", "scale", "value", 0.),
+            json!({"op":"concat", "out":"checked", "inputs":["broadcast","padding"], "axis":2}),
+            json!({"op":"gather", "out":"checked_row", "table":"checked", "indices":"destinations", "axis":2,"batch_dims":2}),
+            reshape("valid", "destinations", &["tokens", "32", "1"]),
+        ]);
+    } else {
+        checked_result(
+            &mut s,
+            "checked_row",
+            "readout",
+            "matrix",
+            "slot_ids",
+            "tokens",
+            "128",
+        );
+        s.math
+            .push(reshape("valid", "slot_ids", &["tokens", "1", "1"]));
+    }
+    s.math.extend([
+        masked("o", "valid", "checked_row"),
+        scatter("matrix", indices, "next", true),
+    ]);
+    s.finish(
+        k,
+        if prefill { "prefill" } else { "decode" },
+        ["32", "tokens", "1"],
+        if direct { 32 } else { 128 },
+    )
+}
+
+// The destination is a whole 64 KiB head. Distinct nonzero IDs imply
+// disjoint writes, even across the gaps between physical sequence frames.
+fn recurrent_direct(
+    k: &mut KernelBuilder,
+    [qk, qkv, decay, beta]: [Reg64; 4],
+    [destinations, positions, matrix]: [Reg64; 3],
+    out: Reg64,
+    bound: Reg32,
+    scale: f32,
+) {
     let h = k.ctaid_x();
     let t = k.ctaid_y();
     let j = k.tid_x();
-    let slot = (!direct).then(|| id_at(&mut k, slots, t));
-    let row = rows.map_or(t, |p| id_at(&mut k, p, t));
+    let bh = k.mad_lo_u32_imm(t, 32, h);
+    let head = id_at(k, destinations, bh);
+    let active = k.setp_ne_u32_imm(head, 0);
+    let fits = k.setp_lt_u32(head, bound);
+    let o = [(); 4].map(|_| k.const_f32(0.));
+    let half = k.shr_u32_imm(h, 1);
+    let qrow = k.mad_lo_u32_imm(t, 32, half);
+    let qp = k.global_addr_1d(qk, qrow, 512);
+    let vh = k.mad_lo_u32_imm(t, 64, h);
+    let vp = k.global_addr_2d(qkv, vh, 256, j, 8);
+    let v = [8192, 8196].map(|off| {
+        let ptr = k.add_u64_imm(vp, off);
+        let pair = k.ld_global_u32(ptr);
+        let (a, b) = k.unpack_bf16x2_to_f32(pair);
+        [a, b]
+    });
+    let d = load_f32(k, decay, bh);
+    let b = load_f32(k, beta, bh);
+    let pos = id_at(k, positions, t);
+    let fresh = k.setp_eq_u32_imm(pos, 0);
+    let zero = k.const_f32(0.);
+    k.if_then(fresh, |k| k.assign_f32(d, zero));
+    let update = |k: &mut KernelBuilder| {
+        let mat = k.global_addr_2d(matrix, head, 65536, j, 16);
+        let end = k.const_u32(128);
+        let projected = [(); 4].map(|_| k.const_f32(0.));
+        let mut delta: Option<[RegF32; 4]> = None;
+        // Each lane owns four adjacent columns. Prefetch eight full rows
+        // at a time, preserving the serial FMA order in both passes.
+        for pass in 0..2 {
+            let start = k.const_u32(0);
+            k.while_lt_u32_step(start, end, 8, |k, i| {
+                let i = k.shr_u32_imm(i, 3);
+                let i = k.and_b32_imm(i, 15);
+                let i = k.shl_b32_imm(i, 3);
+                let a = k.global_addr_1d(mat, i, 512);
+                let q = k.global_addr_1d(qp, i, 4);
+                let keys = [8192, 8208].map(|offset| k.ld_global_v4_f32(q, offset));
+                let update =
+                    delta.map(|delta| (delta, [0, 16].map(|offset| k.ld_global_v4_f32(q, offset))));
+                let values: [_; 8] = std::array::from_fn(|u| k.ld_global_v4_f32(a, u as i32 * 512));
+                for (u, row) in values.into_iter().enumerate() {
+                    let key = keys[u / 4][u % 4];
+                    let decayed = row.map(|x| k.mul_f32(d, x));
+                    if let Some((delta, queries)) = update {
+                        let query = k.mul_f32_imm(queries[u / 4][u % 4], scale);
+                        let updated = std::array::from_fn(|c| {
+                            let x = k.fma_f32(key, delta[c], decayed[c]);
+                            k.fma_f32_into(o[c], query, x, o[c]);
+                            x
+                        });
+                        k.st_global_v4_f32(a, u as i32 * 512, updated);
+                    } else {
+                        for c in 0..4 {
+                            k.fma_f32_into(projected[c], key, decayed[c], projected[c]);
+                        }
+                    }
+                }
+            });
+            if pass == 0 {
+                delta = Some(std::array::from_fn(|c| {
+                    let err = k.sub_f32(v[c / 2][c % 2], projected[c]);
+                    k.mul_f32(b, err)
+                }));
+            }
+        }
+    };
+    k.if_then(active, |k| k.if_then(fits, update));
+    let dst = k.global_addr_2d(out, bh, 512, j, 16);
+    k.st_global_v4_f32(dst, 0, o);
+}
+
+fn recurrent_compact(
+    k: &mut KernelBuilder,
+    [qk, qkv, decay, beta]: [Reg64; 4],
+    [slots, positions, state]: [Reg64; 3],
+    out: Reg64,
+    bound: Reg32,
+    scale: f32,
+    prefill: Option<(Reg64, Reg32)>,
+) {
+    let (rows, max_rows) = prefill.unzip();
+    let h = k.ctaid_x();
+    let t = k.ctaid_y();
+    let j = k.tid_x();
+    let slot = id_at(k, slots, t);
+    let row = rows.map_or(t, |p| id_at(k, p, t));
     let bh = k.mad_lo_u32_imm(row, 32, h);
     let out_row = k.mad_lo_u32_imm(t, 32, h);
     let dst = k.global_addr_2d(out, out_row, 512, j, 4);
-    let valid = slot.map(|slot| {
-        let active = k.setp_ne_u32_imm(slot, 0);
-        let fits = k.setp_lt_u32(slot, bound);
-        (active, fits)
-    });
+    let active = k.setp_ne_u32_imm(slot, 0);
+    let fits = k.setp_lt_u32(slot, bound);
     let zero = k.const_f32(0.);
-    let scale = 1. / 128_f64.sqrt();
     let o = k.const_f32(0.);
     let update = |k: &mut KernelBuilder| {
         let half = k.shr_u32_imm(h, 1);
@@ -690,7 +880,7 @@ fn recurrent(mode: Recurrence) -> Kernel {
         } else {
             inputs(k)
         };
-        let qv = k.mul_f32_imm(qv, scale as f32);
+        let qv = k.mul_f32_imm(qv, scale);
         let sq = k.declare_shared("sq", SmemAlign::B16, "f32", 4, 128);
         let sk = k.declare_shared("sk", SmemAlign::B16, "f32", 4, 128);
         let sq = k.smem_base(&sq);
@@ -703,7 +893,7 @@ fn recurrent(mode: Recurrence) -> Kernel {
         let pos = id_at(k, positions, t);
         let fresh = k.setp_eq_u32_imm(pos, 0);
         k.if_then(fresh, |k| k.assign_f32(d, zero));
-        let mat = slot.map(|slot| k.global_addr_2d(state, slot, 2097152, h, 65536));
+        let mat = k.global_addr_2d(state, slot, 2097152, h, 65536);
         let end = k.const_u32(128);
         let projected = k.const_f32(0.);
         let mut delta = None;
@@ -711,38 +901,18 @@ fn recurrent(mode: Recurrence) -> Kernel {
         // the update pass instead of keeping a 128-register column live.
         for pass in 0..2 {
             let start = k.const_u32(0);
-            k.while_lt_u32_step(start, end, if direct { 1 } else { 8 }, |k, i| {
-                let (i, a, guard, count) = if let Some(mat) = mat {
-                    let i = k.shr_u32_imm(i, 3);
-                    let i = k.and_b32_imm(i, 15);
-                    let i = k.shl_b32_imm(i, 3);
-                    (i, k.global_addr_2d(mat, i, 512, j, 4), None, 8)
-                } else {
-                    // Each code names one 512-byte row. Row zero is readable
-                    // but protected from writes, including on a fresh token.
-                    let i = k.and_b32_imm(i, 127);
-                    let idx = k.mad_lo_u32_imm(bh, 128, i);
-                    let id = id_at(k, slots, idx);
-                    let a = k.global_addr_2d(state, id, 512, j, 4);
-                    let valid = k.setp_lt_u32(id, bound);
-                    let active = k.setp_ne_u32_imm(id, 0);
-                    (i, a, Some((valid, k.and_pred(active, valid))), 1)
-                };
+            k.while_lt_u32_step(start, end, 8, |k, i| {
+                let i = k.shr_u32_imm(i, 3);
+                let i = k.and_b32_imm(i, 15);
+                let i = k.shl_b32_imm(i, 3);
+                let a = k.global_addr_2d(mat, i, 512, j, 4);
                 let ka = k.mad_lo_u32_imm(i, 4, sk);
                 let qa = k.mad_lo_u32_imm(i, 4, sq);
+                let count = 8;
                 let addrs: Vec<_> = (0..count)
                     .map(|u| k.add_u64_imm(a, 512 * u as u64))
                     .collect();
-                let values: Vec<_> = if let Some((readable, _)) = guard {
-                    let value = k.const_f32(0.);
-                    k.if_then(readable, |k| {
-                        let x = k.ld_global_f32(a);
-                        k.assign_f32(value, x);
-                    });
-                    vec![value]
-                } else {
-                    addrs.iter().map(|&p| k.ld_global_f32(p)).collect()
-                };
+                let values: Vec<_> = addrs.iter().map(|&p| k.ld_global_f32(p)).collect();
                 let next: Vec<_> = (0..count)
                     .map(|u| {
                         let off = k.add_u32_imm(ka, 4 * u as u32);
@@ -761,15 +931,8 @@ fn recurrent(mode: Recurrence) -> Kernel {
                     })
                     .collect();
                 if delta.is_some() {
-                    let write = |k: &mut KernelBuilder| {
-                        for (p, x) in addrs.into_iter().zip(next) {
-                            k.st_global_f32(p, x);
-                        }
-                    };
-                    if let Some((_, writable)) = guard {
-                        k.if_then(writable, write);
-                    } else {
-                        write(k);
+                    for (p, x) in addrs.into_iter().zip(next) {
+                        k.st_global_f32(p, x);
                     }
                 }
             });
@@ -779,97 +942,8 @@ fn recurrent(mode: Recurrence) -> Kernel {
             }
         }
     };
-    if let Some((active, fits)) = valid {
-        k.if_then(active, |k| k.if_then(fits, update));
-    } else {
-        update(&mut k);
-        let start = k.mul_lo_u32_imm(bh, 128);
-        let first = id_at(&mut k, slots, start);
-        let null = k.setp_eq_u32_imm(first, 0);
-        k.if_then(null, |k| k.assign_f32(o, zero));
-    }
+    k.if_then(active, |k| k.if_then(fits, update));
     k.st_global_f32(dst, o);
-    if prefill {
-        for name in ["qk", "qkv", "decay", "beta"] {
-            let padded = format!("{name}_padded");
-            s.math.extend(padded_table(&padded, &source(name)));
-            s.math.push(gather(name, &padded, "rows"));
-        }
-    }
-    if direct {
-        s.math.extend(padded_table("padded", "matrix"));
-        s.math.push(gather("state", "padded", "destinations"));
-    } else {
-        s.math.push(gather("state", "matrix", "slot_ids"));
-    }
-    s.math.extend([
-        reshape("pos", "positions", &["tokens", "1", "1", "1"]),
-        reshape("coeff", "decay", &["tokens", "32", "1", "1"]),
-        masked("d", "pos", "coeff"),
-        pw("decayed", "mul", &["d", "state"]),
-        slice("v", "qkv", 1, 32, 64),
-    ]);
-    for (name, offset) in [("q", 0), ("k", 16)] {
-        let x = format!("{name}_slice");
-        let y = format!("{name}_single");
-        let z = format!("{name}_heads");
-        s.math.extend([
-            slice(&x, "qk", 1, offset, offset + 16),
-            reshape(&y, &x, &["tokens", "16", "1", "128"]),
-            json!({"op":"concat","out":z,"inputs":[y,y],"axis":2}),
-            reshape(name, &z, &["tokens", "32", "128", "1"]),
-        ]);
-    }
-    s.math.extend([
-        constant("query", "scale", "q", scale),
-        pw("products", "mul", &["k", "decayed"]),
-        json!({"op":"reduce","kind":"sum","out":"proj","input":"products","axis":2,"keepdims":false}),
-        pw("err", "sub", &["v", "proj"]),
-        reshape("b", "beta", &["tokens", "32", "1"]),
-        pw("delta", "mul", &["b", "err"]),
-        reshape("row", "delta", &["tokens", "32", "1", "128"]),
-        pw("update", "mul", &["k", "row"]),
-        pw("next", "add", &["decayed", "update"]),
-    ]);
-    if direct {
-        s.math.extend([
-            // A scatter is evaluated only at writable physical rows; the
-            // readout also includes the virtual padding row.
-            gather("stored_state", "matrix", "destinations"),
-            pw("stored_decayed", "mul", &["d", "stored_state"]),
-            pw("stored_next", "add", &["stored_decayed", "update"]),
-            scatter("matrix", "destinations", "stored_next", true),
-        ]);
-    }
-    s.math.extend([
-        pw("oprod", "mul", &["query", "next"]),
-        json!({"op":"reduce","kind":"sum","out":"readout","input":"oprod","axis":2,"keepdims":false}),
-    ]);
-    if direct {
-        s.math.push(slice("valid", "destinations", 2, 0, 1));
-        s.math.push(masked("o", "valid", "readout"));
-    } else {
-        checked_result(
-            &mut s,
-            "checked_row",
-            "readout",
-            "matrix",
-            "slot_ids",
-            "tokens",
-            "128",
-        );
-        s.math.extend([
-            reshape("valid", "slot_ids", &["tokens", "1", "1"]),
-            masked("o", "valid", "checked_row"),
-            scatter("matrix", "slot_ids", "next", true),
-        ]);
-    }
-    s.finish(
-        k,
-        if prefill { "prefill" } else { "decode" },
-        ["32", "tokens", "1"],
-        128,
-    )
 }
 
 fn matrix_load() -> Kernel {

@@ -80,31 +80,51 @@ fn decode(width: u32) -> Kernel {
     let token = k.ctaid_y();
     let tid = k.tid_x();
     let warp = k.warpid();
-    let row = k.mad_lo_u32_imm(tile, 8, warp);
+    let stream = width == HIDDEN;
+    let rows = if stream { 4 } else { 8 };
+    let row = k.mad_lo_u32_imm(tile, rows, warp);
     let lane = k.laneid();
     let xp = k.global_addr_1d(x, token, 2 * width);
     let stripes = width.div_ceil(2048);
     let steps = width.min(2048) / 256;
-    let planes: Vec<_> = (0..stripes)
-        .map(|stripe| stage_bf16_stripe(&mut k, xp, tid, width, stripe))
-        .collect();
-    k.bar_sync();
-    // Even the short final tile (including n=1 and n=4) stages a complete x.
+    let mut planes = Vec::new();
+    if !stream {
+        for stripe in 0..stripes {
+            planes.push(stage_bf16_stripe(&mut k, xp, tid, width, stripe));
+        }
+        // Even a partial final tile must participate in staging.
+        k.bar_sync();
+    }
     let tail = k.setp_ge_u32(row, n);
     k.return_if(tail);
     let wp = k.global_addr_2d(w, row, 2 * width, lane, 16);
     let mut total = k.const_f32(0.);
-    for (stripe, bases) in planes.iter().enumerate() {
+    for stripe in 0..stripes {
         let mut sums: [_; 8] = std::array::from_fn(|_| k.const_f32(0.));
-        let vector_len = bases.len() as u32;
-        for step in 0..steps {
-            let offset = stripe as u32 * 4096 + step * 512;
-            let weights = load8(&mut k, wp, offset as i32);
-            for (j, b) in weights.into_iter().enumerate() {
-                let start = k.mad_lo_u32_imm(lane, 32 / vector_len, bases[j % bases.len()]);
-                let addr = k.add_u32_imm(start, 4 * ((256 * step + j as u32) / vector_len));
-                let a = k.ld_shared_f32(addr);
-                sums[j] = k.fma_f32(a, b, sums[j]);
+        if stream {
+            // Four independent warps stream the same 4 KiB activation row
+            // through cache. Keep the original eight FP32 accumulation chains.
+            let xp = k.global_addr_1d(xp, lane, 16);
+            for step in 0..steps {
+                let offset = (step * 512) as i32;
+                let weights = load8(&mut k, wp, offset);
+                let input = load8(&mut k, xp, offset);
+                for j in 0..8 {
+                    sums[j] = k.fma_f32(input[j], weights[j], sums[j]);
+                }
+            }
+        } else {
+            let bases = &planes[stripe as usize];
+            let vector_len = bases.len() as u32;
+            for step in 0..steps {
+                let offset = stripe * 4096 + step * 512;
+                let weights = load8(&mut k, wp, offset as i32);
+                for (j, b) in weights.into_iter().enumerate() {
+                    let start = k.mad_lo_u32_imm(lane, 32 / vector_len, bases[j % bases.len()]);
+                    let addr = k.add_u32_imm(start, 4 * ((256 * step + j as u32) / vector_len));
+                    let a = k.ld_shared_f32(addr);
+                    sums[j] = k.fma_f32(a, b, sums[j]);
+                }
             }
         }
         for half in [4, 2, 1] {
@@ -148,7 +168,8 @@ fn decode(width: u32) -> Kernel {
         reshape("rows", &sum, &["m", "n"]),
         pw("out", "cast_bf16", &["rows"]),
     ]);
-    s.finish(k, "decode_opt", ["cdiv(n, 8)", "m", "1"], 256)
+    let grid = if stream { "cdiv(n, 4)" } else { "cdiv(n, 8)" };
+    s.finish(k, "decode_opt", [grid, "m", "1"], rows * 32)
 }
 
 fn sum_slices(s: &mut OpSpec, input: &str, axis: u32, count: u32) -> String {
@@ -188,8 +209,20 @@ mod tests {
     }
 
     #[test]
+    fn decode_gemv_streams_four_rows_without_a_barrier_at_hidden_width() {
+        let kernel = decode(2048);
+        assert_eq!(kernel.launch.grid, ["cdiv(n, 4)", "m", "1"]);
+        assert_eq!(kernel.launch.block, [128, 1, 1]);
+        assert_eq!(kernel.ptx.matches("ld.global.v4.b32").count(), 16);
+        assert_eq!(kernel.ptx.matches("fma.rn.f32").count(), 64);
+        assert!(!kernel.ptx.contains(".shared"));
+        assert!(!kernel.ptx.contains("bar.sync"));
+        assert_eq!(VOCAB.div_ceil(4), 62080);
+    }
+
+    #[test]
     fn decode_gemv_stages_one_input_row_and_reads_w_by_aligned_vectors() {
-        for width in [256, 512, 2048, 4096, 8192] {
+        for width in [256, 512, 4096, 8192] {
             let kernel = decode(width);
             assert_eq!(kernel.spec.dims["m"], json!({"min":1,"max":8}));
             assert_eq!(kernel.launch.grid, ["cdiv(n, 8)", "m", "1"]);
@@ -202,6 +235,5 @@ mod tests {
             );
             assert_eq!(dot.matches("ld.shared.f32").count(), width as usize / 32);
         }
-        assert_eq!(VOCAB.div_ceil(8), 31040);
     }
 }

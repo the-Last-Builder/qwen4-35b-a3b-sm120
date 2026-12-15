@@ -577,7 +577,6 @@ mod tests {
                     "embed"
                         | "hc_norm"
                         | "hc_silu"
-                        | "hc_mix"
                         | "hc_add"
                         | "ple_gate"
                         | "swiglu"
@@ -788,19 +787,19 @@ mod tests {
                 assert_eq!(node["null_index"], 0);
             }
             if k.spec.op_name.starts_with("gdn_recurrent_") {
-                assert_eq!(k.launch.block, [128, 1, 1]);
-                assert_eq!(k.launch.grid, ["32", "tokens", "1"]);
-                let result = if k.spec.op_name == "gdn_recurrent_decode_direct" {
-                    "readout"
+                let threads = if k.spec.op_name == "gdn_recurrent_decode_direct" {
+                    32
                 } else {
-                    "checked_row"
+                    128
                 };
+                assert_eq!(k.launch.block, [threads, 1, 1]);
+                assert_eq!(k.launch.grid, ["32", "tokens", "1"]);
                 for (out, inputs) in [
                     ("d", ["pos", "coeff"]),
                     ("products", ["k", "decayed"]),
                     ("next", ["decayed", "update"]),
                     ("oprod", ["query", "next"]),
-                    ("o", ["valid", result]),
+                    ("o", ["valid", "checked_row"]),
                 ] {
                     let node = math.iter().find(|node| node["out"] == out).unwrap();
                     assert_eq!(node["inputs"], json!(inputs));
@@ -862,7 +861,7 @@ mod tests {
             ("ple_conv_commit", "history", 8192, 147_456),
             ("gdn_matrix_load", "state", 8192, 2_097_152),
             ("gdn_matrix_commit", "state", 8192, 2_097_152),
-            ("gdn_recurrent_decode_direct", "matrix", 512, 2_097_152),
+            ("gdn_recurrent_decode_direct", "matrix", 65536, 2_097_152),
             ("qsa_index_decode", "tail", 512, 512),
             ("qsa_index_prefill", "tail", 512, 512),
             ("qsa_index_commit", "tail", 512, 512),
@@ -887,7 +886,7 @@ mod tests {
             let (dim, stride, min, max) = if matches!(param, "kv" | "plane" | "k" | "v") {
                 ("kv_pages_m1", 675_840, 0, 262_143)
             } else {
-                ("seq_slots_m1", 64_544_768, 1, 255)
+                ("seq_slots_m1", 64_552_960, 1, 255)
             };
             assert_eq!(k.spec.dims[dim], json!({"min":min, "max":max}));
             assert_eq!(
@@ -899,7 +898,7 @@ mod tests {
     }
 
     #[test]
-    fn direct_recurrence_addresses_one_matrix_row_per_destination() {
+    fn direct_recurrence_loads_one_head_id_before_both_vector_loops() {
         let k = gdn::kernels()
             .into_iter()
             .find(|k| k.spec.op_name == "gdn_recurrent_decode_direct")
@@ -910,13 +909,15 @@ mod tests {
             .iter()
             .find(|p| p["name"] == "destinations")
             .unwrap();
-        assert_eq!(ids["shape"], json!(["tokens", "32", "128"]));
-        let last = 255 * 126_064 + 31 * 128 + 127;
-        assert_eq!(ids["value_range"]["max"], f64::from(last));
-        assert_eq!(
-            k.spec.math.last().unwrap(),
-            &common::masked("o", "valid", "readout")
-        );
+        assert_eq!(ids["shape"], json!(["tokens", "32"]));
+        assert_eq!(ids["value_range"]["max"], f64::from(255 * 985 + 31));
+        let (setup, loops) = k.ptx.split_once("L_LOOP_").unwrap();
+        // Head ID, two BF16 pairs of V, and the reset position.
+        assert_eq!(setup.matches("ld.global.u32").count(), 4);
+        assert!(!loops.contains("ld.global.u32"));
+        assert_eq!(loops.matches("ld.global.v4.f32").count(), 22);
+        assert_eq!(loops.matches("st.global.v4.f32").count(), 9);
+        assert!(!k.ptx.contains("bar.sync"));
     }
 
     #[test]

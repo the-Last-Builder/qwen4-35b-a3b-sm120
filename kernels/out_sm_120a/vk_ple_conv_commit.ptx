@@ -15,7 +15,7 @@
     ld.param.u32 %r0, [chunks];
     ld.param.u32 %r1, [seq_slots_m1];
     mov.u32 %r2, 18;
-    mad.lo.u32 %r3, %r1, 7879, %r2;
+    mad.lo.u32 %r3, %r1, 7880, %r2;
     ld.param.u32 %r4, [row_cap];
     mul.lo.u32 %r5, %r4, 2;
     mov.u32 %r6, %ctaid.x;

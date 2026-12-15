@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_qsa_index_prefill",
-      "sha256": "9d8085d82f41c280cd8cb1f9272e63c606276fdc441ef700015cabbb0e0e178c",
+      "sha256": "11a3529a19c29be94187eecb243625e7b1b71217feb30e9cf397adee5088c74b",
       "source": "vk_qsa_index_prefill.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"

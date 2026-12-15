@@ -176,12 +176,12 @@
     },
     {
       "op_name": "hc_mix",
-      "variant": "reference",
+      "variant": "decode_opt",
       "symbol": "vk_hc_mix",
       "cubin": "vk_hc_mix.cubin",
-      "cubin_sha256": "56318a7c59514d3a5abde685d648c78b314531c2fbf44b4efddf369eb0fb3585",
+      "cubin_sha256": "5ed8cba6485ff317a417e6c6293b1859c76d8b2dd63540b65f50ebd73c154697",
       "vkcert": "vk_hc_mix.cubin.vkcert.json",
-      "vkcert_sha256": "d6c2f30d209e8ce30183e4bea1bb6d14127c1d47f4ce69eeba064561719a2bf8",
+      "vkcert_sha256": "0478e724bfc1ab7c07fc96ecb9545127277c13bdabf70ca9e80ffc9195bb5eb7",
       "candidate": "vk_hc_mix.candidate.json",
       "params": [
         "norm",
@@ -190,16 +190,16 @@
         "tokens"
       ],
       "grid": [
-        "tokens",
+        "8*tokens",
         "1",
         "1"
       ],
       "block": [
-        256,
+        32,
         1,
         1
       ],
-      "regs": 40,
+      "regs": 39,
       "spills": 0
     }
   ]

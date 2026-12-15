@@ -176,6 +176,8 @@ fn dense(
 ) -> Result<OpId, Diagnostic> {
     let (suffix, grid_x, threads) = if one_row {
         ("_1r", "n", k as u32 / 8)
+    } else if k == crate::config::HIDDEN {
+        ("", "cdiv(n, 4)", 128)
     } else {
         ("", "cdiv(n, 8)", 256)
     };
@@ -209,7 +211,7 @@ fn dense(
         let blocks = if one_row {
             n.into()
         } else {
-            DimExpr::param(n).ceil_div(8)
+            DimExpr::param(n).ceil_div(u64::from(threads / 32))
         };
         op.kernel(
             module,
@@ -224,7 +226,9 @@ fn dense(
                 KernelArg::dim_u32(m),
             ],
         )
-        .when(m, 1, 8);
+        .when(m, 1, 1);
+        // A grid per token repeats every weight read. Let the GEMM reuse W
+        // across rows as soon as the packed batch has more than one row.
         op.gemm(
             ResourceSlice::param(x),
             ResourceSlice::param(w),
@@ -234,7 +238,7 @@ fn dense(
             k,
         )
         .trans_b(true)
-        .when(m, 9, crate::config::MAX_BATCH_TOKENS);
+        .when(m, 2, crate::config::MAX_BATCH_TOKENS);
     }))
 }
 
@@ -276,7 +280,7 @@ declare_ops! {
     hc_norm_v4 ["4*tokens", "1", "1"; 256] (x: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
     fused_hc_add_norm ["4*tokens", "1", "1"; 256] (h: Update(BF16), y: Read(BF16), inject: Read(BF16), weight: Read(BF16), norm: Write(BF16), tokens: Dim);
     hc_silu ["tokens", "1", "1"; 256] (x: Update(BF16), tokens: Dim);
-    hc_mix ["tokens", "1", "1"; 256] (norm: Read(BF16), up: Read(BF16), x: Write(BF16), tokens: Dim);
+    hc_mix ["8*tokens", "1", "1"; 32] (norm: Read(BF16), up: Read(BF16), x: Write(BF16), tokens: Dim);
     hc_add ["4*tokens", "1", "1"; 256] (h: Update(BF16), y: Read(BF16), inject: Read(BF16), tokens: Dim);
 
     ple_ngram_gather ["tokens", "16", "1"; 32] (table: Read(FP8E4M3), rows: Read(U32), scale: Read(BF16), embedding: Write(BF16), tokens: Dim);
@@ -294,7 +298,7 @@ declare_ops! {
     gdn_qk_norm ["32", "tokens", "1"; 128] (qkv: Read(BF16), qk: Write(F32), tokens: Dim);
     gdn_gates ["tokens", "1", "1"; 32] (a: Read(BF16), b: Read(BF16), a_log: Read(BF16), dt_bias: Read(BF16), decay: Write(F32), beta: Write(F32), tokens: Dim);
     gdn_matrix_load ["chunks", "1", "1"; 512] (state: State(F32), sources: Read(U32), matrix: Write(F32), chunks: Dim, seq_slots_m1: Dim);
-    gdn_recurrent_decode_direct ["32", "tokens", "1"; 128] (qk: Read(F32), qkv: Read(BF16), decay: Read(F32), beta: Read(F32), destinations: Read(U32), positions: Read(U32), matrix: MutState(F32), o: Write(F32), tokens: Dim, seq_slots_m1: Dim);
+    gdn_recurrent_decode_direct ["32", "tokens", "1"; 32] (qk: Read(F32), qkv: Read(BF16), decay: Read(F32), beta: Read(F32), destinations: Read(U32), positions: Read(U32), matrix: MutState(F32), o: Write(F32), tokens: Dim, seq_slots_m1: Dim);
     gdn_log_gates ["tokens", "1", "1"; 32] (a: Read(BF16), b: Read(BF16), a_log: Read(BF16), dt_bias: Read(BF16), g: Write(F32), beta: Write(F32), tokens: Dim);
     gdn_wy_prefix ["chunks", "64", "1"; 32] (g: Read(F32), beta: Read(F32), chunk_rows: Read(U32), tril: Read(F32), prefix: Write(F32), beta_chunk: Write(F32), sentinel: Read(U32), chunks: Dim, max_rows: Dim);
     gdn_wy_pack_chunk_fast ["chunks", "32", "8"; 128] (qk: Read(F32), qkv: Read(BF16), chunk_rows: Read(U32), prefix: Read(F32), beta_chunk: Read(F32), q_chunk: Write(F32), k_chunk: Write(F32), w_raw: Write(F32), u_raw: Write(F32), q_scaled: Write(F32), k_scaled: Write(F32), chunk_decay: Write(F32), sentinel: Read(U32), chunks: Dim);
@@ -336,8 +340,8 @@ declare_ops! {
 
     moe_route ["tokens", "1", "1"; 128] (scores: Read(BF16), experts: Write(U32), weights: Write(BF16), tokens: Dim);
     moe_fp8_quant_act_bf16 ["tokens", "16", "1"; 32] (x: Read(BF16), x_q: Write(BF16), x_scale: Write(F32), tokens: Dim);
-    moe_fp8_gate_up_decode ["tokens", "8", "16"; 256] (x: Read(BF16), experts: Read(U32), x_scale: Read(F32), gate: Read(FP8E4M3), gate_scale: Read(F32), up: Read(FP8E4M3), up_scale: Read(F32), act: Write(BF16), tokens: Dim);
-    moe_fp8_down_decode ["tokens", "8", "64"; 256] (act: Read(BF16), experts: Read(U32), act_scale: Read(F32), down: Read(FP8E4M3), down_scale: Read(F32), routed: Write(BF16), tokens: Dim);
+    moe_fp8_gate_up_decode ["tokens", "8", "32"; 128] (x: Read(BF16), experts: Read(U32), x_scale: Read(F32), gate: Read(FP8E4M3), gate_scale: Read(F32), up: Read(FP8E4M3), up_scale: Read(F32), act: Write(BF16), tokens: Dim);
+    moe_fp8_down_decode ["tokens", "8", "128"; 128] (act: Read(BF16), experts: Read(U32), act_scale: Read(F32), down: Read(FP8E4M3), down_scale: Read(F32), routed: Write(BF16), tokens: Dim);
 
     moe_fp8_quant_act_e4m3 ["tokens", "16", "1"; 32] (x: Read(BF16), x_q: Write(FP8E4M3), x_scale: Write(F32), tokens: Dim);
     moe_pad_experts_16 ["chunks", "1", "1"; 128] (experts: Read(U32), experts_pad: Write(U32), tokens: Dim, chunks: Dim);

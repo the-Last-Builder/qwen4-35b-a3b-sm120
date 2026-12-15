@@ -1,5 +1,7 @@
 # Direct GDN state and decode fusions for `sm_120a`
 
+> Historical measurements and launch recipe. For current frame strides, dispatch and cubins, see the [decode report](DECODE_REPORT.md) and [deployment ABI](../KERNEL_ABI.md).
+
 [Deployed subset](out_sm_120a/fusion_manifest.json) SHA-256: `5826b996cc76d398332d81f28bf129ec95a9f74042ab8d9e7f8b9837c62df78f`.
 
 All six entries passed `verikernel compile` and a separate dual verification of **contract, memory, sync, functional and numerics** (Z3 and CVC5). All entries have zero spill bytes. The deployment uses the [vectorized `hc_mix`](GEMV_SMALLN_REPORT.md) in all programs. The table gives CPU verification time, **not GPU latency**. Neither the 5.5 ms b1 target nor the 10 ms b16 target has been measured.

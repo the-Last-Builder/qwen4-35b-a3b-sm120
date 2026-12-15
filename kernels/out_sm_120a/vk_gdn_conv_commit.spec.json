@@ -55,7 +55,7 @@
         "chunks"
       ],
       "value_range": {
-        "max": 2009150.0,
+        "max": 2009405.0,
         "min": 0.0
       }
     },
@@ -66,7 +66,7 @@
       "name": "history",
       "null_slot_protected": true,
       "shape": [
-        "7879 * seq_slots_m1 + 6",
+        "7880 * seq_slots_m1 + 6",
         "4096"
       ],
       "value_range": {

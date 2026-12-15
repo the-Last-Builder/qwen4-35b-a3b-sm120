@@ -55,7 +55,7 @@
         "seqs"
       ],
       "value_range": {
-        "max": 32146320.0,
+        "max": 32150400.0,
         "min": 0.0
       }
     },
@@ -66,7 +66,7 @@
       "name": "tail",
       "null_slot_protected": true,
       "shape": [
-        "126064 * seq_slots_m1 + 1",
+        "126080 * seq_slots_m1 + 1",
         "128"
       ],
       "value_range": {

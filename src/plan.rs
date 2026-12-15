@@ -6,7 +6,7 @@ use crate::{
         RuntimeOptions, VOCAB,
     },
     ple::SlotHistory,
-    state::{KV, SEQUENCE, TOKENS_PER_PAGE},
+    state::{KV, MATRIX_HEAD, SEQUENCE, SEQUENCE_BYTES, TOKENS_PER_PAGE},
 };
 use makos::model::{
     BatchRole, InputRole, OutputRole, ServingBindings, StepBatch, StepDispatch, StepInputs,
@@ -45,8 +45,9 @@ const QUERIES: &str = "query_lens";
 const LOGITS: &str = "logits";
 const SAMPLED: &str = "sampled_tokens";
 const GROUP_CAPACITY: usize = CONTEXT / 4;
-const CHUNK_STRIDE: u32 = 7879;
-const ROW_STRIDE: u32 = CHUNK_STRIDE * (8192 / 512);
+const CHUNK_STRIDE: u32 = (SEQUENCE_BYTES / 8192) as u32;
+const ROW_STRIDE: u32 = (SEQUENCE_BYTES / 512) as u32;
+const HEAD_STRIDE: u32 = (SEQUENCE_BYTES / MATRIX_HEAD) as u32;
 const ZERO_ROW: u32 = MAX_BATCH_TOKENS as u32;
 const CHUNKS: &str = "gdn_chunks";
 const DEPTHS: &str = "gdn_num_chunks";
@@ -227,7 +228,7 @@ impl Batch {
             matrix_sources: b.input("matrix_sources", U32, [(seqs + 1) * 256]),
             matrix_destinations: b.input("matrix_destinations", U32, [(seqs + 1) * 256]),
             // Decode has exactly one token per sequence, unlike packed prefill.
-            gdn_direct_dests: b.input(GDN_DIRECT_DESTS, U32, [s.clone(), 32.into(), 128.into()]),
+            gdn_direct_dests: b.input(GDN_DIRECT_DESTS, U32, [s.clone(), 32.into()]),
             rope_angles: b.input("in_rope_angles", F32, [t.clone(), 32.into()]),
             ik_rope_angles: b.input("in_ik_rope_angles", F32, [g.clone(), 32.into()]),
             kv_rows: b.input("kv_rows", U32, [t, 2.into()]),
@@ -490,21 +491,20 @@ fn convolution(
     out.set_u32_slice(format!("{prefix}_taps"), &taps);
 }
 
-// Direct decode indexes 512-byte FP32 rows, not the 8 KiB transfer chunks.
-// Emit one contiguous head at a time into the recycled upload buffer.
+// A launch already points at the layer within frame zero. Only head IDs
+// cross the ABI; the two device passes derive all 128 rows from one ID.
 fn direct_destinations(out: &mut StepInputs, segments: &[Segment<'_>]) {
     out.set_u32_slice(GDN_DIRECT_DESTS, &[]);
     let bytes = out.buffers.entry(GDN_DIRECT_DESTS.into()).or_default();
-    bytes.reserve(segments.len() * 32 * 128 * 4);
+    bytes.reserve(segments.len() * 32 * 4);
     for seg in segments {
         if seg.slot == 0 {
-            bytes.resize(bytes.len() + 32 * 128 * 4, 0);
-            continue;
-        }
-        for h in 0..32 {
-            let base = ROW_STRIDE * seg.slot + 128 * h;
-            let rows = std::array::from_fn::<_, 128, _>(|i| (base + i as u32).to_le_bytes());
-            bytes.extend_from_slice(rows.as_flattened());
+            bytes.resize(bytes.len() + 32 * 4, 0);
+        } else {
+            let base = HEAD_STRIDE * seg.slot;
+            for h in 0..32 {
+                bytes.extend_from_slice(&(base + h).to_le_bytes());
+            }
         }
     }
 }
@@ -942,7 +942,7 @@ mod tests {
     }
 
     #[test]
-    fn direct_destinations_are_512_byte_matrix_rows_with_no_reserved_prefix() {
+    fn direct_destinations_address_disjoint_heads_without_a_reserved_prefix() {
         let slots = [255, 0, 1, 93, 0];
         let segments: Vec<_> = slots
             .iter()
@@ -958,20 +958,22 @@ mod tests {
         let mut out = StepInputs::default();
         direct_destinations(&mut out, &segments);
         let bytes = &out.buffers["gdn_direct_dests"];
-        assert_eq!(bytes.len(), slots.len() * 32 * 128 * 4);
+        assert_eq!(bytes.len(), slots.len() * 32 * 4);
+        let mut seen = BTreeSet::new();
         for (t, &slot) in slots.iter().enumerate() {
             for h in 0..32 {
-                for i in 0..128 {
-                    let at = ((t * 32 + h) * 128 + i) * 4;
-                    let id = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
-                    if slot == 0 {
-                        assert_eq!(id, 0);
-                    } else {
-                        let row = (128 * h + i) as u32;
-                        assert_eq!(id, 126_064 * slot + row);
+                let at = (t * 32 + h) * 4;
+                let id = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+                if slot == 0 {
+                    assert_eq!(id, 0);
+                } else {
+                    assert!(seen.insert(id));
+                    assert_eq!(id, 985 * slot + h as u32);
+                    // Eight prefill chunks must exactly cover each decode head.
+                    for c in 0..8 {
                         assert_eq!(
-                            512 * u64::from(id),
-                            64_544_768 * u64::from(slot) + 512 * u64::from(row)
+                            u64::from(id) * MATRIX_HEAD + c * 8192,
+                            (u64::from(slot) * 7880 + h as u64 * 8 + c) * 8192
                         );
                     }
                 }

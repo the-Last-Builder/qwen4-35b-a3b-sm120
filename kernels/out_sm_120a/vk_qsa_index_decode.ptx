@@ -16,7 +16,7 @@
     ld.param.u32 %r0, [tokens];
     ld.param.u32 %r1, [seq_slots_m1];
     mov.u32 %r2, 1;
-    mad.lo.u32 %r3, %r1, 126064, %r2;
+    mad.lo.u32 %r3, %r1, 126080, %r2;
     mov.u32 %r4, %ctaid.x;
     mov.u32 %r5, %tid.x;
     mul.wide.u32 %rd5, %r4, 4;

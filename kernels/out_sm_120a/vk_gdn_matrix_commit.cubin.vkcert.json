@@ -1,11 +1,11 @@
 {
-  "cubin_sha256": "f296c3f259f4faccf5f4962cde1d35a3621685b7501a2cb4d39b05b7d0377dfc",
+  "cubin_sha256": "087c0571eb704496158ab2eac36a184d7b6bd6221eaaf6a2ddf3150e677f3e93",
   "entry": "vk_gdn_matrix_commit",
   "format_version": 1,
   "launch_sha256": "29dbeaded7e73fa6372d4878cb6261dbcc410cff4c4cf067ecd247d534776037",
   "multicast_verified": false,
-  "ptx_sha256": "476b9e63fd8ae6ae4bfbb7d336ae55c6419fe8563186d48d729da13248dd6346",
+  "ptx_sha256": "450f927cd4fecb216eb4c2b721807ce8b033f0672e2e3eef9f0861fbf73762f6",
   "solver": "dual",
-  "spec_sha256": "271399fe7a7276ea62a1c4275d51979806102fbbde8db4f3cc958da5e00f44d1",
+  "spec_sha256": "b03bb08dbf5f1dbb97bc71c47db26e98e46e27d4ad7f990fa6e7b6946642d3ac",
   "target_sm": "sm_120a"
 }

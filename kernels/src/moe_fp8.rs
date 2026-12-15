@@ -64,12 +64,11 @@ fn gate_up(mode: Projection) -> Kernel {
         pw("product", "mul", &["activated", "u"]),
         pw("act", "cast_bf16", &["product"]),
     ]);
-    let (variant, threads) = if mode == Projection::Decode {
-        ("decode", 256)
+    if mode == Projection::Decode {
+        s.finish(k, "decode", ["tokens", "8", "32"], 128)
     } else {
-        ("fused", 32)
-    };
-    s.finish(k, variant, ["tokens", "8", "16"], threads)
+        s.finish(k, "fused", ["tokens", "8", "16"], 32)
+    }
 }
 
 fn down(mode: Projection) -> Kernel {
@@ -111,12 +110,11 @@ fn down(mode: Projection) -> Kernel {
         _ => project(&mut k, act, experts, [down], (HIDDEN, 512), true, scale),
     };
     store(&mut k, routed, i, sum);
-    let (variant, threads) = if mode == Projection::Decode {
-        ("decode", 256)
+    if mode == Projection::Decode {
+        s.finish(k, "decode", ["tokens", "8", "128"], 128)
     } else {
-        ("stage", 32)
-    };
-    s.finish(k, variant, ["tokens", "8", "64"], threads)
+        s.finish(k, "stage", ["tokens", "8", "64"], 32)
+    }
 }
 
 // An expert has one FP32 scale for each 128 x 128 tile. Reduce the K axis
@@ -205,6 +203,31 @@ fn weights(
     (w, scales)
 }
 
+fn dot16<const N: usize>(
+    k: &mut KernelBuilder,
+    words: [[Reg32; 4]; N],
+    lo: [Reg32; 4],
+    hi: [Reg32; 4],
+    partials: [RegF32; N],
+) {
+    for (i, pairs) in lo
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .chain(hi.as_chunks::<2>().0)
+        .enumerate()
+    {
+        let values = words.map(|v| k.unpack_e4m3x4_to_f32(v[i]));
+        for (pair, offset) in pairs.iter().zip([0, 2]) {
+            let (a, b) = k.unpack_bf16x2_to_f32(*pair);
+            for (p, v) in partials.into_iter().zip(values) {
+                k.fma_f32_into(p, a, v[offset], p);
+                k.fma_f32_into(p, b, v[offset + 1], p);
+            }
+        }
+    }
+}
+
 fn project<const N: usize>(
     k: &mut KernelBuilder,
     x: Reg64,
@@ -246,22 +269,7 @@ fn project<const N: usize>(
             let xp = k.global_addr_2d(x, b, 256, j, 2);
             let lo = k.ld_global_v4_b32(xp, 0);
             let hi = k.ld_global_v4_b32(xp, 16);
-            for (i, pairs) in lo
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .chain(hi.as_chunks::<2>().0)
-                .enumerate()
-            {
-                let values = words.map(|v| k.unpack_e4m3x4_to_f32(v[i]));
-                for (pair, offset) in pairs.iter().zip([0, 2]) {
-                    let (a, b) = k.unpack_bf16x2_to_f32(*pair);
-                    for (p, v) in partials.into_iter().zip(values) {
-                        k.fma_f32_into(p, a, v[offset], p);
-                        k.fma_f32_into(p, b, v[offset + 1], p);
-                    }
-                }
-            }
+            dot16(k, words, lo, hi, partials);
         });
         let activation = activation_scale.map(|p| {
             let at = k.mad_lo_u32_imm(input, blocks, b);
@@ -297,8 +305,8 @@ fn project_decode<const N: usize>(
     let which = k.shr_u32_imm(tid, 3);
     let index = k.mad_lo_u32_imm(token, 8, rank);
     let expert = id_at(k, experts, index);
-    let row = k.mad_lo_u32_imm(tile, 32, which);
-    let group = k.shr_u32_imm(tile, 2);
+    let row = k.mad_lo_u32_imm(tile, 16, which);
+    let group = k.shr_u32_imm(tile, 3);
     let input = if width == HIDDEN { token } else { index };
     let blocks = width / 128;
     let x = k.global_addr_1d(x, input, width * 2);
@@ -307,22 +315,6 @@ fn project_decode<const N: usize>(
         let s = k.global_addr_2d(scales, expert, (rows / 128) * blocks * 4, group, blocks * 4);
         (w, s)
     });
-    let scales = k.declare_shared("scales", SmemAlign::B4, "f32", 4, blocks);
-    let scales = k.smem_base(&scales);
-    let first = k.setp_eq_u32_imm(tid, 0);
-    k.if_then(first, |k| {
-        let src = k.global_addr_1d(scale, input, blocks * 4);
-        for j in 0..blocks / 4 {
-            let values = k.ld_global_v4_f32(src, (16 * j) as i32);
-            for (i, v) in values.into_iter().enumerate() {
-                let dst = k.add_u32_imm(scales, 16 * j + 4 * i as u32);
-                k.st_shared_f32(dst, v);
-            }
-        }
-    });
-    let planes = stage_bf16_stripe(k, x, tid, width, 0);
-    let count = planes.len() as u32;
-    k.bar_sync();
     let sums = bases.map(|_| k.const_f32(0.));
     let zero = k.const_f32(0.);
     let b = k.const_u32(0);
@@ -332,23 +324,14 @@ fn project_decode<const N: usize>(
             let p = k.global_addr_2d(w, b, 128, sub, 16);
             k.ld_global_v4_b32(p, 0)
         });
-        let j = k.mad_lo_u32_imm(b, 8, sub);
-        let j = k.mul_lo_u32_imm(j, 16 / count);
+        // The four rows in a warp reuse one 256-byte activation block.
+        let xp = k.global_addr_2d(x, b, 256, sub, 32);
+        let lo = k.ld_global_v4_b32(xp, 0);
+        let hi = k.ld_global_v4_b32(xp, 16);
+        let at = k.mad_lo_u32_imm(input, blocks, b);
+        let activation = load_f32(k, scale, at);
         let partials = words.map(|_| k.const_f32(0.));
-        for i in 0..4 {
-            let weights = words.map(|v| k.unpack_e4m3x4_to_f32(v[i]));
-            for l in 0..4 {
-                let element = i * 4 + l;
-                let col = k.add_u32_imm(j, element as u32 / count);
-                let addr = k.mad_lo_u32_imm(col, 4, planes[element % count as usize]);
-                let a = k.ld_shared_f32(addr);
-                for (p, v) in partials.into_iter().zip(weights) {
-                    k.fma_f32_into(p, a, v[l], p);
-                }
-            }
-        }
-        let addr = k.mad_lo_u32_imm(b, 4, scales);
-        let activation = k.ld_shared_f32(addr);
+        dot16(k, words, lo, hi, partials);
         for n in 0..N {
             let mut partial = partials[n];
             for offset in [4, 2, 1] {
@@ -389,16 +372,14 @@ mod tests {
             assert_eq!(decode.spec.params, reference.spec.params);
             assert_eq!(decode.spec.dims, reference.spec.dims);
             assert_eq!(decode.spec.math, reference.spec.math);
-            assert_eq!(decode.launch.grid, reference.launch.grid);
-            assert_eq!(decode.launch.block, [256, 1, 1]);
-            let (stage, dot) = decode.ptx.split_once("bar.sync 0;").unwrap();
-            assert_eq!(
-                stage.matches("ld.global.v4.f32").count(),
-                if projections == 2 { 4 } else { 1 }
-            );
-            assert_eq!(dot.matches("ld.global.v4.b32").count(), projections);
-            assert_eq!(dot.matches("ld.shared.f32").count(), 17);
-            assert_eq!(dot.matches("ld.global.f32").count(), projections);
+            let tiles = if projections == 2 { "32" } else { "128" };
+            assert_eq!(decode.launch.grid, ["tokens", "8", tiles]);
+            assert_eq!(decode.launch.block, [128, 1, 1]);
+            let dot = &decode.ptx;
+            assert!(!dot.contains("bar.sync"));
+            assert!(!dot.contains(".shared"));
+            assert_eq!(dot.matches("ld.global.v4.b32").count(), projections + 2);
+            assert_eq!(dot.matches("ld.global.f32").count(), projections + 1);
             let distances: Vec<_> = dot
                 .lines()
                 .filter(|line| line.contains("shfl.sync.bfly.b32"))
@@ -414,17 +395,7 @@ mod tests {
         // block sums, isolating indexing and scale order from reassociation noise.
         let values = [-3.5_f32, -1.75, -0.125, 0., 0.0625, 0.75, 1.5, 2.25];
         for width in [512, 2048] {
-            let lanes = width / 256;
             let x: Vec<_> = (0..width).map(|i| values[(i * 5 + i / 17) % 8]).collect();
-            let shared: Vec<_> = (0..lanes)
-                .map(|plane| {
-                    x.iter()
-                        .skip(plane)
-                        .step_by(lanes)
-                        .copied()
-                        .collect::<Vec<_>>()
-                })
-                .collect();
             for row in 0..32 {
                 let mut serial = 0.;
                 let mut parallel = 0.;
@@ -434,8 +405,7 @@ mod tests {
                     let reference = (start..start + 128).fold(0., |sum, i| x[i].mul_add(w(i), sum));
                     let mut partial: [f32; 8] = std::array::from_fn(|lane| {
                         let base = start + 16 * lane;
-                        (base..base + 16)
-                            .fold(0., |sum, i| shared[i % lanes][i / lanes].mul_add(w(i), sum))
+                        (base..base + 16).fold(0., |sum, i| x[i].mul_add(w(i), sum))
                     });
                     for d in [4, 2, 1] {
                         partial = std::array::from_fn(|i| partial[i] + partial[i ^ d]);

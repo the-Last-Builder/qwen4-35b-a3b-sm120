@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_ple_conv_commit",
-      "sha256": "7585f17fc6eefa39431010fc9f775e1ec12939b56fed4376765b4a1fef405ef9",
+      "sha256": "3d3382efd83bdba9ff3175dd533a7bd8897e91b8eace3f91473b6e6995162363",
       "source": "vk_ple_conv_commit.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"

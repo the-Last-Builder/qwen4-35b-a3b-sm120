@@ -53,7 +53,7 @@
         "groups"
       ],
       "value_range": {
-        "max": 32146320.0,
+        "max": 32150400.0,
         "min": 0.0
       }
     },
@@ -63,7 +63,7 @@
       "kind": "buffer",
       "name": "tail",
       "shape": [
-        "126064 * seq_slots_m1 + 1",
+        "126080 * seq_slots_m1 + 1",
         "128"
       ],
       "value_range": {

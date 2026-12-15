@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_moe_fp8_down_decode",
-      "sha256": "73acb2a4f7fa928cde963513312c337357b7b717759876b56f0261956aad10ee",
+      "sha256": "ead704e2886b54d2b805f58f00c36b471e1c6c0e1e53c60f19e3ce12b6331a53",
       "source": "vk_moe_fp8_down_decode.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -29,11 +29,11 @@
               "Const": 8
             },
             {
-              "Const": 64
+              "Const": 128
             }
           ],
           "block": [
-            256,
+            128,
             1,
             1
           ],

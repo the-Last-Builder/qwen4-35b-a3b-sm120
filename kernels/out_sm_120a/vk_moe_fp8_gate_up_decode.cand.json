@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_moe_fp8_gate_up_decode",
-      "sha256": "3c31d6a5707b52590175f76b6c8f5c918dbae50683080b185539938062f5effd",
+      "sha256": "8eb2187d4bca7414f378b86c21d8da8eeb047eea579f42c766072bc5cd3adda1",
       "source": "vk_moe_fp8_gate_up_decode.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -29,11 +29,11 @@
               "Const": 8
             },
             {
-              "Const": 16
+              "Const": 32
             }
           ],
           "block": [
-            256,
+            128,
             1,
             1
           ],

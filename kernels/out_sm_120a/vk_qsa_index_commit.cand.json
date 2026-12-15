@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_qsa_index_commit",
-      "sha256": "4ce642f3f7b76fce1e2a2a0994005f8d3358d997a9ae108385ed9ca4495fa8d8",
+      "sha256": "9cfd9a1fb8988760625a565d3ef7ccfc42ec4fd21614e8cad8c1086218797157",
       "source": "vk_qsa_index_commit.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"

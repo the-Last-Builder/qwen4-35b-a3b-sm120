@@ -7,7 +7,7 @@ target_sm = "sm_120a"
 [metadata]
 precision = "bf16_dense_fp8_e4m3_experts"
 kv_dtype = "bf16"
-dense_projection = "gemv_through_eight_rows_then_cublaslt"
+dense_projection = "gemv_single_row_then_cublaslt"
 rope = "fp64_reduced_angles_fp32_trig"
 gdn_prefill = "wy_chunk_64"
 gdn_decode = "recurrent_single_step"

@@ -10,14 +10,17 @@ pub(crate) const QSA_LAYERS: u64 = LAYERS as u64 / 4;
 pub(crate) const GDN_LAYERS: u64 = LAYERS as u64 - QSA_LAYERS;
 const KV_TOKEN: u64 = 2 * 2 * 256 * 2 + 128 * 2 / 4;
 pub(crate) const KV_LAYER: u64 = TOKENS_PER_PAGE as u64 * KV_TOKEN;
-pub(crate) const MATRIX_LAYER: u64 = 32 * 128 * 128 * 4;
+pub(crate) const MATRIX_HEAD: u64 = 128 * 128 * 4;
+pub(crate) const MATRIX_LAYER: u64 = 32 * MATRIX_HEAD;
 pub(crate) const CONV_LAYER: u64 = 3 * WIDTH * 2;
 pub(crate) const CONV: u64 = GDN_LAYERS * MATRIX_LAYER;
 pub(crate) const PLE_HISTORY: u64 = CONV + GDN_LAYERS * CONV_LAYER;
 pub(crate) const PLE_CONV: u64 = PLE_HISTORY + (2_u64 * 4).next_multiple_of(128);
 pub(crate) const INDEX_TAIL: u64 = PLE_CONV + 9 * WIDTH * 2;
 pub(crate) const INDEX_LAYER: u64 = 128 * 4;
-const SEQUENCE_BYTES: u64 = INDEX_TAIL + QSA_LAYERS * INDEX_LAYER;
+// Physical head IDs must index disjoint 64 KiB regions across slot boundaries.
+pub(crate) const SEQUENCE_BYTES: u64 =
+    (INDEX_TAIL + QSA_LAYERS * INDEX_LAYER).next_multiple_of(MATRIX_HEAD);
 
 pub(crate) struct State {
     pub kv: StateId,
@@ -41,7 +44,7 @@ mod tests {
         let mut b = StepBuilder::new();
         State::declare(&mut b);
         assert_eq!(b.paged_frame_bytes().unwrap(), Some(675840));
-        assert_eq!(b.per_seq_frame_bytes().unwrap(), Some(64544768));
+        assert_eq!(b.per_seq_frame_bytes().unwrap(), Some(64_552_960));
         assert_eq!(
             [
                 KV_LAYER,
@@ -51,7 +54,7 @@ mod tests {
                 INDEX_TAIL,
                 SEQUENCE_BYTES
             ],
-            [67584, 62914560, 64389120, 64389248, 64536704, 64541824]
+            [67584, 62914560, 64389120, 64389248, 64536704, 64552960]
         );
     }
 }

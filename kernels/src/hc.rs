@@ -19,10 +19,12 @@ fn mix() -> Kernel {
     let up = s.bf16(&mut k, "up", &shape, "in");
     let out = s.bf16(&mut k, "x", &["8*tokens", "256"], "out");
     s.tokens(&mut k);
-    let token = k.ctaid_x();
-    let warp = k.warpid();
-    let lane = k.laneid();
-    let tile = k.mad_lo_u32_imm(token, 32, warp);
+    // One warp consumes one aligned 256-channel tile per CTA.
+    let block = k.ctaid_x();
+    let token = k.shr_u32_imm(block, 3);
+    let part = k.and_b32_imm(block, 7);
+    let lane = k.tid_x();
+    let tile = k.mad_lo_u32_imm(token, 32, part);
     let up = k.global_addr_2d(up, tile, 512, lane, 16);
     let norm = k.global_addr_2d(norm, tile, 512, lane, 16);
     let mut sums = [k.const_f32(0.); 8];
@@ -36,8 +38,7 @@ fn mix() -> Kernel {
         }
     }
     let quarter = sums.map(|v| k.mul_f32_imm(v, 0.25));
-    let tile = k.mad_lo_u32_imm(token, 8, warp);
-    let dst = k.global_addr_2d(out, tile, 512, lane, 16);
+    let dst = k.global_addr_2d(out, block, 512, lane, 16);
     store8(&mut k, dst, 0, quarter);
     s.math = vec![
         pw("gate", "sigmoid", &["up"]),
@@ -47,7 +48,7 @@ fn mix() -> Kernel {
         pw("rounded", "cast_bf16", &["scaled"]),
         reshape("x", "rounded", &["8*tokens", "256"]),
     ];
-    s.reference(k, "tokens")
+    s.finish(k, "decode_opt", ["8*tokens", "1", "1"], 32)
 }
 
 // The fused producer exposes eight 256-channel tiles per stream; the standalone
@@ -375,9 +376,12 @@ mod tests {
 
     #[test]
     fn hc_vectorizes_all_channels_and_keeps_the_injection_scalar() {
-        for (kernel, grid, loads, scalars) in [(add(), "4*tokens", 2, 1), (mix(), "tokens", 8, 0)] {
+        for (kernel, grid, threads, loads, scalars) in [
+            (add(), "4*tokens", 256, 2, 1),
+            (mix(), "8*tokens", 32, 8, 0),
+        ] {
             assert_eq!(kernel.launch.grid, [grid, "1", "1"]);
-            assert_eq!(kernel.launch.block, [256, 1, 1]);
+            assert_eq!(kernel.launch.block, [threads, 1, 1]);
             assert_eq!(kernel.ptx.matches("ld.global.v4.b32").count(), loads);
             assert_eq!(kernel.ptx.matches("ld.global.b16").count(), scalars);
             assert_eq!(kernel.ptx.matches("st.global.v4.b32").count(), 1);

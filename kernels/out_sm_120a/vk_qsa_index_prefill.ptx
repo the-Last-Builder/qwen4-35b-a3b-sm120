@@ -17,7 +17,7 @@
     ld.param.u32 %r0, [groups];
     ld.param.u32 %r1, [seq_slots_m1];
     mov.u32 %r2, 1;
-    mad.lo.u32 %r3, %r1, 126064, %r2;
+    mad.lo.u32 %r3, %r1, 126080, %r2;
     ld.param.u32 %r4, [max_rows];
     mov.u32 %r5, %ctaid.x;
     mov.u32 %r6, %tid.x;

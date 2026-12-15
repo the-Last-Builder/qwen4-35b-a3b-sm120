@@ -17,7 +17,7 @@
       "kind": "buffer",
       "name": "state",
       "shape": [
-        "7879 * seq_slots_m1 + 256",
+        "7880 * seq_slots_m1 + 256",
         "2048"
       ],
       "value_range": {
@@ -34,7 +34,7 @@
         "chunks"
       ],
       "value_range": {
-        "max": 2009400.0,
+        "max": 2009655.0,
         "min": 0.0
       }
     },

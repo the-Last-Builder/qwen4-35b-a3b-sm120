@@ -17,7 +17,7 @@
       "kind": "buffer",
       "name": "history",
       "shape": [
-        "7879 * seq_slots_m1 + 18",
+        "7880 * seq_slots_m1 + 18",
         "4096"
       ],
       "value_range": {
@@ -34,7 +34,7 @@
         "chunks"
       ],
       "value_range": {
-        "max": 2009162.0,
+        "max": 2009417.0,
         "min": 0.0
       }
     },

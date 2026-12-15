@@ -467,14 +467,11 @@ fn decode_addresses_the_physical_gdn_planes_with_the_correct_row_offsets() {
     let graph = package(Qwen4Config::default()).reference_graph();
     let view = inspect(&graph);
     let decode = view.programs.iter().find(|p| p.name == "decode").unwrap();
+    assert_eq!(graph.per_seq_frame_bytes().unwrap(), Some(64_552_960));
     let dests = &view.buffers[graph.buf_id("gdn_direct_dests").unwrap().index()];
     assert_eq!(
         dests.shape,
-        [
-            DimExpr::var(graph.var_id("seqs").unwrap()),
-            32.into(),
-            128.into()
-        ]
+        [DimExpr::var(graph.var_id("seqs").unwrap()), 32.into()]
     );
     for (name, codes, arg, prefix, chunks, offset) in [
         (
@@ -670,9 +667,9 @@ fn packed_chunk_mixed_and_decode_dispatch() {
         assert_eq!(inputs.buffers.len(), if decode { 29 } else { 44 });
         assert_eq!(word(&inputs, "kv_rows", 0), 42 * 660 + 31);
         assert_eq!(word(&inputs, "kv_rows", 1), 42 * 660 + 63);
-        assert_eq!(word(&inputs, "tail_rows", 0), 126064 * 2);
+        assert_eq!(word(&inputs, "tail_rows", 0), 126080 * 2);
         if !decode {
-            assert_eq!(word(&inputs, "index_sources", 0), 126064 * 2);
+            assert_eq!(word(&inputs, "index_sources", 0), 126080 * 2);
             assert_eq!(word(&inputs, "index_rows", 0), 0);
             assert_eq!(word(&inputs, "index_rows", 1), 4096);
         }
@@ -687,17 +684,17 @@ fn packed_chunk_mixed_and_decode_dispatch() {
         if decode {
             assert_eq!(decode_len(&inputs, 0), 32);
             assert_eq!(decode_len(&inputs, second), 201);
-            assert_eq!(word(&inputs, "gdn_direct_dests", 8191), 5 * 126_064 + 4095);
+            assert_eq!(word(&inputs, "gdn_direct_dests", 63), 5 * 985 + 31);
         } else {
             assert_eq!(word(&inputs, "kv_lens", 0), 32);
             assert_eq!(word(&inputs, "kv_lens", second), 201);
-            assert_eq!(word(&inputs, "matrix_destinations", 767), 5 * 7879 + 255);
+            assert_eq!(word(&inputs, "matrix_destinations", 767), 5 * 7880 + 255);
         }
-        assert_eq!(word(&inputs, "ple_sources", 18), 2 * 7879);
-        assert_eq!(word(&inputs, "gdn_destinations", 11), 2 * 7879 + 5);
+        assert_eq!(word(&inputs, "ple_sources", 18), 2 * 7880);
+        assert_eq!(word(&inputs, "gdn_destinations", 11), 2 * 7880 + 5);
         if !decode {
-            assert_eq!(word(&inputs, "matrix_sources", 256), 2 * 7879);
-            assert_eq!(word(&inputs, "gdn_sources", 11), 2 * 7879 + 5);
+            assert_eq!(word(&inputs, "matrix_sources", 256), 2 * 7880);
+            assert_eq!(word(&inputs, "gdn_sources", 11), 2 * 7880 + 5);
             assert_eq!(word(&inputs, "gdn_chunk_rows", 64), second as u32);
             assert_eq!(inputs.vars["gdn_chunks"], 2);
             assert_eq!(inputs.vars["gdn_num_chunks"], 1);
@@ -892,10 +889,12 @@ fn gemm_selects_static_output_width_and_tiles_packed_rows() {
         let many = packed.when.unwrap();
         assert_eq!(op.params[small.param.index()].name, "m");
         assert_eq!(small.param, many.param);
-        assert_eq!((small.min, small.max, many.min, many.max), (1, 8, 9, 4096));
+        assert_eq!((small.min, small.max, many.min, many.max), (1, 1, 2, 4096));
         let n = DimExpr::param(makos::step::ParamIdx(3));
         let (blocks, threads) = if one_row {
             (n, k as u32 / 8)
+        } else if k == 2048 {
+            (n.ceil_div(4), 128)
         } else {
             (n.ceil_div(8), 256)
         };
@@ -911,6 +910,8 @@ fn gemm_selects_static_output_width_and_tiles_packed_rows() {
     }
     for program in &view.programs {
         let mut projections = 0;
+        let mut streaming = 0;
+        let mut weight_bytes = 0;
         for call in &program.calls {
             let op = &view.ops[call.op.index()];
             if !op.name.starts_with("gemm_bf16_k") {
@@ -926,8 +927,13 @@ fn gemm_selects_static_output_width_and_tiles_packed_rows() {
             assert_eq!(call.args[3], CallArg::Dim((*n).into()));
             let suffix = if *n <= 1024 || *k >= 4096 { "_1r" } else { "" };
             assert_eq!(op.name, format!("gemm_bf16_k{k}{suffix}"), "n={n}");
+            if op.name == "gemm_bf16_k2048" {
+                streaming += 1;
+                weight_bytes += n * k * 2;
+            }
             projections += 1;
         }
+        assert_eq!((streaming, weight_bytes), (73, 2_904_555_520));
         assert_eq!(projections, 645, "{}", program.name);
     }
 }
@@ -992,21 +998,21 @@ fn ple_and_gdn_chunk_boundaries_reset_and_advance_history() {
     for (i, row) in [14, 15, 0, 1, 2, 3].into_iter().enumerate() {
         assert_eq!(word(&out, "gdn_tail", 6 + i), row);
     }
-    assert_eq!(word(&out, "ple_destinations", 35), 244266);
-    assert_eq!(word(&out, "gdn_destinations", 11), 244254);
-    assert_eq!(word(&out, "matrix_destinations", 511), 244504);
+    assert_eq!(word(&out, "ple_destinations", 35), 31 * 7880 + 17);
+    assert_eq!(word(&out, "gdn_destinations", 11), 31 * 7880 + 5);
+    assert_eq!(word(&out, "matrix_destinations", 511), 31 * 7880 + 255);
     let next = one_slot(2, &[10]);
     assert_eq!(pkg.plan_step(&next, &mut out).program_name, "decode");
     assert_eq!(word(&out, "in_ple_rows", 0), 9458220);
     assert_eq!(word(&out, "in_ple_rows", 8), 86700434);
     assert_eq!(word(&out, "in_ple_rows", 15), 152055654);
-    assert_eq!(word(&out, "gdn_destinations", 6), 31 * 7879);
-    assert_eq!(word(&out, "gdn_direct_dests", 0), 31 * 126_064);
+    assert_eq!(word(&out, "gdn_destinations", 6), 31 * 7880);
+    assert_eq!(word(&out, "gdn_direct_dests", 0), 31 * 985);
     for key in ["gdn_sources", "gdn_tail", "matrix_sources", "compact_slots"] {
         assert!(!out.buffers.contains_key(key));
     }
     assert_eq!(word(&out, "ple_sources", 31), 0);
-    assert_eq!(word(&out, "ple_sources", 32), 31 * 7879 + 14);
+    assert_eq!(word(&out, "ple_sources", 32), 31 * 7880 + 14);
     assert_eq!(
         pkg.plan_step(&one_slot(0, &[10]), &mut out).program_name,
         "decode"
@@ -1338,22 +1344,15 @@ fn padded_decode_and_all_pad_graph_warmup_isolate_mutable_state() {
             assert!(kv_rows.insert(k) && kv_rows.insert(v));
             assert_eq!(decode_len(&out, s), 1);
             assert_eq!(word(&out, "tails", s), 165 * page);
-            assert_eq!(word(&out, "tail_rows", s), 126064 * slot);
+            assert_eq!(word(&out, "tail_rows", s), 126080 * slot);
             assert_eq!(word(&out, "active", s), f32::from(slot != 0).to_bits());
             assert_eq!(
                 &out.buffers["in_ple_rows"][64 * s..64 * (s + 1)],
                 &out.buffers["in_ple_rows"][..64]
             );
-            for i in 0..4096 {
-                let code = word(&out, "gdn_direct_dests", s * 4096 + i);
-                assert_eq!(
-                    code,
-                    if slot == 0 {
-                        0
-                    } else {
-                        slot * 126_064 + i as u32
-                    }
-                );
+            for i in 0..32 {
+                let code = word(&out, "gdn_direct_dests", s * 32 + i);
+                assert_eq!(code, if slot == 0 { 0 } else { slot * 985 + i as u32 });
             }
             for (prefix, chunks) in [("ple", 18), ("gdn", 6)] {
                 for i in 0..chunks {
@@ -1362,7 +1361,7 @@ fn padded_decode_and_all_pad_graph_warmup_isolate_mutable_state() {
                         assert_eq!(word(&out, "ple_sources", index), 0);
                     }
                     let dst = word(&out, &format!("{prefix}_destinations"), index);
-                    assert_eq!(dst, if slot == 0 { 0 } else { 7879 * slot + i as u32 });
+                    assert_eq!(dst, if slot == 0 { 0 } else { 7880 * slot + i as u32 });
                 }
             }
         }
@@ -1406,7 +1405,7 @@ fn prefix_tail_tokens_hydrate_ple_after_a_vericache_block() {
     assert_eq!(pkg.plan_step(&chunk, &mut out).program_name, "prefill");
     assert_eq!(word(&out, "in_ple_rows", 0), 9458220);
     assert_eq!(word(&out, "in_ple_rows", 8), 86700434);
-    assert_eq!(word(&out, "matrix_sources", 256), 31 * 7879);
+    assert_eq!(word(&out, "matrix_sources", 256), 31 * 7880);
     let resumed = out.buffers["in_ple_rows"].clone();
     assert_eq!(
         pkg.plan_step(&one_slot(514, &[12]), &mut out).program_name,

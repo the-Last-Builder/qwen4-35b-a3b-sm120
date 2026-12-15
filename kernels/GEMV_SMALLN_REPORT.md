@@ -1,5 +1,7 @@
 # Small-N BF16 GEMV and vectorized hyper-connections · sm_120a
 
+> Historical measurements and launch recipe. For current frame strides, dispatch and cubins, see the [decode report](DECODE_REPORT.md) and [deployment ABI](../KERNEL_ABI.md).
+
 All seven entries in [gemv_smalln_manifest.json](out_sm_120a/gemv_smalln_manifest.json) passed **contract, memory, sync, functional and numerics** with both Z3 and CVC5 and compiled with zero spill bytes. A second build reproduced every file byte-for-byte. Verification times below are CPU `--verify-only` durations, **not GPU execution times**. Instruction counts are static `cuobjdump --dump-sass` counts per cubin.
 
 | Symbol | Grid | Block | Regs/thread | Shared B | Spill B | Verify ms | LDG.E.128 | STG.E.128 |
