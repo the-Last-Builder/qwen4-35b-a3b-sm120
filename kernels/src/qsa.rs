@@ -82,136 +82,82 @@ fn attention(split: bool) -> Kernel {
     let head = k.mad_lo_u32_imm(kv_head, 8, warp);
     let row = k.mad_lo_u32_imm(t, 16, head);
     let keys = id_at(&mut k, lens, t);
-    let (m, l) = if split {
-        // Retain the original striped schedule for the normalized split and LSE.
-        let query = k.global_addr_2d(q, row, 512, lane, 2);
-        let qs: [_; 8] = std::array::from_fn(|j| {
-            let p = k.add_u64_imm(query, 64 * j as u64);
-            k.ld_global_bf16_as_f32(p)
-        });
-        let base = k.mad_lo_u32_imm(kv_head, 256, lane);
-        let pages = k.global_addr_1d(table, t, 132);
-        let m = k.const_f32(-1.0e30);
-        let l = k.const_f32(0.);
-        let acc = qs.map(|_| k.const_f32(0.));
-        let start = k.const_u32(0);
-        k.while_lt_u32_step(start, keys, 1, |k, j| {
-            let group = k.shr_u32_imm(j, 2);
-            let page = id_at(k, pages, group);
-            let offset = k.and_b32_imm(j, 3);
-            let id = k.mad_lo_u32_imm(page, 4, offset);
-            let kp = k.global_addr_2d(key, id, 1024, base, 2);
-            let vp = k.global_addr_2d(value, id, 1024, base, 2);
-            let mut dot = k.const_f32(0.);
-            for (d, q) in qs.into_iter().enumerate() {
-                let p = k.add_u64_imm(kp, d as u64 * 64);
-                let x = k.ld_global_bf16_as_f32(p);
-                dot = k.fma_f32(q, x, dot);
+    let query = k.global_addr_2d(q, row, 512, lane, 16);
+    let qs = load8(&mut k, query, 0);
+    let base = k.mad_lo_u32_imm(kv_head, 32, lane);
+    let m = k.const_f32(-1.0e30);
+    let l = k.const_f32(0.);
+    let acc = qs.map(|_| k.const_f32(0.));
+    // Warps 0..4 fetch K, 4..8 fetch V. Each writes four 32-word
+    // stripes so all eight query warps can read the same tile bank-wise.
+    let tiles = k.declare_shared("tiles", SmemAlign::B4, "u32", 4, 1024);
+    let tiles = k.smem_base(&tiles);
+    let dst = k.mad_lo_u32_imm(warp, 128, lane);
+    let dst = k.mad_lo_u32_imm(dst, 4, tiles);
+    let src = k.mad_lo_u32_imm(lane, 4, tiles);
+    let slot = k.and_b32_imm(warp, 3);
+    let is_key = k.setp_lt_u32_imm(warp, 4);
+    let last = k.sub_s32_imm(keys, 1);
+    let start = k.const_u32(0);
+    k.while_lt_u32_step(start, keys, 4, |k, j| {
+        let group = k.shr_u32_imm(j, 2);
+        let entry = k.mad_lo_u32_imm(t, if split { 33 } else { 513 }, group);
+        let page = id_at(k, table, entry);
+        let rank = k.add_u32(j, slot);
+        // Keep producers active on tails, but never read an unfilled row.
+        let bounded = k.min_u32(rank, last);
+        let offset = k.and_b32_imm(bounded, 3);
+        let id = k.mad_lo_u32_imm(page, 4, offset);
+        let stage = |k: &mut KernelBuilder, ptr| {
+            let p = k.global_addr_2d(ptr, id, 1024, base, 16);
+            for (i, pair) in k.ld_global_v4_b32(p, 0).into_iter().enumerate() {
+                let a = k.add_u32_imm(dst, i as u32 * 128);
+                k.st_shared_u32(a, pair);
             }
-            let vs: [_; 8] = std::array::from_fn(|d| {
-                let p = k.add_u64_imm(vp, d as u64 * 64);
-                k.ld_global_bf16_as_f32(p)
-            });
-            let sum = k.warp_reduce_sum_f32(dot);
-            let score = k.mul_f32_imm(sum, std::f32::consts::LOG2_E / 16.);
-            let next = k.max_f32(m, score);
-            let rescale = k.sub_f32(m, next);
-            let alpha = k.ex2_approx_f32(rescale);
-            let shift = k.sub_f32(score, next);
-            let prob = k.ex2_approx_f32(shift);
-            k.fma_f32_into(l, l, alpha, prob);
-            for (v, a) in vs.into_iter().zip(acc) {
-                let term = k.mul_f32(prob, v);
-                k.fma_f32_into(a, a, alpha, term);
-            }
-            k.assign_f32(m, next);
-        });
-        let dst = k.global_addr_2d(out, row, 1024, lane, 4);
-        for (j, a) in acc.into_iter().enumerate() {
-            let p = k.add_u64_imm(dst, 128 * j as u64);
-            let o = k.div_rn_f32(a, l);
-            k.st_global_f32(p, o);
-        }
-        (m, l)
-    } else {
-        let query = k.global_addr_2d(q, row, 512, lane, 16);
-        let qs = load8(&mut k, query, 0);
-        let base = k.mad_lo_u32_imm(kv_head, 32, lane);
-        let m = k.const_f32(-1.0e30);
-        let l = k.const_f32(0.);
-        let acc = qs.map(|_| k.const_f32(0.));
-        // Warps 0..4 fetch K, 4..8 fetch V. Each writes four 32-word
-        // stripes so all eight query warps can read the same tile bank-wise.
-        let tiles = k.declare_shared("tiles", SmemAlign::B4, "u32", 4, 1024);
-        let tiles = k.smem_base(&tiles);
-        let dst = k.mad_lo_u32_imm(warp, 128, lane);
-        let dst = k.mad_lo_u32_imm(dst, 4, tiles);
-        let src = k.mad_lo_u32_imm(lane, 4, tiles);
-        let slot = k.and_b32_imm(warp, 3);
-        let is_key = k.setp_lt_u32_imm(warp, 4);
-        let last = k.sub_s32_imm(keys, 1);
-        let start = k.const_u32(0);
-        k.while_lt_u32_step(start, keys, 4, |k, j| {
-            let group = k.shr_u32_imm(j, 2);
-            let entry = k.mad_lo_u32_imm(t, 513, group);
-            let page = id_at(k, table, entry);
-            let rank = k.add_u32(j, slot);
-            // Keep producers active on tails, but never read an unfilled row.
-            let bounded = k.min_u32(rank, last);
-            let offset = k.and_b32_imm(bounded, 3);
-            let id = k.mad_lo_u32_imm(page, 4, offset);
-            let stage = |k: &mut KernelBuilder, ptr| {
-                let p = k.global_addr_2d(ptr, id, 1024, base, 16);
-                for (i, pair) in k.ld_global_v4_b32(p, 0).into_iter().enumerate() {
-                    let a = k.add_u32_imm(dst, i as u32 * 128);
-                    k.st_shared_u32(a, pair);
+        };
+        k.if_else(is_key, |k| stage(k, key), |k| stage(k, value));
+        k.bar_sync();
+        for pos in 0..4 {
+            let rank = k.add_u32_imm(j, pos);
+            let valid = k.setp_lt_u32(rank, keys);
+            k.if_then(valid, |k| {
+                let mut read = |plane| {
+                    let pairs: [_; 4] = std::array::from_fn(|i| {
+                        let a = k.add_u32_imm(src, plane + pos * 512 + i as u32 * 128);
+                        let pair = k.ld_shared_u32(a);
+                        let (lo, hi) = k.unpack_bf16x2_to_f32(pair);
+                        [lo, hi]
+                    });
+                    std::array::from_fn::<_, 8, _>(|i| pairs[i / 2][i % 2])
+                };
+                let ks = read(0);
+                let vs = read(2048);
+                let mut dot = k.const_f32(0.);
+                for (q, x) in qs.into_iter().zip(ks) {
+                    dot = k.fma_f32(q, x, dot);
                 }
-            };
-            k.if_else(is_key, |k| stage(k, key), |k| stage(k, value));
-            k.bar_sync();
-            for pos in 0..4 {
-                let rank = k.add_u32_imm(j, pos);
-                let valid = k.setp_lt_u32(rank, keys);
-                k.if_then(valid, |k| {
-                    let mut read = |plane| {
-                        let pairs: [_; 4] = std::array::from_fn(|i| {
-                            let a = k.add_u32_imm(src, plane + pos * 512 + i as u32 * 128);
-                            let pair = k.ld_shared_u32(a);
-                            let (lo, hi) = k.unpack_bf16x2_to_f32(pair);
-                            [lo, hi]
-                        });
-                        std::array::from_fn::<_, 8, _>(|i| pairs[i / 2][i % 2])
-                    };
-                    let ks = read(0);
-                    let vs = read(2048);
-                    let mut dot = k.const_f32(0.);
-                    for (q, x) in qs.into_iter().zip(ks) {
-                        dot = k.fma_f32(q, x, dot);
-                    }
-                    let sum = k.warp_reduce_sum_f32(dot);
-                    let score = k.mul_f32_imm(sum, std::f32::consts::LOG2_E / 16.);
-                    let next = k.max_f32(m, score);
-                    let rescale = k.sub_f32(m, next);
-                    let alpha = k.ex2_approx_f32(rescale);
-                    let shift = k.sub_f32(score, next);
-                    let prob = k.ex2_approx_f32(shift);
-                    k.fma_f32_into(l, l, alpha, prob);
-                    for (v, a) in vs.into_iter().zip(acc) {
-                        let term = k.mul_f32(prob, v);
-                        k.fma_f32_into(a, a, alpha, term);
-                    }
-                    k.assign_f32(m, next);
-                });
-            }
-            k.bar_sync();
-        });
-        let dst = k.global_addr_2d(out, row, 1024, lane, 32);
-        for half in 0..2 {
-            let y = std::array::from_fn(|i| k.div_rn_f32(acc[4 * half + i], l));
-            k.st_global_v4_f32(dst, 16 * half as i32, y);
+                let sum = k.warp_reduce_sum_f32(dot);
+                let score = k.mul_f32_imm(sum, std::f32::consts::LOG2_E / 16.);
+                let next = k.max_f32(m, score);
+                let rescale = k.sub_f32(m, next);
+                let alpha = k.ex2_approx_f32(rescale);
+                let shift = k.sub_f32(score, next);
+                let prob = k.ex2_approx_f32(shift);
+                k.fma_f32_into(l, l, alpha, prob);
+                for (v, a) in vs.into_iter().zip(acc) {
+                    let term = k.mul_f32(prob, v);
+                    k.fma_f32_into(a, a, alpha, term);
+                }
+                k.assign_f32(m, next);
+            });
         }
-        (m, l)
-    };
+        k.bar_sync();
+    });
+    let dst = k.global_addr_2d(out, row, 1024, lane, 32);
+    for half in 0..2 {
+        let y = std::array::from_fn(|i| k.div_rn_f32(acc[4 * half + i], l));
+        k.st_global_v4_f32(dst, 16 * half as i32, y);
+    }
     s.math.push(json!({"op":"attention","out":"out","q":"q","k":"k","v":"v","scale":0.0625,"causal":false,"page_table":"selected","kv_lens":"kv_lens"}));
     if let Some(lse) = lse {
         let leader = k.setp_eq_u32_imm(lane, 0);

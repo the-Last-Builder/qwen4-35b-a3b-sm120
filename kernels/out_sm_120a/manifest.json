@@ -1697,9 +1697,9 @@
       "variant": "paged",
       "symbol": "vk_qsa_attention_split",
       "cubin": "vk_qsa_attention_split.cubin",
-      "cubin_sha256": "b2fd22d07ce9988c1a971355e36245d38aef071473a363953453aaa0b961d5ba",
+      "cubin_sha256": "9236179eed12a28431758afe94f99ff40f0e423d4fb2fdd5560068faf0ee8191",
       "vkcert": "vk_qsa_attention_split.cubin.vkcert.json",
-      "vkcert_sha256": "0721d17490a866ff4e9a7bf7128484fc39d2414014db9ddaa66d56767f3cb71f",
+      "vkcert_sha256": "33c248cd4d5d749fb401cd2534b1227560d2a2e213f7876562b970d038fc8759",
       "candidate": "vk_qsa_attention_split.candidate.json",
       "params": [
         "q",

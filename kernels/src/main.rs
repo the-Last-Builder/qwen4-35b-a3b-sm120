@@ -441,7 +441,10 @@ fn included(name: &str, op: &str) -> bool {
         return name == GROUPED;
     }
     match name {
-        QSA_VEC_SMEM => matches!(op, "qsa_attention" | "qsa_attention_reduce_gate"),
+        QSA_VEC_SMEM => matches!(
+            op,
+            "qsa_attention" | "qsa_attention_split" | "qsa_attention_reduce_gate"
+        ),
         PREVIOUS => !matches!(inventory(op), UNIFIED | "manifest.json"),
         UNIFIED => inventory(op) != "manifest.json",
         "manifest.json" => !matches!(
@@ -843,11 +846,13 @@ mod tests {
         assert_eq!(split.launch.grid, ["2", "tokens", "16"]);
         assert_eq!(split.launch.block, attention.launch.block);
         assert_eq!(split.spec.math[0]["out_lse"], "lse");
-        assert_eq!(attention.ptx.matches("ld.global.v4.b32").count(), 3);
-        assert_eq!(attention.ptx.matches("st.global.v4.f32").count(), 2);
-        assert_eq!(attention.ptx.matches("bar.sync 0;").count(), 2);
-        assert_eq!(attention.ptx.matches("st.shared.u32").count(), 8);
-        assert_eq!(attention.ptx.matches("ld.shared.u32").count(), 32);
+        for kernel in [attention, split] {
+            assert_eq!(kernel.ptx.matches("ld.global.v4.b32").count(), 3);
+            assert_eq!(kernel.ptx.matches("st.global.v4.f32").count(), 2);
+            assert_eq!(kernel.ptx.matches("bar.sync 0;").count(), 2);
+            assert_eq!(kernel.ptx.matches("st.shared.u32").count(), 8);
+            assert_eq!(kernel.ptx.matches("ld.shared.u32").count(), 32);
+        }
         let merge = generated
             .iter()
             .find(|k| k.spec.op_name == "qsa_attention_reduce_gate")
