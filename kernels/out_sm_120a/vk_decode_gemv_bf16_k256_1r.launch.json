@@ -1,9 +1,9 @@
 {
-  "entry": "vk_hc_mix_v4",
+  "entry": "vk_decode_gemv_bf16_k256_1r",
   "target_sm": "sm_120a",
   "grid": [
-    "8*tokens",
-    "1",
+    "n",
+    "m",
     "1"
   ],
   "block": [

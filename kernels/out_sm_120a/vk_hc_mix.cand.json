@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_hc_mix",
-      "sha256": "b60825ade5fc7c86d2991c12c668420ebdda5955fc4e9be71c0440946266efe8",
+      "sha256": "56318a7c59514d3a5abde685d648c78b314531c2fbf44b4efddf369eb0fb3585",
       "source": "vk_hc_mix.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -23,14 +23,7 @@
           "entry": "vk_hc_mix",
           "grid": [
             {
-              "Mul": [
-                {
-                  "Const": 8
-                },
-                {
-                  "Param": 3
-                }
-              ]
+              "Param": 3
             },
             {
               "Const": 1

@@ -5,7 +5,7 @@ use makos::step::DType::{BF16, F32, FP8E4M3, U32};
 use makos::step::{
     Access, DType, DimExpr, KernelArg, ModuleKind, OpId, ParamIdx, ResourceSlice, StepBuilder,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 #[derive(Clone, Copy)]
 enum Arg {
@@ -159,8 +159,24 @@ fn kernel(
     }))
 }
 
-fn dense(b: &mut StepBuilder, manifest: &KernelManifest, k: u64) -> Result<OpId, Diagnostic> {
-    let name = format!("decode_gemv_bf16_k{k}");
+// Projection N is fixed at graph construction. A launch has only one
+// `when` range, reserved for the dynamic packed row count M.
+fn one_row_gemv(k: u64, n: u64) -> bool {
+    n <= 1024 || matches!(k, 4096 | 8192)
+}
+
+fn dense(
+    b: &mut StepBuilder,
+    manifest: &KernelManifest,
+    k: u64,
+    one_row: bool,
+) -> Result<OpId, Diagnostic> {
+    let (suffix, grid_x, threads) = if one_row {
+        ("_1r", "n", k as u32 / 8)
+    } else {
+        ("", "cdiv(n, 8)", 256)
+    };
+    let name = format!("decode_gemv_bf16_k{k}{suffix}");
     let symbol = format!("vk_{name}");
     let sha = manifest.digest(
         &name,
@@ -171,8 +187,8 @@ fn dense(b: &mut StepBuilder, manifest: &KernelManifest, k: u64) -> Result<OpId,
             Dim.signature("n"),
             Dim.signature("m"),
         ],
-        ["cdiv(n, 8)", "m", "1"],
-        256,
+        [grid_x, "m", "1"],
+        threads,
     )?;
     let module = b.module(
         &symbol,
@@ -181,17 +197,22 @@ fn dense(b: &mut StepBuilder, manifest: &KernelManifest, k: u64) -> Result<OpId,
         ModuleKind::Cubin,
         TARGET,
     );
-    Ok(b.op(format!("gemm_bf16_k{k}"), |op| {
+    Ok(b.op(format!("gemm_bf16_k{k}{suffix}"), |op| {
         let x = op.buf("x", BF16, Access::In);
         let w = op.buf("w", BF16, Access::In);
         let y = op.buf("out", BF16, Access::Out);
         let n = op.dim("n");
         let m = op.dim("m");
+        let blocks = if one_row {
+            n.into()
+        } else {
+            DimExpr::param(n).ceil_div(8)
+        };
         op.kernel(
             module,
             symbol,
-            [DimExpr::param(n).ceil_div(8), m.into(), 1.into()],
-            [256, 1, 1],
+            [blocks, m.into(), 1.into()],
+            [threads, 1, 1],
             vec![
                 KernelArg::param(x),
                 KernelArg::param(w),
@@ -217,14 +238,25 @@ fn dense(b: &mut StepBuilder, manifest: &KernelManifest, k: u64) -> Result<OpId,
 macro_rules! declare_ops {
     ($($name:ident [$x:literal, $y:literal, $z:literal; $threads:literal] ($($param:ident: $kind:expr),+);)+) => {
         pub struct Ops {
-            pub gemm: BTreeMap<u64, OpId>,
+            gemm: BTreeMap<(u64, bool), OpId>,
             $(pub $name: OpId,)+
         }
         impl Ops {
-            pub fn declare(b: &mut StepBuilder, manifest: &KernelManifest) -> Result<Self, Diagnostic> {
+            pub fn gemm(&self, k: u64, n: u64) -> OpId {
+                self.gemm[&(k, one_row_gemv(k, n))]
+            }
+
+            pub fn declare(
+                b: &mut StepBuilder,
+                manifest: &KernelManifest,
+                projection_shapes: &BTreeSet<[u64; 2]>,
+            ) -> Result<Self, Diagnostic> {
                 let mut gemm = BTreeMap::new();
-                for k in [256, 512, 2048, 4096, 8192] {
-                    gemm.insert(k, dense(b, manifest, k)?);
+                for &[n, k] in projection_shapes {
+                    let one_row = one_row_gemv(k, n);
+                    if let Entry::Vacant(op) = gemm.entry((k, one_row)) {
+                        op.insert(dense(b, manifest, k, one_row)?);
+                    }
                 }
                 Ok(Self {
                     gemm,
@@ -239,8 +271,8 @@ declare_ops! {
     embed ["4*tokens", "1", "1"; 256] (ids: Read(U32), weight: Read(BF16), h: Write(BF16), tokens: Dim);
     hc_norm ["4*tokens", "1", "1"; 256] (x: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
     hc_silu ["tokens", "1", "1"; 256] (x: Update(BF16), tokens: Dim);
-    hc_mix ["8*tokens", "1", "1"; 256] (norm: Read(BF16), up: Read(BF16), x: Write(BF16), tokens: Dim);
-    hc_add ["32*tokens", "1", "1"; 256] (h: Update(BF16), y: Read(BF16), inject: Read(BF16), tokens: Dim);
+    hc_mix ["tokens", "1", "1"; 256] (norm: Read(BF16), up: Read(BF16), x: Write(BF16), tokens: Dim);
+    hc_add ["4*tokens", "1", "1"; 256] (h: Update(BF16), y: Read(BF16), inject: Read(BF16), tokens: Dim);
 
     ple_ngram_gather ["tokens", "16", "1"; 32] (table: Read(FP8E4M3), rows: Read(U32), scale: Read(BF16), embedding: Write(BF16), tokens: Dim);
     ple_gate_bf16 ["4*tokens", "1", "1"; 256] (key: Read(BF16), query: Read(BF16), value: Read(BF16), gate: Write(BF16), tokens: Dim);
@@ -321,4 +353,17 @@ declare_ops! {
     moe_merge ["8*tokens", "1", "1"; 256] (routed: Read(BF16), weights: Read(BF16), shared: Read(BF16), shared_gate: Read(BF16), y: Write(BF16), tokens: Dim);
     gather_tail_masked ["seqs", "1", "1"; 256] (x: Read(BF16), tail_indices: Read(U32), tail: Write(BF16), seqs: Dim);
     logits_argmax_parallel ["seqs", "1", "1"; 512] (raw: Read(BF16), logits: Write(F32), sampled: Write(U32), seqs: Dim);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::one_row_gemv;
+
+    #[test]
+    fn one_row_gemv_selects_the_inclusive_width_boundary() {
+        for k in [256, 512, 2048, 4096, 8192] {
+            assert!(one_row_gemv(k, 1024), "k={k}");
+            assert_eq!(one_row_gemv(k, 1025), k >= 4096, "k={k}");
+        }
+    }
 }

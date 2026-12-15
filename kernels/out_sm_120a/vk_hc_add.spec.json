@@ -13,8 +13,8 @@
       "kind": "buffer",
       "name": "h",
       "shape": [
-        "32*tokens",
-        "256"
+        "4*tokens",
+        "2048"
       ],
       "value_range": {
         "max": 65536.0,
@@ -27,8 +27,8 @@
       "kind": "buffer",
       "name": "y",
       "shape": [
-        "8*tokens",
-        "256"
+        "tokens",
+        "2048"
       ],
       "value_range": {
         "max": 65536.0,
@@ -70,7 +70,6 @@
       "shape": [
         "tokens",
         "4",
-        "1",
         "1"
       ]
     },
@@ -107,8 +106,7 @@
       "shape": [
         "tokens",
         "1",
-        "8",
-        "256"
+        "2048"
       ]
     },
     {
@@ -127,8 +125,7 @@
       "shape": [
         "tokens",
         "4",
-        "8",
-        "256"
+        "2048"
       ]
     },
     {
@@ -153,8 +150,8 @@
       "op": "reshape",
       "out": "h",
       "shape": [
-        "32*tokens",
-        "256"
+        "4*tokens",
+        "2048"
       ]
     }
   ]

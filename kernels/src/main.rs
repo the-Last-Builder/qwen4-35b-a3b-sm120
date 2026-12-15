@@ -44,6 +44,7 @@ const GROUPED: &str = "grouped_moe_manifest.json";
 const QSA_VEC_SMEM: &str = "qsa_vec_smem_manifest.json";
 const LONGCTX: &str = "longctx_topk_manifest.json";
 const PAD16: &str = "pad16_moe_manifest.json";
+const SMALL_N: &str = "gemv_smalln_manifest.json";
 const PREVIOUS: &str = "wave2c_manifest.json";
 const UNIFIED: &str = "wave2d_manifest.json";
 
@@ -414,9 +415,9 @@ fn inventory(name: &str) -> &'static str {
         | "fused_gdn_silu_qk_norm"
         | "fused_hc_add_norm"
         | "fused_moe_merge_hc_add"
-        | "hc_norm_v4"
-        | "hc_mix_v4" => FUSION,
+        | "hc_norm_v4" => FUSION,
         "moe_pad_experts_16" => PAD16,
+        op if op.starts_with("decode_gemv_bf16_") && op.ends_with("_1r") => SMALL_N,
         op if op.starts_with("moe_group_") => GROUPED,
         "moe_pack_e4m3"
         | "moe_unpack_bf16"
@@ -452,10 +453,16 @@ fn inventory(name: &str) -> &'static str {
 }
 
 fn included(name: &str, op: &str) -> bool {
+    if name == SMALL_N {
+        return inventory(op) == SMALL_N || matches!(op, "hc_add" | "hc_mix");
+    }
     match inventory(op) {
         GROUPED => return matches!(name, GROUPED | PAD16 | "manifest.json"),
         LONGCTX | FUSION | PAD16 => return name == inventory(op),
         _ => (),
+    }
+    if inventory(op) == SMALL_N && name != "manifest.json" {
+        return false;
     }
     match name {
         QSA_VEC_SMEM => matches!(
@@ -467,6 +474,10 @@ fn included(name: &str, op: &str) -> bool {
         "manifest.json" => !matches!(
             op,
             "add_sigmoid_gated"
+                | "decode_gemv_bf16_k256_1r"
+                | "decode_gemv_bf16_k512_1r"
+                | "decode_gemv_bf16_k4096"
+                | "decode_gemv_bf16_k8192"
                 | "embed_lookup"
                 | "expand_4stream"
                 | "fused_gated_shared_hc_combine"
@@ -502,7 +513,7 @@ fn main() -> Result<()> {
         {
             return Err("unified manifests require a full build; use a separate manifest for filtered builds".into());
         }
-        name @ (GROUPED | PAD16 | FUSION | LONGCTX | PREVIOUS | UNIFIED | "manifest.json" | QSA_VEC_SMEM) => {
+        name @ (GROUPED | PAD16 | FUSION | LONGCTX | SMALL_N | PREVIOUS | UNIFIED | "manifest.json" | QSA_VEC_SMEM) => {
             kernels.retain(|k| included(name, &k.spec.op_name))
         }
         "candidates_manifest.json" => kernels.retain(|k| k.variant != "reference"),
@@ -881,7 +892,7 @@ mod tests {
                 .contains(&common::reshape("qkv", "rounded", &["tokens", "8192"]))
         );
         assert!(!qk.ptx.contains("ld.global.b16"));
-        for (name, loads) in [("hc_mix_v4", 8), ("hc_norm_v4", 2)] {
+        for (name, loads) in [("hc_mix", 8), ("hc_norm_v4", 2)] {
             let k = kernel(name);
             assert_eq!(k.ptx.matches("ld.global.v4.b32").count(), loads);
             assert_eq!(k.ptx.matches("st.global.v4.b32").count(), 1);
@@ -1059,7 +1070,7 @@ mod tests {
             .into_iter()
             .filter(|k| included(FUSION, &k.spec.op_name))
             .collect();
-        assert_eq!(candidates.len(), 7);
+        assert_eq!(candidates.len(), 6);
         for k in candidates {
             assert_eq!(inventory(&k.launch.entry), FUSION);
             assert!(!included("manifest.json", &k.spec.op_name));
@@ -1069,6 +1080,7 @@ mod tests {
 
     #[test]
     fn unified_manifest_binds_all_generated_inputs_and_cubins() {
+        assert_inventory(SMALL_N);
         assert_inventory(GROUPED);
         assert_inventory(QSA_VEC_SMEM);
         assert_inventory(PAD16);

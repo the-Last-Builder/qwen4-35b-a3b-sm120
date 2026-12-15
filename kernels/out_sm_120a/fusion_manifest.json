@@ -156,34 +156,6 @@
       "spills": 0
     },
     {
-      "op_name": "hc_mix_v4",
-      "variant": "decode_opt",
-      "symbol": "vk_hc_mix_v4",
-      "cubin": "vk_hc_mix_v4.cubin",
-      "cubin_sha256": "d1320e286a63f7e9be10c699d0fd618dbc9a574ff02be385080b6095b25d398a",
-      "vkcert": "vk_hc_mix_v4.cubin.vkcert.json",
-      "vkcert_sha256": "adaa5977be0798516ada3000272bf6b6b2dbcad7ae024aac50e6c066ee406350",
-      "candidate": "vk_hc_mix_v4.candidate.json",
-      "params": [
-        "norm",
-        "up",
-        "x",
-        "tokens"
-      ],
-      "grid": [
-        "8*tokens",
-        "1",
-        "1"
-      ],
-      "block": [
-        32,
-        1,
-        1
-      ],
-      "regs": 39,
-      "spills": 0
-    },
-    {
       "op_name": "hc_norm_v4",
       "variant": "decode_opt",
       "symbol": "vk_hc_norm_v4",
