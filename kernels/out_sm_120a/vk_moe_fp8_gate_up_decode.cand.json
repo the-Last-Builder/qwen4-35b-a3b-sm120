@@ -1,0 +1,139 @@
+{
+  "op": "moe_fp8_gate_up_decode",
+  "provenance": {
+    "target_sm": "sm_120a",
+    "repro_cmd": "verikernel compile --ptx vk_moe_fp8_gate_up_decode.ptx --spec vk_moe_fp8_gate_up_decode.spec.json --launch vk_moe_fp8_gate_up_decode.launch.json --out-cubin vk_moe_fp8_gate_up_decode.cubin --out-candidate vk_moe_fp8_gate_up_decode.candidate.json --op moe_fp8_gate_up_decode --module-name vk_moe_fp8_gate_up_decode --timeout-ms 30000"
+  },
+  "modules": [
+    {
+      "name": "vk_moe_fp8_gate_up_decode",
+      "sha256": "3c31d6a5707b52590175f76b6c8f5c918dbae50683080b185539938062f5effd",
+      "source": "vk_moe_fp8_gate_up_decode.cubin",
+      "kind": "Cubin",
+      "target_sm": "sm_120a"
+    }
+  ],
+  "locals": [],
+  "launches": [
+    {
+      "when": null,
+      "action": {
+        "Kernel": {
+          "module": 0,
+          "entry": "vk_moe_fp8_gate_up_decode",
+          "grid": [
+            {
+              "Param": 8
+            },
+            {
+              "Const": 8
+            },
+            {
+              "Const": 16
+            }
+          ],
+          "block": [
+            256,
+            1,
+            1
+          ],
+          "shared_mem": {
+            "Const": 0
+          },
+          "cluster": null,
+          "pdl": false,
+          "args": [
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 0
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 1
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 2
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 3
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 4
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 5
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 6
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 7
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 8
+                },
+                "dtype": "U32"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

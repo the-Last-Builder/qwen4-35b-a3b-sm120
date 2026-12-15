@@ -2,67 +2,124 @@ use crate::common::*;
 use serde_json::json;
 
 pub fn kernels() -> Vec<Kernel> {
-    [(256, 32), (512, 64), (2048, 256), (4096, 512), (8192, 1024)]
-        .map(|(width, threads)| decode(width, threads))
-        .into()
+    [256, 512, 2048, 4096, 8192].map(decode).into()
 }
 
-fn decode(width: u32, threads: u32) -> Kernel {
+fn decode(width: u32) -> Kernel {
     let (mut s, mut k) = OpSpec::new(&format!("decode_gemv_bf16_k{width}"));
     let size = width.to_string();
-    let x = s.bf16(&mut k, "x", &["1", &size], "in");
+    let x = s.bf16(&mut k, "x", &["m", &size], "in");
     let w = s.bf16(&mut k, "w", &["n", &size], "in");
-    let out = s.bf16(&mut k, "out", &["n", "1"], "out");
-    s.dim(&mut k, "n", 1, VOCAB);
-    let row = k.ctaid_x();
-    let tid = if threads == 32 {
-        k.laneid()
-    } else {
-        reduction_thread(&mut k)
-    };
-    let xp = k.global_addr_1d(x, tid, 16);
-    let wp = k.global_addr_2d(w, row, 2 * width, tid, 16);
-    // Each lane consumes an aligned 16-byte vector at a CTA-wide stride.
-    let mut partial = k.const_f32(0.);
-    for step in 0..width / (threads * 8) {
-        let offset = (step * threads * 16) as i32;
-        let a = load8(&mut k, xp, offset);
-        let b = load8(&mut k, wp, offset);
-        for i in 0..8 {
-            partial = k.fma_f32(a[i], b[i], partial);
+    let out = s.bf16(&mut k, "out", &["m", "n"], "out");
+    let n = s.dim(&mut k, "n", 1, VOCAB);
+    s.dim(&mut k, "m", 1, 8);
+    let tile = k.ctaid_x();
+    let token = k.ctaid_y();
+    let tid = k.tid_x();
+    let warp = k.warpid();
+    let row = k.mad_lo_u32_imm(tile, 8, warp);
+    let lane = k.laneid();
+    let xp = k.global_addr_1d(x, token, 2 * width);
+    let stripes = width.div_ceil(2048);
+    let steps = width.min(2048) / 256;
+    let planes: Vec<_> = (0..stripes)
+        .map(|stripe| stage_bf16_stripe(&mut k, xp, tid, width, stripe))
+        .collect();
+    k.bar_sync();
+    // Even the short final tile (including n=1 and n=4) stages a complete x.
+    let tail = k.setp_ge_u32(row, n);
+    k.return_if(tail);
+    let wp = k.global_addr_2d(w, row, 2 * width, lane, 16);
+    let mut total = k.const_f32(0.);
+    for (stripe, bases) in planes.iter().enumerate() {
+        let mut sums: [_; 8] = std::array::from_fn(|_| k.const_f32(0.));
+        let vector_len = bases.len() as u32;
+        for step in 0..steps {
+            let offset = stripe as u32 * 4096 + step * 512;
+            let weights = load8(&mut k, wp, offset as i32);
+            for (j, b) in weights.into_iter().enumerate() {
+                let start = k.mad_lo_u32_imm(lane, 32 / vector_len, bases[j % bases.len()]);
+                let addr = k.add_u32_imm(start, 4 * ((256 * step + j as u32) / vector_len));
+                let a = k.ld_shared_f32(addr);
+                sums[j] = k.fma_f32(a, b, sums[j]);
+            }
         }
+        for half in [4, 2, 1] {
+            for j in 0..half {
+                sums[j] = k.add_f32(sums[j], sums[j + half]);
+            }
+        }
+        let part = k.warp_reduce_sum_f32(sums[0]);
+        total = k.add_f32(total, part);
     }
-    let thread = k.tid_x();
-    let leader = k.setp_eq_u32_imm(thread, 0);
-    if threads == 32 {
-        let total = k.warp_reduce_sum_f32(partial);
-        k.if_then(leader, |k| store(k, out, row, total));
-    } else {
-        let base = write_partials(&mut k, partial, threads);
-        k.if_then(leader, |k| {
-            let total = read_partials(k, base, threads, false);
-            store(k, out, row, total);
-        });
-    }
-    // Dot product of two contiguous rows, partitioned into consecutive
-    // 8-element vectors. This is an exact factorization of sum_{j=0}^K x[j]*w[n,j].
-    let vectors = (width / 8).to_string();
+    let leader = k.setp_eq_u32_imm(lane, 0);
+    k.if_then(leader, |k| {
+        let stride = k.mul_lo_u32_imm(n, 2);
+        let dst = k.mad_wide_u32(token, stride, out);
+        store(k, dst, row, total);
+    });
+    // The flattened K order is stripe, warp step, lane, vector element.
+    // Keep each warp reduction explicit in the proof, as in the PTX.
     s.math = vec![
-        pw("products", "mul", &["x", "w"]),
-        reshape("vectors", "products", &["n", &vectors, "8"]),
+        reshape("input", "x", &["m", "1", &size]),
+        pw("products", "mul", &["input", "w"]),
+        reshape(
+            "vectors",
+            "products",
+            &[
+                "m",
+                "n",
+                &stripes.to_string(),
+                &steps.to_string(),
+                "32",
+                "8",
+            ],
+        ),
     ];
-    for i in 0..8 {
-        s.math.push(json!({"op":"slice","out":format!("p{i}"),"input":"vectors","axis":2,"start":i.to_string(),"end":(i+1).to_string()}));
-    }
-    let mut sum = "p0".to_string();
-    for i in 1..8 {
-        let out = format!("sum{i}");
-        s.math.push(pw(&out, "add", &[&sum, &format!("p{i}")]));
-        sum = out;
-    }
+    let vectors = sum_slices(&mut s, "vectors", 5, 8);
+    let lanes = sum_slices(&mut s, &vectors, 3, steps);
+    s.math
+        .push(json!({"op":"reduce","out":"dots","input":lanes,"kind":"sum","axis":4}));
+    let sum = sum_slices(&mut s, "dots", 2, stripes);
     s.math.extend([
-        json!({"op":"reduce","out":"dot","input":sum,"kind":"sum","axis":1}),
-        pw("out", "cast_bf16", &["dot"]),
+        reshape("rows", &sum, &["m", "n"]),
+        pw("out", "cast_bf16", &["rows"]),
     ]);
-    s.finish(k, "decode_opt", ["n", "1", "1"], threads)
+    s.finish(k, "decode_opt", ["cdiv(n, 8)", "m", "1"], 256)
+}
+
+fn sum_slices(s: &mut OpSpec, input: &str, axis: u32, count: u32) -> String {
+    let mut sum = format!("{input}_0");
+    s.math.push(slice(&sum, input, axis, 0, 1));
+    for i in 1..count {
+        let next = format!("{input}_sum{i}");
+        let part = format!("{input}_{i}");
+        s.math.push(slice(&part, input, axis, i, i + 1));
+        s.math.push(pw(&next, "add", &[&sum, &part]));
+        sum = next;
+    }
+    sum
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_gemv_stages_one_input_row_and_reads_w_by_aligned_vectors() {
+        for width in [256, 512, 2048, 4096, 8192] {
+            let kernel = decode(width);
+            assert_eq!(kernel.spec.dims["m"], json!({"min":1,"max":8}));
+            assert_eq!(kernel.launch.grid, ["cdiv(n, 8)", "m", "1"]);
+            assert_eq!(kernel.launch.block, [256, 1, 1]);
+            let (stage, dot) = kernel.ptx.split_once("bar.sync 0;").unwrap();
+            assert_eq!(stage.matches("st.shared.f32").count(), width as usize / 256);
+            assert_eq!(
+                dot.matches("ld.global.v4.b32").count(),
+                width as usize / 256
+            );
+            assert_eq!(dot.matches("ld.shared.f32").count(), width as usize / 32);
+        }
+        assert_eq!(VOCAB.div_ceil(8), 31040);
+    }
 }

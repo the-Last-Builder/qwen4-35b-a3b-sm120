@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_decode_gemv_bf16_k512",
-      "sha256": "af14177539e574edbd11fcb3fea46c5ed95d5412f008bc40e91a38a153766d0a",
+      "sha256": "2758a37e6dcf57b88190b01ba65ff0a6d5bcd5edbba0583408075273ffea225e",
       "source": "vk_decode_gemv_bf16_k512.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -23,17 +23,22 @@
           "entry": "vk_decode_gemv_bf16_k512",
           "grid": [
             {
-              "Param": 3
+              "CeilDiv": [
+                {
+                  "Param": 3
+                },
+                8
+              ]
             },
             {
-              "Const": 1
+              "Param": 4
             },
             {
               "Const": 1
             }
           ],
           "block": [
-            64,
+            256,
             1,
             1
           ],
@@ -77,6 +82,14 @@
               "Dim": {
                 "expr": {
                   "Param": 3
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 4
                 },
                 "dtype": "U32"
               }

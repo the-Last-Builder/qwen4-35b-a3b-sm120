@@ -67,16 +67,29 @@ fn argmax() -> Kernel {
     s.dim(&mut k, "seqs", 1, MAX_TOKENS);
     let row = k.ctaid_x();
     let tid = k.tid_x();
+    // Keep the vector copy independent of the strided, one-candidate-per-lane
+    // ArgMax proof. The final 2560 values occupy 320 complete vectors.
+    let vector = k.mul_lo_u32_imm(tid, 8);
     let end = k.const_u32(VOCAB);
+    let iv = k.const_u32(0);
+    k.while_lt_u32_step(iv, end, 4096, |k, base| {
+        let col = k.add_u32(base, vector);
+        let valid = k.setp_lt_u32_imm(col, VOCAB);
+        k.if_then(valid, |k| {
+            let src = k.global_addr_2d(raw, row, 2 * VOCAB, col, 2);
+            let dst = k.global_addr_2d(logits, row, 4 * VOCAB, col, 4);
+            let [a, b, c, d, e, f, g, h] = load8(k, src, 0);
+            k.st_global_v4_f32(dst, 0, [a, b, c, d]);
+            k.st_global_v4_f32(dst, 16, [e, f, g, h]);
+        });
+    });
     let iv = k.const_u32(0);
     let best = k.const_f32(-f32::MAX);
     let index = k.const_u32(0);
-    k.while_lt_u32_step(iv, end, 256, |k, base| {
+    k.while_lt_u32_step(iv, end, 512, |k, base| {
         let col = k.add_u32(base, tid);
         let src = k.global_addr_2d(raw, row, 2 * VOCAB, col, 2);
-        let dst = k.global_addr_2d(logits, row, 4 * VOCAB, col, 4);
         let v = k.ld_global_bf16_as_f32(src);
-        k.st_global_f32(dst, v);
         let wins = k.setp_gt_f32(v, best);
         k.selp_u32_into(index, col, index, wins);
         let updated = k.max_f32(best, v);
@@ -85,8 +98,8 @@ fn argmax() -> Kernel {
     let (best, index) = warp_argmax(&mut k, best, index, &[16, 8, 4, 2, 1]);
     let lane = k.laneid();
     let warp = k.shr_u32_imm(tid, 5);
-    let values = k.declare_shared("values", SmemAlign::B4, "f32", 4, 8);
-    let indices = k.declare_shared("indices", SmemAlign::B4, "u32", 4, 8);
+    let values = k.declare_shared("values", SmemAlign::B4, "f32", 4, 16);
+    let indices = k.declare_shared("indices", SmemAlign::B4, "u32", 4, 16);
     let values = k.smem_base(&values);
     let indices = k.smem_base(&indices);
     let leader = k.setp_eq_u32_imm(lane, 0);
@@ -98,13 +111,13 @@ fn argmax() -> Kernel {
         k.st_shared_u32(b, index);
     });
     k.bar_sync();
-    let slot = k.and_b32_imm(lane, 7);
+    let slot = k.and_b32_imm(lane, 15);
     let offset = k.mul_lo_u32_imm(slot, 4);
     let a = k.add_u32(values, offset);
     let b = k.add_u32(indices, offset);
     let best = k.ld_shared_f32(a);
     let index = k.ld_shared_u32(b);
-    let (_, winner) = warp_argmax(&mut k, best, index, &[4, 2, 1]);
+    let (_, winner) = warp_argmax(&mut k, best, index, &[8, 4, 2, 1]);
     let first = k.setp_eq_u32_imm(tid, 0);
     k.if_then(first, |k| {
         let dst = k.global_addr_1d(sampled, row, 4);
@@ -114,7 +127,7 @@ fn argmax() -> Kernel {
         pw("logits", "cast_f32", &["raw"]),
         json!({"op":"top_k","out_indices":"sampled","input":"raw","k":"1","axis":1,"largest":true}),
     ];
-    s.finish(k, "parallel", ["seqs", "1", "1"], 256)
+    s.finish(k, "parallel", ["seqs", "1", "1"], 512)
 }
 
 // The gap and exponential are nonnegative. Keep this bound on the complete
@@ -440,8 +453,10 @@ mod tests {
         let k = argmax();
         assert_eq!(k.spec.params, reference.spec.params);
         assert_eq!(k.spec.math, reference.spec.math);
-        assert_eq!(k.launch.block, reference.launch.block);
+        assert_eq!(k.launch.block, [512, 1, 1]);
         assert_eq!(k.launch.grid, reference.launch.grid);
+        assert_eq!(k.ptx.matches("ld.global.v4.b32").count(), 1);
+        assert_eq!(k.ptx.matches("st.global.v4.f32").count(), 2);
         assert_eq!(k.ptx.matches("ld.global.b16").count(), 1);
         let distances: Vec<_> = k
             .ptx
@@ -451,9 +466,9 @@ mod tests {
             .collect();
         assert_eq!(
             distances,
-            [16, 16, 8, 8, 4, 4, 2, 2, 1, 1, 4, 4, 2, 2, 1, 1]
+            [16, 16, 8, 8, 4, 4, 2, 2, 1, 1, 8, 8, 4, 4, 2, 2, 1, 1]
         );
-        assert_eq!(k.ptx.matches("min.u32").count(), 8);
+        assert_eq!(k.ptx.matches("min.u32").count(), 9);
     }
 
     #[test]

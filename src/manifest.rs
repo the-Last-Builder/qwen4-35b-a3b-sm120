@@ -337,16 +337,16 @@ mod tests {
         ];
         let grid = ["seqs", "1", "1"];
         let symbol = "logits_argmax_parallel";
-        assert!(inventory.digest(symbol, &params, grid, 256).is_ok());
+        assert!(inventory.digest(symbol, &params, grid, 512).is_ok());
         assert!(
             inventory
-                .digest(symbol, &params, ["seqs", "2", "1"], 256)
+                .digest(symbol, &params, ["seqs", "2", "1"], 512)
                 .is_err()
         );
-        assert!(inventory.digest(symbol, &params, grid, 512).is_err());
+        assert!(inventory.digest(symbol, &params, grid, 256).is_err());
         let mut wrong = params;
         wrong[0].2 = Some("out");
-        assert!(inventory.digest(symbol, &wrong, grid, 256).is_err());
+        assert!(inventory.digest(symbol, &wrong, grid, 512).is_err());
         let mut records = inventory.kernels.unwrap();
         let mut record = records.remove(symbol).unwrap().kernel;
         record.regs = 0;

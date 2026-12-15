@@ -1,0 +1,15 @@
+{
+  "entry": "vk_moe_fp8_down_decode",
+  "target_sm": "sm_120a",
+  "grid": [
+    "tokens",
+    "8",
+    "64"
+  ],
+  "block": [
+    256,
+    1,
+    1
+  ],
+  "static_smem_bytes": 2064
+}

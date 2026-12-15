@@ -116,12 +116,7 @@ fn kernel(
     }))
 }
 
-fn dense(
-    b: &mut StepBuilder,
-    manifest: &KernelManifest,
-    k: u64,
-    threads: u32,
-) -> Result<OpId, Diagnostic> {
+fn dense(b: &mut StepBuilder, manifest: &KernelManifest, k: u64) -> Result<OpId, Diagnostic> {
     let name = format!("decode_gemv_bf16_k{k}");
     let symbol = format!("vk_{name}");
     let sha = manifest.digest(
@@ -131,9 +126,10 @@ fn dense(
             Read(BF16).signature("w"),
             Write(BF16).signature("out"),
             Dim.signature("n"),
+            Dim.signature("m"),
         ],
-        ["n", "1", "1"],
-        threads,
+        ["cdiv(n, 8)", "m", "1"],
+        256,
     )?;
     let module = b.module(
         &symbol,
@@ -148,19 +144,20 @@ fn dense(
         let y = op.buf("out", BF16, Access::Out);
         let n = op.dim("n");
         let m = op.dim("m");
-        op.kernel_1d(
+        op.kernel(
             module,
             symbol,
-            n,
-            threads,
+            [DimExpr::param(n).ceil_div(8), m.into(), 1.into()],
+            [256, 1, 1],
             vec![
                 KernelArg::param(x),
                 KernelArg::param(w),
                 KernelArg::param(y),
                 KernelArg::dim_u32(n),
+                KernelArg::dim_u32(m),
             ],
         )
-        .when(m, 1, 1);
+        .when(m, 1, 8);
         op.gemm(
             ResourceSlice::param(x),
             ResourceSlice::param(w),
@@ -170,7 +167,7 @@ fn dense(
             k,
         )
         .trans_b(true)
-        .when(m, 2, 32768);
+        .when(m, 9, 32768);
     }))
 }
 
@@ -184,7 +181,7 @@ macro_rules! declare_ops {
             pub fn declare(b: &mut StepBuilder, manifest: &KernelManifest) -> Result<Self, Diagnostic> {
                 let mut gemm = BTreeMap::new();
                 for k in [256, 512, 2048, 4096, 8192] {
-                    gemm.insert(k, dense(b, manifest, k, (k / 8) as u32)?);
+                    gemm.insert(k, dense(b, manifest, k)?);
                 }
                 Ok(Self {
                     gemm,
@@ -258,8 +255,10 @@ declare_ops! {
     moe_fp8_quant_act_bf16 ["tokens", "16", "1"; 32] (x: Read(BF16), x_q: Write(BF16), x_scale: Write(F32), tokens: Dim);
     moe_fp8_gate_up ["tokens", "8", "16"; 32] (x: Read(BF16), experts: Read(U32), x_scale: Read(F32), gate: Read(FP8E4M3), gate_scale: Read(F32), up: Read(FP8E4M3), up_scale: Read(F32), act: Write(BF16), tokens: Dim);
     moe_fp8_down ["tokens", "8", "64"; 32] (act: Read(BF16), experts: Read(U32), act_scale: Read(F32), down: Read(FP8E4M3), down_scale: Read(F32), routed: Write(BF16), tokens: Dim);
+    moe_fp8_gate_up_decode ["tokens", "8", "16"; 256] (x: Read(BF16), experts: Read(U32), x_scale: Read(F32), gate: Read(FP8E4M3), gate_scale: Read(F32), up: Read(FP8E4M3), up_scale: Read(F32), act: Write(BF16), tokens: Dim);
+    moe_fp8_down_decode ["tokens", "8", "64"; 256] (act: Read(BF16), experts: Read(U32), act_scale: Read(F32), down: Read(FP8E4M3), down_scale: Read(F32), routed: Write(BF16), tokens: Dim);
     swiglu ["2*tokens", "1", "1"; 256] (gate: Read(BF16), up: Read(BF16), act: Write(BF16), tokens: Dim);
     moe_merge ["8*tokens", "1", "1"; 256] (routed: Read(BF16), weights: Read(BF16), shared: Read(BF16), shared_gate: Read(BF16), y: Write(BF16), tokens: Dim);
     gather_tail_masked ["seqs", "1", "1"; 256] (x: Read(BF16), tail_indices: Read(U32), tail: Write(BF16), seqs: Dim);
-    logits_argmax_parallel ["seqs", "1", "1"; 256] (raw: Read(BF16), logits: Write(F32), sampled: Write(U32), seqs: Dim);
+    logits_argmax_parallel ["seqs", "1", "1"; 512] (raw: Read(BF16), logits: Write(F32), sampled: Write(U32), seqs: Dim);
 }

@@ -403,6 +403,8 @@ fn inventory(name: &str) -> &'static str {
         | "moe_gate_up" | "moe_down" | "rope_trig_eval" => PREVIOUS,
         "moe_fp8_gate_up"
         | "moe_fp8_down"
+        | "moe_fp8_gate_up_decode"
+        | "moe_fp8_down_decode"
         | "ple_gate_bf16"
         | "ple_silu_add_bf16"
         | "gdn_output_bf16"

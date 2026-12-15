@@ -2,8 +2,8 @@
   "entry": "vk_decode_gemv_bf16_k2048",
   "target_sm": "sm_120a",
   "grid": [
-    "n",
-    "1",
+    "cdiv(n, 8)",
+    "m",
     "1"
   ],
   "block": [
@@ -11,5 +11,5 @@
     1,
     1
   ],
-  "static_smem_bytes": 32
+  "static_smem_bytes": 8192
 }

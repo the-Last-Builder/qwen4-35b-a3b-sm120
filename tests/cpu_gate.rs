@@ -199,14 +199,12 @@ fn graph_roles_profiles_and_layer_counts() {
         assert_eq!(count("qsa_index_prefill"), if prefill { 10 } else { 0 });
         assert_eq!(count("qsa_index_commit"), if prefill { 10 } else { 0 });
         assert_eq!(count("qsa_index_decode"), if prefill { 0 } else { 10 });
-        for op in [
-            "moe_route",
-            "moe_fp8_gate_up",
-            "moe_fp8_down",
-            "swiglu",
-            "moe_merge",
-        ] {
+        for op in ["moe_route", "swiglu", "moe_merge"] {
             assert_eq!(count(op), 40, "{op}");
+        }
+        for op in ["moe_fp8_gate_up", "moe_fp8_down"] {
+            assert_eq!(count(op), if prefill { 40 } else { 0 });
+            assert_eq!(count(&format!("{op}_decode")), if prefill { 0 } else { 40 });
         }
         assert_eq!(count("moe_fp8_quant_act_bf16"), 120);
         assert_eq!(count("hc_add"), 80);
@@ -298,6 +296,12 @@ fn audit_verikernel_certificates() {
                             let text = match expr {
                                 DimExpr::Const(n) => n.to_string(),
                                 DimExpr::Param(p) => op.params[p.index()].name.clone(),
+                                DimExpr::CeilDiv(dim, divisor) => {
+                                    let DimExpr::Param(p) = **dim else {
+                                        panic!("{expr:?}")
+                                    };
+                                    format!("cdiv({}, {divisor})", op.params[p.index()].name)
+                                }
                                 DimExpr::Mul(dim, n) => {
                                     let (DimExpr::Param(p), DimExpr::Const(n)) = (&**dim, &**n)
                                     else {
@@ -341,7 +345,7 @@ fn audit_verikernel_certificates() {
             }
         }
     }
-    assert_eq!(kernels.len(), 67);
+    assert_eq!(kernels.len(), 69);
     assert_eq!(graph.modules.len(), kernels.len());
 }
 
@@ -598,16 +602,19 @@ fn gemm_supports_when_tiling_on_packed_rows() {
     let view = inspect(&graph);
     for k in [256, 512, 2048, 4096, 8192] {
         let op = &view.ops[graph.op_id(&format!("gemm_bf16_k{k}")).unwrap().index()];
-        let [single, packed] = op.launches.as_slice() else {
+        let [gemv, packed] = op.launches.as_slice() else {
             panic!("expected GEMV/GEMM pair")
         };
-        let one = single.when.unwrap();
+        let small = gemv.when.unwrap();
         let many = packed.when.unwrap();
-        assert_eq!(op.params[one.param.index()].name, "m");
-        assert_eq!(one.param, many.param);
-        assert_eq!((one.min, one.max, many.min, many.max), (1, 1, 2, 32768));
+        assert_eq!(op.params[small.param.index()].name, "m");
+        assert_eq!(small.param, many.param);
+        assert_eq!((small.min, small.max, many.min, many.max), (1, 8, 9, 32768));
         assert!(
-            matches!(&single.action, LaunchAction::Kernel { entry, .. } if entry == &format!("vk_decode_gemv_bf16_k{k}"))
+            matches!(&gemv.action, LaunchAction::Kernel { entry, block, grid, .. }
+                if entry == &format!("vk_decode_gemv_bf16_k{k}")
+                    && *block == [256, 1, 1]
+                    && *grid == [DimExpr::param(makos::step::ParamIdx(3)).ceil_div(8), small.param.into(), 1.into()])
         );
         assert!(
             matches!(packed.action, LaunchAction::Gemm { trans_b: true, k: DimExpr::Const(width), .. } if width == k)

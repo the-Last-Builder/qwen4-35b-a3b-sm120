@@ -272,7 +272,7 @@ impl Step<'_> {
             }
             self.rows(ops.hc_add, &[w.h, w.y, w.inject], b.tokens);
             self.read(&layer.mlp_connection);
-            self.moe(&layer.moe);
+            self.moe(&layer.moe, decode);
             self.rows(ops.hc_add, &[w.h, w.y, w.inject], b.tokens);
         }
         // The checkpoint's final hc_norm belongs to the read-only mixer, not a second norm.
@@ -725,13 +725,18 @@ impl Step<'_> {
         self.project(w.heads, q.out, w.y, b.tokens);
     }
 
-    fn moe(&mut self, m: &Moe) {
+    fn moe(&mut self, m: &Moe, decode: bool) {
         let (w, t, ops) = (self.scratch, self.batch.tokens, self.ops);
+        let (gate_up, down) = if decode {
+            (ops.moe_fp8_gate_up_decode, ops.moe_fp8_down_decode)
+        } else {
+            (ops.moe_fp8_gate_up, ops.moe_fp8_down)
+        };
         self.project(w.x, m.router, w.scores, t);
         self.rows(ops.moe_route, &[w.scores, w.experts, w.weights], t);
         self.rows(ops.moe_fp8_quant_act_bf16, &[w.x, w.quantized, w.scales], t);
         self.rows(
-            ops.moe_fp8_gate_up,
+            gate_up,
             &[
                 w.quantized,
                 w.experts,
@@ -755,7 +760,7 @@ impl Step<'_> {
             });
         }
         self.rows(
-            ops.moe_fp8_down,
+            down,
             &[
                 w.quantized,
                 w.experts,

@@ -35,19 +35,20 @@
       "variant": "decode_opt",
       "symbol": "vk_decode_gemv_bf16_k2048",
       "cubin": "vk_decode_gemv_bf16_k2048.cubin",
-      "cubin_sha256": "2a5d03178afdafd9c93bd120795a80617827653cd9319968f2b49a7e5a634571",
+      "cubin_sha256": "e49834fc45b11e966089c8cf863bed4aef4ae3471c19eb0eee5ae43e93b78320",
       "vkcert": "vk_decode_gemv_bf16_k2048.cubin.vkcert.json",
-      "vkcert_sha256": "43fc781a3e0d802f61c643baf8130dd6b0d405a886dfd121439b94fafb7c2cf1",
+      "vkcert_sha256": "bf221c17daf31339e4924365b85cbedde8c0ede29436353a7e07888c6ffec7d2",
       "candidate": "vk_decode_gemv_bf16_k2048.candidate.json",
       "params": [
         "x",
         "w",
         "out",
-        "n"
+        "n",
+        "m"
       ],
       "grid": [
-        "n",
-        "1",
+        "cdiv(n, 8)",
+        "m",
         "1"
       ],
       "block": [
@@ -55,7 +56,7 @@
         1,
         1
       ],
-      "regs": 21,
+      "regs": 40,
       "spills": 0
     },
     {
@@ -63,27 +64,28 @@
       "variant": "decode_opt",
       "symbol": "vk_decode_gemv_bf16_k256",
       "cubin": "vk_decode_gemv_bf16_k256.cubin",
-      "cubin_sha256": "f34dd0cf8ab7d09a7e03e537263b2091a28530e52c3bba3c8cc433098746f852",
+      "cubin_sha256": "7697c01ea378cd1b12454bd25184a1f5b83f5f914012a4a1e2f72b4783e8dbb6",
       "vkcert": "vk_decode_gemv_bf16_k256.cubin.vkcert.json",
-      "vkcert_sha256": "cce132ede837466c8285339c3537eaa26004684542c078a8ef49a49b2a3e8fe0",
+      "vkcert_sha256": "7ec8b79d2b128707ec041a7f5881dee98a0d3069e4e76c7ecc3d3619a149c05d",
       "candidate": "vk_decode_gemv_bf16_k256.candidate.json",
       "params": [
         "x",
         "w",
         "out",
-        "n"
+        "n",
+        "m"
       ],
       "grid": [
-        "n",
-        "1",
+        "cdiv(n, 8)",
+        "m",
         "1"
       ],
       "block": [
-        32,
+        256,
         1,
         1
       ],
-      "regs": 19,
+      "regs": 25,
       "spills": 0
     },
     {
@@ -91,27 +93,28 @@
       "variant": "decode_opt",
       "symbol": "vk_decode_gemv_bf16_k4096",
       "cubin": "vk_decode_gemv_bf16_k4096.cubin",
-      "cubin_sha256": "4b78b7da3c050e8ca07df83aa84c21f45d4f46b93ad043922d16c498b9341259",
+      "cubin_sha256": "b0d36e15e80b299b2cd93946c956ff6f366e844258e7be7f04de848bc6910ed7",
       "vkcert": "vk_decode_gemv_bf16_k4096.cubin.vkcert.json",
-      "vkcert_sha256": "1981e4278c51503f25bc0e7985c448d5b994e5f9f61c7495f02275694d3af44d",
+      "vkcert_sha256": "191eefd5c08a6ee2dfe5748d0e252bf1b2d9080203f27063f36fa8e351fa78f0",
       "candidate": "vk_decode_gemv_bf16_k4096.candidate.json",
       "params": [
         "x",
         "w",
         "out",
-        "n"
+        "n",
+        "m"
       ],
       "grid": [
-        "n",
-        "1",
+        "cdiv(n, 8)",
+        "m",
         "1"
       ],
       "block": [
-        512,
+        256,
         1,
         1
       ],
-      "regs": 22,
+      "regs": 56,
       "spills": 0
     },
     {
@@ -119,27 +122,28 @@
       "variant": "decode_opt",
       "symbol": "vk_decode_gemv_bf16_k512",
       "cubin": "vk_decode_gemv_bf16_k512.cubin",
-      "cubin_sha256": "af14177539e574edbd11fcb3fea46c5ed95d5412f008bc40e91a38a153766d0a",
+      "cubin_sha256": "2758a37e6dcf57b88190b01ba65ff0a6d5bcd5edbba0583408075273ffea225e",
       "vkcert": "vk_decode_gemv_bf16_k512.cubin.vkcert.json",
-      "vkcert_sha256": "58d3036d80bb42ada6f5d0f6ebb4e445bf2bbb2524b8eaea0828c9939cf79539",
+      "vkcert_sha256": "f852a0512bd9d6bcf5af64c6879190b797f3991800cc5faa686ae02952afcb35",
       "candidate": "vk_decode_gemv_bf16_k512.candidate.json",
       "params": [
         "x",
         "w",
         "out",
-        "n"
+        "n",
+        "m"
       ],
       "grid": [
-        "n",
-        "1",
+        "cdiv(n, 8)",
+        "m",
         "1"
       ],
       "block": [
-        64,
+        256,
         1,
         1
       ],
-      "regs": 21,
+      "regs": 39,
       "spills": 0
     },
     {
@@ -147,27 +151,28 @@
       "variant": "decode_opt",
       "symbol": "vk_decode_gemv_bf16_k8192",
       "cubin": "vk_decode_gemv_bf16_k8192.cubin",
-      "cubin_sha256": "6c3e167781616a37c1bca2929e8c9c51a511d7b843089501c68add2841a76bb6",
+      "cubin_sha256": "4a83074d109ee08b8aa050a67f7e2ce0653e77d4447a016bff2f2f0a6eaaf777",
       "vkcert": "vk_decode_gemv_bf16_k8192.cubin.vkcert.json",
-      "vkcert_sha256": "97d601060b2af7b04c8ef47bf8bbfe674da22fd0a4ee3c4d95ac4ac93e8db6b2",
+      "vkcert_sha256": "c241f84adddecb174d9a40e1d3000c21143a55a9812944b55734f56ee92028a1",
       "candidate": "vk_decode_gemv_bf16_k8192.candidate.json",
       "params": [
         "x",
         "w",
         "out",
-        "n"
+        "n",
+        "m"
       ],
       "grid": [
-        "n",
-        "1",
+        "cdiv(n, 8)",
+        "m",
         "1"
       ],
       "block": [
-        1024,
+        256,
         1,
         1
       ],
-      "regs": 38,
+      "regs": 56,
       "spills": 0
     },
     {
@@ -1421,9 +1426,9 @@
       "variant": "parallel",
       "symbol": "vk_logits_argmax_parallel",
       "cubin": "vk_logits_argmax_parallel.cubin",
-      "cubin_sha256": "3d49417736a70104ff5477df729e7732ac13e7e9c775051aec37d42aa58bbce3",
+      "cubin_sha256": "13787cc0d33e45386e41327d9d389095db659b239bd411198bdeab8ec2637e17",
       "vkcert": "vk_logits_argmax_parallel.cubin.vkcert.json",
-      "vkcert_sha256": "2d98ca609092b6cff30fc776f33243c7ebc8edc5ea49e6e6e04b65751b82b5fe",
+      "vkcert_sha256": "63e21154e755665a542bd8bb512f145baea1d49cc2adfa13425986f31652ead0",
       "candidate": "vk_logits_argmax_parallel.candidate.json",
       "params": [
         "raw",
@@ -1437,11 +1442,11 @@
         "1"
       ],
       "block": [
-        256,
+        512,
         1,
         1
       ],
-      "regs": 16,
+      "regs": 19,
       "spills": 0
     },
     {

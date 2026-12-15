@@ -34,9 +34,9 @@
       "variant": "parallel",
       "symbol": "vk_logits_argmax_parallel",
       "cubin": "vk_logits_argmax_parallel.cubin",
-      "cubin_sha256": "3d49417736a70104ff5477df729e7732ac13e7e9c775051aec37d42aa58bbce3",
+      "cubin_sha256": "13787cc0d33e45386e41327d9d389095db659b239bd411198bdeab8ec2637e17",
       "vkcert": "vk_logits_argmax_parallel.cubin.vkcert.json",
-      "vkcert_sha256": "2d98ca609092b6cff30fc776f33243c7ebc8edc5ea49e6e6e04b65751b82b5fe",
+      "vkcert_sha256": "63e21154e755665a542bd8bb512f145baea1d49cc2adfa13425986f31652ead0",
       "candidate": "vk_logits_argmax_parallel.candidate.json",
       "params": [
         "raw",
@@ -50,11 +50,11 @@
         "1"
       ],
       "block": [
-        256,
+        512,
         1,
         1
       ],
-      "regs": 16,
+      "regs": 19,
       "spills": 0
     },
     {
