@@ -139,12 +139,12 @@ fn graph_roles_profiles_and_layer_counts() {
                 let expected = match param.name.as_str() {
                     "kv_pages_m1" => var("kv_pool_pages_m1"),
                     "seq_slots_m1" => var("per_seq_slots_m1"),
-                    "seq_slots" if op.name == "gdn_wy_state_update" => 32u64.into(),
+                    "seq_slots" if op.name == "gdn_wy_chunk_step" => var("seqs") + 1,
+                    "heads" if op.name.starts_with("gdn_wy_matrix_") => (var("seqs") + 1) * 32,
                     "seq_slots" => var("per_seq_slots"),
                     "max_rows" => 4096u64.into(),
                     "row_cap" => 8192u64.into(),
                     "padded_rows" => 40_960u64.into(),
-                    "chunk_cap" => 96u64.into(),
                     _ => continue,
                 };
                 assert_eq!(*arg, CallArg::Dim(expected), "{}.{}", op.name, param.name);
@@ -157,8 +157,8 @@ fn graph_roles_profiles_and_layer_counts() {
         let prefill = program.name != "decode";
         let grouped = program.name == "prefill_grouped";
         let calls = match program.name.as_str() {
-            "prefill" => 7855,
-            "prefill_grouped" => 8335,
+            "prefill" => 5935,
+            "prefill_grouped" => 6415,
             "decode" => 1501,
             name => panic!("unexpected program {name}"),
         };
@@ -184,12 +184,13 @@ fn graph_roles_profiles_and_layer_counts() {
             assert_eq!(count(op), if prefill { 0 } else { 30 }, "{op}");
         }
         assert_eq!(count("gdn_output_bf16"), 30);
-        assert_eq!(count("gdn_matrix_load"), if prefill { 33 } else { 0 });
+        assert_eq!(count("gdn_matrix_load"), if prefill { 3 } else { 0 });
         for op in [
             "gdn_conv_silu",
             "gdn_conv_commit",
             "gdn_qk_norm",
-            "gdn_matrix_commit",
+            "gdn_wy_matrix_load",
+            "gdn_wy_matrix_commit",
             "gdn_conv_load",
             "gdn_log_gates",
             "gdn_wy_prefix",
@@ -208,11 +209,7 @@ fn graph_roles_profiles_and_layer_counts() {
         ] {
             assert_eq!(count(op), if prefill { 30 } else { 0 }, "{op}");
         }
-        for op in [
-            "gdn_wy_vnew_out",
-            "gdn_wy_state_update",
-            "gdn_wy_unpack_out",
-        ] {
+        for op in ["gdn_wy_chunk_step", "gdn_wy_unpack_out"] {
             assert_eq!(count(op), if prefill { 30 * 64 } else { 0 }, "{op}");
         }
         for op in [
@@ -529,8 +526,8 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
     let graph = verified.graph();
     let view = inspect(graph);
     for (name, calls) in [
-        ("prefill", 7855),
-        ("prefill_grouped", 8335),
+        ("prefill", 5935),
+        ("prefill_grouped", 6415),
         ("decode", 1501),
     ] {
         assert_eq!(
@@ -1231,12 +1228,7 @@ fn wy_full_batch_uses_exactly_sixty_four_depths() {
     assert_eq!(out.vars["gdn_num_chunks"], 64);
     assert_eq!(word(&out, "gdn_chunk_rows", 4095), 4095);
     assert_eq!(word(&out, "gdn_rows", 63 * 2048 + 63), 4095);
-    let [project, update, unpack] = [
-        "gdn_wy_vnew_out",
-        "gdn_wy_state_update",
-        "gdn_wy_unpack_out",
-    ]
-    .map(|name| {
+    let [step, unpack] = ["gdn_wy_chunk_step", "gdn_wy_unpack_out"].map(|name| {
         let id = graph.op_id(name).unwrap();
         let op = &view.ops[id.index()];
         let when = op.launches[0].when.unwrap();
@@ -1249,31 +1241,42 @@ fn wy_full_batch_uses_exactly_sixty_four_depths() {
         .map(|name| graph.buf_id(name).unwrap());
     for program in &view.programs {
         let mut count = 0;
-        for [fused, state, scatter] in program.calls.array_windows() {
-            if fused.op != project {
+        let pack = graph.op_id("gdn_wy_pack_chunk_fast").unwrap();
+        let mut latest_pack = None;
+        for [fused, scatter] in program.calls.array_windows() {
+            if fused.op == pack {
+                latest_pack = Some(fused);
+            }
+            if fused.op != step {
                 continue;
             }
-            assert_eq!((state.op, scatter.op), (update, unpack));
+            let packed = latest_pack.unwrap();
+            assert_eq!(fused.args[2..4], packed.args[5..7]);
+            assert_eq!(fused.args[5..8], packed.args[9..12]);
+            assert_eq!(scatter.op, unpack);
             let depth = count % 64;
             let active = CallArg::Dim(DimExpr::var(depths).clamp(depth, 1));
-            assert_eq!(fused.args[11], active);
-            assert_eq!(scatter.args[5], fused.args[10]);
+            assert_eq!(fused.args[15], active);
+            assert_eq!(scatter.args[5], fused.args[13]);
             assert_eq!(scatter.args[6], CallArg::Dim(4096u64.into()));
             assert_eq!(scatter.args[7], active);
             let slots = metadata.map(|buf| CallArg::Buffer {
                 buf,
                 byte_offset: (depth * 32 * 4).into(),
             });
-            assert_eq!(fused.args[4..7], slots);
-            // Both launches must use the same chunk, slot, reset, matrix, sequence count and guard.
-            assert_eq!(fused.args[4..8], state.args[3..7]);
-            assert_eq!(fused.args[10], state.args[7]);
-            assert_eq!(state.args[8], CallArg::Dim(32u64.into()));
-            assert_eq!(state.args[9], CallArg::Dim(96u64.into()));
-            assert_eq!(state.args[10], active);
-            assert_eq!(fused.args[8], state.args[2]);
-            assert_eq!(fused.args[9], scatter.args[0]);
-            assert_ne!(fused.args[8], fused.args[9]);
+            assert_eq!(fused.args[8..11], slots);
+            assert_eq!(
+                fused.args[11],
+                CallArg::Buffer {
+                    buf: graph.buf_id("compact_matrix").unwrap(),
+                    byte_offset: 0u64.into(),
+                }
+            );
+            assert_eq!(fused.args[12], scatter.args[0]);
+            assert_eq!(
+                fused.args[14],
+                CallArg::Dim(graph.var_id("seqs").unwrap() + 1)
+            );
             count += 1;
         }
         assert_eq!(count, if program.name == "decode" { 0 } else { 30 * 64 });

@@ -1,0 +1,746 @@
+{
+  "op_name": "gdn_wy_chunk_step",
+  "dims": {
+    "seq_slots": {
+      "max": 32,
+      "min": 2
+    },
+    "seqs": {
+      "max": 32,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "w",
+      "shape": [
+        "96",
+        "32",
+        "64",
+        "128"
+      ],
+      "value_range": {
+        "max": 256.0,
+        "min": -256.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "u",
+      "shape": [
+        "96",
+        "32",
+        "64",
+        "128"
+      ],
+      "value_range": {
+        "max": 100000000.0,
+        "min": -100000000.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "q_chunk",
+      "shape": [
+        "96",
+        "32",
+        "64",
+        "128"
+      ],
+      "value_range": {
+        "max": 1.01,
+        "min": -1.01
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "k_chunk",
+      "shape": [
+        "96",
+        "32",
+        "64",
+        "128"
+      ],
+      "value_range": {
+        "max": 1.01,
+        "min": -1.01
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "a_qk",
+      "shape": [
+        "96",
+        "32",
+        "64",
+        "64"
+      ],
+      "value_range": {
+        "max": 2.0,
+        "min": -2.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "q_decay",
+      "shape": [
+        "96",
+        "32",
+        "64"
+      ],
+      "value_range": {
+        "max": 1.01,
+        "min": -1.01
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "k_decay",
+      "shape": [
+        "96",
+        "32",
+        "64"
+      ],
+      "value_range": {
+        "max": 1.01,
+        "min": -1.01
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "chunk_decay",
+      "shape": [
+        "96",
+        "32"
+      ],
+      "value_range": {
+        "max": 2.0,
+        "min": -2.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "chunk_ids",
+      "shape": [
+        "seqs"
+      ],
+      "value_range": {
+        "max": 95.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "elem_invariant": {
+        "kind": "unique_except",
+        "value": 0
+      },
+      "kind": "buffer",
+      "name": "slot_ids",
+      "shape": [
+        "seqs"
+      ],
+      "value_range": {
+        "max": 31.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "reset_mask",
+      "shape": [
+        "seqs"
+      ],
+      "value_range": {
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in_out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "matrix",
+      "null_slot_protected": true,
+      "shape": [
+        "seq_slots",
+        "32",
+        "8",
+        "2048"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "o_chunk",
+      "shape": [
+        "seqs",
+        "32",
+        "8192"
+      ]
+    },
+    {
+      "binds_dim": "seqs",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "seqs",
+      "positive": true
+    },
+    {
+      "binds_dim": "seq_slots",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "seq_slots",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "indices": "chunk_ids",
+      "op": "gather",
+      "out": "weights",
+      "table": "w"
+    },
+    {
+      "indices": "chunk_ids",
+      "op": "gather",
+      "out": "u_chunk",
+      "table": "u"
+    },
+    {
+      "indices": "chunk_ids",
+      "op": "gather",
+      "out": "q",
+      "table": "q_chunk"
+    },
+    {
+      "indices": "chunk_ids",
+      "op": "gather",
+      "out": "k",
+      "table": "k_chunk"
+    },
+    {
+      "indices": "chunk_ids",
+      "op": "gather",
+      "out": "attention",
+      "table": "a_qk"
+    },
+    {
+      "indices": "chunk_ids",
+      "op": "gather",
+      "out": "qd",
+      "table": "q_decay"
+    },
+    {
+      "indices": "chunk_ids",
+      "op": "gather",
+      "out": "kd",
+      "table": "k_decay"
+    },
+    {
+      "indices": "chunk_ids",
+      "op": "gather",
+      "out": "d",
+      "table": "chunk_decay"
+    },
+    {
+      "input": "qd",
+      "op": "reshape",
+      "out": "q_scale",
+      "shape": [
+        "seqs",
+        "32",
+        "64",
+        "1"
+      ]
+    },
+    {
+      "input": "kd",
+      "op": "reshape",
+      "out": "k_scale",
+      "shape": [
+        "seqs",
+        "32",
+        "64",
+        "1"
+      ]
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "q_scale",
+        "q"
+      ],
+      "op": "pointwise",
+      "out": "query"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "k_scale",
+        "k"
+      ],
+      "op": "pointwise",
+      "out": "keys"
+    },
+    {
+      "indices": "slot_ids",
+      "op": "gather",
+      "out": "matrix_tiles",
+      "table": "matrix"
+    },
+    {
+      "input": "matrix_tiles",
+      "op": "reshape",
+      "out": "columns",
+      "shape": [
+        "seqs",
+        "32",
+        "8",
+        "128",
+        "16"
+      ]
+    },
+    {
+      "input": "columns",
+      "op": "transpose",
+      "out": "rows",
+      "perm": [
+        0,
+        1,
+        3,
+        2,
+        4
+      ]
+    },
+    {
+      "input": "rows",
+      "op": "reshape",
+      "out": "prev",
+      "shape": [
+        "seqs",
+        "32",
+        "128",
+        "128"
+      ]
+    },
+    {
+      "input": "slot_ids",
+      "op": "reshape",
+      "out": "valid",
+      "shape": [
+        "seqs",
+        "1",
+        "1"
+      ]
+    },
+    {
+      "input": "reset_mask",
+      "op": "reshape",
+      "out": "reset",
+      "shape": [
+        "seqs",
+        "1",
+        "1",
+        "1"
+      ]
+    },
+    {
+      "const_f64": 0.0,
+      "func": "cmp_eq",
+      "inputs": [
+        "reset"
+      ],
+      "op": "pointwise",
+      "out": "carry"
+    },
+    {
+      "axis": 3,
+      "end": "64",
+      "input": "weights",
+      "op": "slice",
+      "out": "wm_lhs_0",
+      "start": "0"
+    },
+    {
+      "axis": 2,
+      "end": "64",
+      "input": "prev",
+      "op": "slice",
+      "out": "wm_rhs_0",
+      "start": "0"
+    },
+    {
+      "lhs": "wm_lhs_0",
+      "op": "contract",
+      "out": "wm_product_0",
+      "rhs": "wm_rhs_0",
+      "transpose_rhs": false
+    },
+    {
+      "axis": 3,
+      "end": "128",
+      "input": "weights",
+      "op": "slice",
+      "out": "wm_lhs_64",
+      "start": "64"
+    },
+    {
+      "axis": 2,
+      "end": "128",
+      "input": "prev",
+      "op": "slice",
+      "out": "wm_rhs_64",
+      "start": "64"
+    },
+    {
+      "lhs": "wm_lhs_64",
+      "op": "contract",
+      "out": "wm_product_64",
+      "rhs": "wm_rhs_64",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "wm_product_0",
+        "wm_product_64"
+      ],
+      "op": "pointwise",
+      "out": "wm"
+    },
+    {
+      "axis": 3,
+      "end": "64",
+      "input": "query",
+      "op": "slice",
+      "out": "qm_lhs_0",
+      "start": "0"
+    },
+    {
+      "axis": 2,
+      "end": "64",
+      "input": "prev",
+      "op": "slice",
+      "out": "qm_rhs_0",
+      "start": "0"
+    },
+    {
+      "lhs": "qm_lhs_0",
+      "op": "contract",
+      "out": "qm_product_0",
+      "rhs": "qm_rhs_0",
+      "transpose_rhs": false
+    },
+    {
+      "axis": 3,
+      "end": "128",
+      "input": "query",
+      "op": "slice",
+      "out": "qm_lhs_64",
+      "start": "64"
+    },
+    {
+      "axis": 2,
+      "end": "128",
+      "input": "prev",
+      "op": "slice",
+      "out": "qm_rhs_64",
+      "start": "64"
+    },
+    {
+      "lhs": "qm_lhs_64",
+      "op": "contract",
+      "out": "qm_product_64",
+      "rhs": "qm_rhs_64",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qm_product_0",
+        "qm_product_64"
+      ],
+      "op": "pointwise",
+      "out": "qm"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "where",
+      "inputs": [
+        "carry",
+        "wm"
+      ],
+      "op": "pointwise",
+      "out": "projected"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "where",
+      "inputs": [
+        "carry",
+        "qm"
+      ],
+      "op": "pointwise",
+      "out": "prior"
+    },
+    {
+      "func": "sub",
+      "inputs": [
+        "u_chunk",
+        "projected"
+      ],
+      "op": "pointwise",
+      "out": "err"
+    },
+    {
+      "lhs": "attention",
+      "op": "contract",
+      "out": "delta",
+      "rhs": "err",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "prior",
+        "delta"
+      ],
+      "op": "pointwise",
+      "out": "sum"
+    },
+    {
+      "input": "d",
+      "op": "reshape",
+      "out": "decay",
+      "shape": [
+        "seqs",
+        "32",
+        "1",
+        "1"
+      ]
+    },
+    {
+      "const_f64": 0.0,
+      "func": "where",
+      "inputs": [
+        "carry",
+        "prev"
+      ],
+      "op": "pointwise",
+      "out": "old"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "decay",
+        "old"
+      ],
+      "op": "pointwise",
+      "out": "decayed"
+    },
+    {
+      "input": "keys",
+      "op": "transpose",
+      "out": "kt",
+      "perm": [
+        0,
+        1,
+        3,
+        2
+      ]
+    },
+    {
+      "lhs": "kt",
+      "op": "contract",
+      "out": "update",
+      "rhs": "err",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "decayed",
+        "update"
+      ],
+      "op": "pointwise",
+      "out": "next_matrix"
+    },
+    {
+      "input": "next_matrix",
+      "op": "reshape",
+      "out": "new_rows",
+      "shape": [
+        "seqs",
+        "32",
+        "128",
+        "8",
+        "16"
+      ]
+    },
+    {
+      "input": "new_rows",
+      "op": "transpose",
+      "out": "new_columns",
+      "perm": [
+        0,
+        1,
+        3,
+        2,
+        4
+      ]
+    },
+    {
+      "input": "new_columns",
+      "op": "reshape",
+      "out": "next",
+      "shape": [
+        "seqs",
+        "32",
+        "8",
+        "2048"
+      ]
+    },
+    {
+      "axis": 1,
+      "end": "1",
+      "input": "matrix",
+      "op": "slice",
+      "out": "checked_head",
+      "start": "0"
+    },
+    {
+      "axis": 2,
+      "end": "1",
+      "input": "checked_head",
+      "op": "slice",
+      "out": "checked_row",
+      "start": "0"
+    },
+    {
+      "axis": 3,
+      "end": "1",
+      "input": "checked_row",
+      "op": "slice",
+      "out": "checked_col",
+      "start": "0"
+    },
+    {
+      "input": "checked_col",
+      "op": "transpose",
+      "out": "checked_axis",
+      "perm": [
+        1,
+        0,
+        2,
+        3
+      ]
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "checked_axis"
+      ],
+      "op": "pointwise",
+      "out": "checked_zeros"
+    },
+    {
+      "input": "sum",
+      "op": "reshape",
+      "out": "checked_value",
+      "shape": [
+        "seqs",
+        "1",
+        "32",
+        "8192"
+      ]
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "checked_value",
+        "checked_zeros"
+      ],
+      "op": "pointwise",
+      "out": "checked_broadcast"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "checked_value"
+      ],
+      "op": "pointwise",
+      "out": "checked_padding"
+    },
+    {
+      "axis": 1,
+      "inputs": [
+        "checked_broadcast",
+        "checked_padding"
+      ],
+      "op": "concat",
+      "out": "checked_table"
+    },
+    {
+      "axis": 1,
+      "batch_dims": 1,
+      "indices": "slot_ids",
+      "op": "gather",
+      "out": "checked",
+      "table": "checked_table"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "where",
+      "inputs": [
+        "valid",
+        "checked"
+      ],
+      "op": "pointwise",
+      "out": "o_chunk"
+    },
+    {
+      "base": "matrix",
+      "indices": "slot_ids",
+      "mode": "write",
+      "null_index": 0,
+      "op": "scatter",
+      "out": "matrix",
+      "values": "next"
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_gdn_wy_matrix_commit(.param .u64 matrix, .param .u64 destinations, .param .u64 state, .param .u32 heads, .param .u32 seq_slots_m1)
+{
+    .reg .pred %p<3>;
+    .reg .b32 %r<16>;
+    .reg .b64 %rd<11>;
+    .reg .f32 %f<4>;
+    ld.param.u64 %rd0, [matrix];
+    ld.param.u64 %rd1, [destinations];
+    ld.param.u64 %rd2, [state];
+    ld.param.u32 %r0, [heads];
+    ld.param.u32 %r1, [seq_slots_m1];
+    mov.u32 %r2, 256;
+    mad.lo.u32 %r3, %r1, 7879, %r2;
+    mov.u32 %r4, %ctaid.x;
+    mov.u32 %r5, %ctaid.y;
+    mov.u32 %r6, %tid.x;
+    mad.lo.u32 %r7, %r4, 8, %r5;
+    mul.wide.u32 %rd3, %r7, 4;
+    add.u64 %rd4, %rd1, %rd3;
+    ld.global.u32 %r8, [%rd4];
+    setp.ne.u32 %p0, %r8, 0;
+    setp.lt.u32 %p1, %r8, %r3;
+    and.pred %p2, %p0, %p1;
+    @!%p2 bra L_ENDIF_0;
+    shr.u32 %r9, %r6, 5;
+    mad.lo.u32 %r10, %r5, 16, %r9;
+    shr.u32 %r11, %r6, 2;
+    and.b32 %r12, %r11, 7;
+    and.b32 %r13, %r6, 3;
+    mad.lo.u32 %r14, %r10, 4, %r13;
+    mad.lo.u32 %r15, %r4, 8, %r12;
+    mul.wide.u32 %rd5, %r15, 8192;
+    mad.wide.u32 %rd6, %r14, 16, %rd5;
+    add.u64 %rd7, %rd0, %rd6;
+    mul.wide.u32 %rd8, %r8, 8192;
+    mad.wide.u32 %rd9, %r6, 16, %rd8;
+    add.u64 %rd10, %rd2, %rd9;
+    ld.global.v4.f32 {%f0, %f1, %f2, %f3}, [%rd7];
+    st.global.v4.f32 [%rd10], {%f0, %f1, %f2, %f3};
+L_ENDIF_0:
+    ret;
+}

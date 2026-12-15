@@ -332,7 +332,7 @@ fn kernels() -> Vec<Kernel> {
     kernels.extend(qsa::kernels());
     kernels.extend(topk::kernels());
     kernels.extend(topk::longctx_kernels());
-    kernels.extend([topk::score(true), gdn_wy::pack(true), gdn_wy::vnew_out()]);
+    kernels.extend([topk::score(true), gdn_wy::pack(true), gdn_wy::chunk_step()]);
     kernels
 }
 
@@ -419,7 +419,11 @@ fn inventory(name: &str) -> &'static str {
         | "fused_moe_merge_hc_add"
         | "hc_norm_v4" => FUSION,
         "moe_pad_experts_16" => PAD16,
-        "qsa_index_score_fast" | "gdn_wy_pack_chunk_fast" | "gdn_wy_vnew_out" => QSA_SCORE_WY,
+        "qsa_index_score_fast"
+        | "gdn_wy_pack_chunk_fast"
+        | "gdn_wy_chunk_step"
+        | "gdn_wy_matrix_load"
+        | "gdn_wy_matrix_commit" => QSA_SCORE_WY,
         op if op.starts_with("decode_gemv_bf16_") && op.ends_with("_1r") => SMALL_N,
         op if op.starts_with("moe_group_") => GROUPED,
         "moe_pack_e4m3"
@@ -497,6 +501,8 @@ fn included(name: &str, op: &str) -> bool {
                 | "gdn_wy_pack_chunk"
                 | "gdn_wy_vnew"
                 | "gdn_wy_out"
+                | "gdn_matrix_commit"
+                | "gdn_wy_state_update"
                 | "qsa_index_score"
                 | "logits_argmax"
                 | "moe_down"
@@ -862,6 +868,8 @@ mod tests {
             ("ple_conv_commit", "history", 8192, 147_456),
             ("gdn_matrix_load", "state", 8192, 2_097_152),
             ("gdn_matrix_commit", "state", 8192, 2_097_152),
+            ("gdn_wy_matrix_load", "state", 8192, 2_097_152),
+            ("gdn_wy_matrix_commit", "state", 8192, 2_097_152),
             ("gdn_recurrent_decode_direct", "matrix", 512, 2_097_152),
             ("qsa_index_decode", "tail", 512, 512),
             ("qsa_index_prefill", "tail", 512, 512),

@@ -122,11 +122,8 @@ fn kernel(
             op.buf("query_lens", U32, Access::In);
         }
         // The op-local guard is not part of the certified native signature.
-        let depth_active = matches!(
-            name,
-            "gdn_wy_vnew_out" | "gdn_wy_state_update" | "gdn_wy_unpack_out"
-        )
-        .then(|| op.dim("depth_active"));
+        let depth_active = matches!(name, "gdn_wy_chunk_step" | "gdn_wy_unpack_out")
+            .then(|| op.dim("depth_active"));
         if !selectors.is_empty() {
             // Selection requires exact widths. The gather has a static table stride
             // rounded up to the next bucket; its guard is not a native argument.
@@ -297,7 +294,7 @@ declare_ops! {
     gdn_recurrent_decode_direct ["32", "tokens", "1"; 128] (qk: Read(F32), qkv: Read(BF16), decay: Read(F32), beta: Read(F32), destinations: Read(U32), positions: Read(U32), matrix: MutState(F32), o: Write(F32), tokens: Dim, seq_slots_m1: Dim);
     gdn_log_gates ["tokens", "1", "1"; 32] (a: Read(BF16), b: Read(BF16), a_log: Read(BF16), dt_bias: Read(BF16), g: Write(F32), beta: Write(F32), tokens: Dim);
     gdn_wy_prefix ["chunks", "64", "1"; 32] (g: Read(F32), beta: Read(F32), chunk_rows: Read(U32), tril: Read(F32), prefix: Write(F32), beta_chunk: Write(F32), sentinel: Read(U32), chunks: Dim, max_rows: Dim);
-    gdn_wy_pack_chunk_fast ["chunks", "32", "8"; 128] (qk: Read(F32), qkv: Read(BF16), chunk_rows: Read(U32), prefix: Read(F32), beta_chunk: Read(F32), q_chunk: Write(F32), k_chunk: Write(F32), w_raw: Write(F32), u_raw: Write(F32), q_scaled: Write(F32), k_scaled: Write(F32), chunk_decay: Write(F32), sentinel: Read(U32), chunks: Dim);
+    gdn_wy_pack_chunk_fast ["chunks", "32", "8"; 256] (qk: Read(F32), qkv: Read(BF16), chunk_rows: Read(U32), prefix: Read(F32), beta_chunk: Read(F32), q_chunk: Write(F32), k_chunk: Write(F32), w_raw: Write(F32), u_raw: Write(F32), q_decay: Write(F32), k_decay: Write(F32), chunk_decay: Write(F32), sentinel: Read(U32), chunks: Dim);
     gdn_wy_gram ["32*chunks", "1", "1"; 256] (q_chunk: Read(F32), k_chunk: Read(F32), kk: Write(F32), qk: Write(F32), chunks: Dim);
     gdn_wy_scale_tril ["32*chunks", "64", "1"; 64] (kk: Read(F32), qk: Read(F32), prefix: Read(F32), beta_chunk: Read(F32), ranks: Read(U32), a_kk: Write(F32), a_qk: Write(F32), chunks: Dim);
     gdn_wy_tril_inv2 ["32*chunks", "1", "1"; 32] (a_kk: Read(F32), indices: Read(U32), inverse: Write(F32), chunks: Dim);
@@ -309,10 +306,10 @@ declare_ops! {
     gdn_wy_tril_inv64_product ["32*chunks", "32", "1"; 32] (a_kk: Read(F32), indices: Read(U32), diag: Read(F32), left_rows: Write(F32), right_rows: Write(F32), mid: Write(F32), chunks: Dim);
     gdn_wy_tril_inv64 ["32*chunks", "32", "1"; 32] (mid: Read(F32), left_rows: Read(F32), right_rows: Read(F32), inverse: Write(F32), chunks: Dim);
     gdn_wy_transform ["32*chunks", "2", "1"; 256] (inverse: Read(F32), w_raw: Read(F32), u_raw: Read(F32), w: Write(F32), u: Write(F32), chunks: Dim);
-    gdn_wy_vnew_out ["seqs", "32", "2"; 512] (w: Read(F32), u: Read(F32), q_scaled: Read(F32), a_qk: Read(F32), chunk_ids: Read(U32), slot_ids: Read(U32), reset_mask: Read(U32), matrix: Read(F32), v_new: Write(F32), o_chunk: Write(F32), seqs: Dim);
-    gdn_wy_state_update ["seqs", "32", "4"; 256] (k_scaled: Read(F32), chunk_decay: Read(F32), v_new: Read(F32), chunk_ids: Read(U32), slot_ids: Read(U32), reset_mask: Read(U32), matrix: Update(F32), seqs: Dim, seq_slots: Dim, chunk_cap: Dim);
+    gdn_wy_matrix_load ["heads", "8", "1"; 512] (state: State(F32), sources: Read(U32), matrix: Write(F32), heads: Dim, seq_slots_m1: Dim);
+    gdn_wy_chunk_step ["seqs", "32", "8"; 256] (w: Read(F32), u: Read(F32), q_chunk: Read(F32), k_chunk: Read(F32), a_qk: Read(F32), q_decay: Read(F32), k_decay: Read(F32), chunk_decay: Read(F32), chunk_ids: Read(U32), slot_ids: Read(U32), reset_mask: Read(U32), matrix: Update(F32), o_chunk: Write(F32), seqs: Dim, seq_slots: Dim);
     gdn_wy_unpack_out ["valid", "32", "1"; 128] (o_chunk: Read(F32), source_rows: Read(U32), rows: Read(U32), o: Update(F32), valid: Dim, seqs: Dim, max_rows: Dim);
-    gdn_matrix_commit ["chunks", "1", "1"; 512] (matrix: Read(F32), destinations: Read(U32), state: MutState(F32), chunks: Dim, seq_slots_m1: Dim);
+    gdn_wy_matrix_commit ["heads", "8", "1"; 512] (matrix: Read(F32), destinations: Read(U32), state: MutState(F32), heads: Dim, seq_slots_m1: Dim);
     gdn_output_bf16 ["32", "tokens", "1"; 128] (o: Read(F32), z: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
 
     rope_trig_eval ["tokens", "1", "1"; 32] (angles_rad: Read(F32), trig: Write(F32), tokens: Dim);

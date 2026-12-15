@@ -1,14 +1,14 @@
 {
-  "op": "gdn_wy_vnew_out",
+  "op": "gdn_wy_chunk_step",
   "provenance": {
     "target_sm": "sm_120a",
-    "repro_cmd": "verikernel compile --ptx vk_gdn_wy_vnew_out.ptx --spec vk_gdn_wy_vnew_out.spec.json --launch vk_gdn_wy_vnew_out.launch.json --out-cubin vk_gdn_wy_vnew_out.cubin --out-candidate vk_gdn_wy_vnew_out.candidate.json --op gdn_wy_vnew_out --module-name vk_gdn_wy_vnew_out --timeout-ms 30000"
+    "repro_cmd": "verikernel compile --ptx vk_gdn_wy_chunk_step.ptx --spec vk_gdn_wy_chunk_step.spec.json --launch vk_gdn_wy_chunk_step.launch.json --out-cubin vk_gdn_wy_chunk_step.cubin --out-candidate vk_gdn_wy_chunk_step.candidate.json --op gdn_wy_chunk_step --module-name vk_gdn_wy_chunk_step --timeout-ms 30000"
   },
   "modules": [
     {
-      "name": "vk_gdn_wy_vnew_out",
-      "sha256": "7f470d5b3de4974ad358b2595e961d7c244168ec199c834fac47a7393c0f3564",
-      "source": "vk_gdn_wy_vnew_out.cubin",
+      "name": "vk_gdn_wy_chunk_step",
+      "sha256": "a9c4562e4cb48faed0ab1ac596d60598b3a512a0754fae2800a2561ddae739f9",
+      "source": "vk_gdn_wy_chunk_step.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
     }
@@ -20,20 +20,20 @@
       "action": {
         "Kernel": {
           "module": 0,
-          "entry": "vk_gdn_wy_vnew_out",
+          "entry": "vk_gdn_wy_chunk_step",
           "grid": [
             {
-              "Param": 10
+              "Param": 13
             },
             {
               "Const": 32
             },
             {
-              "Const": 2
+              "Const": 8
             }
           ],
           "block": [
-            512,
+            256,
             1,
             1
           ],
@@ -144,9 +144,47 @@
               }
             },
             {
+              "Slice": {
+                "resource": {
+                  "Param": 10
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 11
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 12
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
               "Dim": {
                 "expr": {
-                  "Param": 10
+                  "Param": 13
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 14
                 },
                 "dtype": "U32"
               }

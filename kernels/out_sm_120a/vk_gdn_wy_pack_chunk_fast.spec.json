@@ -133,24 +133,22 @@
       "access": "out",
       "dtype": "f32",
       "kind": "buffer",
-      "name": "q_scaled",
+      "name": "q_decay",
       "shape": [
         "chunks",
         "32",
-        "64",
-        "128"
+        "64"
       ]
     },
     {
       "access": "out",
       "dtype": "f32",
       "kind": "buffer",
-      "name": "k_scaled",
+      "name": "k_decay",
       "shape": [
         "chunks",
         "32",
-        "64",
-        "128"
+        "64"
       ]
     },
     {
@@ -493,42 +491,22 @@
     {
       "input": "d",
       "op": "reshape",
-      "out": "q_scaled_coeff",
+      "out": "q_decay",
       "shape": [
         "chunks",
         "32",
-        "64",
-        "1"
+        "64"
       ]
-    },
-    {
-      "func": "mul",
-      "inputs": [
-        "q_scaled_coeff",
-        "q_chunk"
-      ],
-      "op": "pointwise",
-      "out": "q_scaled"
     },
     {
       "input": "post",
       "op": "reshape",
-      "out": "k_scaled_coeff",
+      "out": "k_decay",
       "shape": [
         "chunks",
         "32",
-        "64",
-        "1"
+        "64"
       ]
-    },
-    {
-      "func": "mul",
-      "inputs": [
-        "k_scaled_coeff",
-        "k_chunk"
-      ],
-      "op": "pointwise",
-      "out": "k_scaled"
     }
   ]
 }

@@ -1,0 +1,157 @@
+{
+  "op_name": "gdn_wy_matrix_load",
+  "dims": {
+    "heads": {
+      "max": 1024,
+      "min": 1
+    },
+    "seq_slots_m1": {
+      "max": 255,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "state",
+      "shape": [
+        "7879 * seq_slots_m1 + 256",
+        "2048"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "sources",
+      "shape": [
+        "8*heads"
+      ],
+      "value_range": {
+        "max": 2009400.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "matrix",
+      "shape": [
+        "heads",
+        "8",
+        "2048"
+      ]
+    },
+    {
+      "binds_dim": "heads",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "heads",
+      "positive": true
+    },
+    {
+      "binds_dim": "seq_slots_m1",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "seq_slots_m1",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "axis": 0,
+      "end": "1",
+      "input": "state",
+      "op": "slice",
+      "out": "padded_first",
+      "start": "0"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "padded_first"
+      ],
+      "op": "pointwise",
+      "out": "padded_zero"
+    },
+    {
+      "axis": 0,
+      "inputs": [
+        "state",
+        "padded_zero"
+      ],
+      "op": "concat",
+      "out": "padded"
+    },
+    {
+      "indices": "sources",
+      "op": "gather",
+      "out": "prev",
+      "table": "padded"
+    },
+    {
+      "input": "sources",
+      "op": "reshape",
+      "out": "valid",
+      "shape": [
+        "8*heads",
+        "1"
+      ]
+    },
+    {
+      "const_f64": 0.0,
+      "func": "where",
+      "inputs": [
+        "valid",
+        "prev"
+      ],
+      "op": "pointwise",
+      "out": "chunks"
+    },
+    {
+      "input": "chunks",
+      "op": "reshape",
+      "out": "rows",
+      "shape": [
+        "heads",
+        "128",
+        "8",
+        "16"
+      ]
+    },
+    {
+      "input": "rows",
+      "op": "transpose",
+      "out": "columns",
+      "perm": [
+        0,
+        2,
+        1,
+        3
+      ]
+    },
+    {
+      "input": "columns",
+      "op": "reshape",
+      "out": "matrix",
+      "shape": [
+        "heads",
+        "8",
+        "2048"
+      ]
+    }
+  ]
+}

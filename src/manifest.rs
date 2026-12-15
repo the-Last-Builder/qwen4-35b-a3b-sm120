@@ -319,7 +319,7 @@ mod tests {
             ("wave2b_manifest.json", 5),
             ("wave2c_manifest.json", 63),
             ("wave2d_manifest.json", 81),
-            ("qsa_score_wy_manifest.json", 3),
+            ("qsa_score_wy_manifest.json", 5),
         ] {
             let inventory = KernelManifest::load_file(&dir, file).unwrap();
             assert!(inventory.kernels.unwrap().len() >= count);
