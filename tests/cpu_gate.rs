@@ -257,6 +257,20 @@ fn audit_verikernel_certificates() {
                     let artifact = &graph.modules[module.index()];
                     if let Some(width) = op.name.strip_prefix("gemm_bf16_k") {
                         assert_eq!(entry, &format!("vk_decode_gemv_bf16_k{width}"));
+                    } else if op.name == "qsa_topk_select" {
+                        let guard = launch.when.unwrap();
+                        assert_eq!(op.params[guard.param.index()].name, "max_groups");
+                        if let Some(suffix) = entry.strip_prefix("vk_qsa_topk_select_") {
+                            let width = suffix.parse::<u64>().unwrap();
+                            assert!([512, 1024, 2048, 4096].contains(&width));
+                            assert_eq!((guard.min, guard.max), (width, width));
+                            assert_eq!(block[0], (width as u32 / 2).min(1024));
+                        } else {
+                            assert_eq!(entry, "vk_qsa_topk_select");
+                            for width in [512, 1024, 2048, 4096] {
+                                assert!(!(guard.min..=guard.max).contains(&width));
+                            }
+                        }
                     } else {
                         assert_eq!(entry, &format!("vk_{}", op.name));
                     }
@@ -327,6 +341,11 @@ fn audit_verikernel_certificates() {
                             &std::fs::read(dir.join(format!("{entry}.spec.json"))).unwrap(),
                         )
                         .unwrap();
+                        if entry.starts_with("vk_qsa_topk_select_") {
+                            let width = launch.when.unwrap().min;
+                            assert_eq!(spec["dims"]["max_groups"], serde_json::json!({"eq":width}));
+                            assert_eq!(certified["static_smem_bytes"], width * 8);
+                        }
                         let names: Vec<_> = spec["params"]
                             .as_array()
                             .unwrap()
@@ -355,7 +374,7 @@ fn audit_verikernel_certificates() {
             }
         }
     }
-    assert_eq!(kernels.len(), 72);
+    assert_eq!(kernels.len(), 76);
     assert_eq!(graph.modules.len(), kernels.len());
 }
 

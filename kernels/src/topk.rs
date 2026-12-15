@@ -6,7 +6,9 @@ const MAX_GROUPS: u32 = 262_144;
 const BUDGET: u32 = 512;
 
 pub fn kernels() -> Vec<Kernel> {
-    vec![gather_tail(), argmax(), route(), score(), select()]
+    let mut kernels = vec![gather_tail(), argmax(), route(), score(), select(None)];
+    kernels.extend([512, 1024, 2048, 4096].map(|width| select(Some(width))));
+    kernels
 }
 
 // Row MAX_TOKENS is a virtual zero row, not an allocation or a readable address.
@@ -130,15 +132,78 @@ fn argmax() -> Kernel {
     s.finish(k, "parallel", ["seqs", "1", "1"], 512)
 }
 
-// The gap and exponential are nonnegative. Keep this bound on the complete
-// range-reduced product so its scale stays inside the expert reduction.
-fn shifted_exp(k: &mut KernelBuilder, x: RegF32, maximum: RegF32) -> RegF32 {
+fn bitonic_sort(
+    k: &mut KernelBuilder,
+    tid: Reg32,
+    values: Reg32,
+    indices: Reg32,
+    width: u32,
+    threads: u32,
+) {
+    k.bar_sync();
+    let mut size = 2;
+    while size <= width {
+        let mut stride = size / 2;
+        while stride != 0 {
+            for tile in 0..width / (2 * threads) {
+                // Insert a zero bit into the pair number to obtain the lower endpoint.
+                let start = tile * threads;
+                let base = start + (start & !(stride - 1));
+                let hi = k.shr_u32_imm(tid, stride.trailing_zeros());
+                // Express the low five bits in the lane basis, but avoid
+                // coupling a separate quotient and remainder across warps.
+                let local = if stride < 64 {
+                    let lo = k.and_b32_imm(tid, stride - 1);
+                    k.mad_lo_u32_imm(hi, 2 * stride, lo)
+                } else {
+                    k.mad_lo_u32_imm(hi, stride, tid)
+                };
+                let a = k.add_u32_imm(local, base);
+                let av = k.mad_lo_u32_imm(a, 4, values);
+                let ai = k.mad_lo_u32_imm(a, 4, indices);
+                let bv = k.add_u32_imm(av, stride * 4);
+                let bi = k.add_u32_imm(ai, stride * 4);
+                let x = k.ld_shared_f32(av);
+                let i = k.ld_shared_u32(ai);
+                let y = k.ld_shared_f32(bv);
+                let j = k.ld_shared_u32(bi);
+                let gt = k.setp_gt_f32(x, y);
+                let eq = k.setp_eq_f32(x, y);
+                let lt = k.setp_lt_u32(i, j);
+                let tie = k.and_pred(eq, lt);
+                let better = k.or_pred(gt, tie);
+                // The inserted zero shifts the direction bit from size/2
+                // in the pair number to size in the element index.
+                let bit = k.and_b32_imm(tid, size - 1);
+                let desc = if start & (size / 2) == 0 {
+                    k.setp_lt_u32_imm(bit, size / 2)
+                } else {
+                    k.setp_eq_u32_imm(bit, size / 2)
+                };
+                let swap = k.xor_pred(better, desc);
+                let first = k.selp_f32(y, x, swap);
+                let first_id = k.selp_u32(j, i, swap);
+                let last = k.selp_f32(x, y, swap);
+                let last_id = k.selp_u32(i, j, swap);
+                k.st_shared_f32(av, first);
+                k.st_shared_u32(ai, first_id);
+                k.st_shared_f32(bv, last);
+                k.st_shared_u32(bi, last_id);
+            }
+            k.bar_sync();
+            stride /= 2;
+        }
+        size *= 2;
+    }
+}
+
+fn shifted_exp(k: &mut KernelBuilder, x: RegF32, maximum: RegF32, zero: RegF32) -> RegF32 {
     let gap = k.sub_f32(maximum, x);
-    let zero = k.const_f32(0.);
-    let nonnegative = k.max_f32(gap, zero);
-    let (frac, scale) = exp_neg_parts(k, nonnegative);
-    let term = k.mul_f32(frac, scale);
-    k.max_f32(term, zero)
+    let gap = k.max_f32(gap, zero);
+    let shift = k.neg_f32(gap);
+    let scaled = k.mul_f32_imm(shift, std::f32::consts::LOG2_E);
+    let exp = k.ex2_approx_f32(scaled);
+    k.max_f32(exp, zero)
 }
 
 fn route() -> Kernel {
@@ -147,69 +212,73 @@ fn route() -> Kernel {
     let experts = s.buffer(&mut k, "experts", "u32", &["tokens", "8"], "out", None);
     let weights = s.bf16(&mut k, "weights", &["tokens", "8"], "out");
     s.tokens(&mut k);
-    let t = k.ctaid_x();
+    let row = k.ctaid_x();
     let tid = k.tid_x();
-    let skip = k.setp_ne_u32_imm(tid, 0);
-    k.return_if(skip);
-    let row = k.global_addr_1d(scores, t, 512);
-    let count = k.const_u32(256);
-    let maximum = k.ld_global_bf16_as_f32(row);
-    let iv = k.const_u32(1);
-    k.while_lt_u32_step(iv, count, 1, |k, expert| {
-        let x = load(k, row, expert);
-        let next = k.max_f32(maximum, x);
-        k.assign_f32(maximum, next);
+    let lane = k.laneid();
+    let zero = k.const_f32(0.0);
+    // Each warp independently reduces eight coalesced stripes. All four
+    // warps then use the same normalizer to publish disjoint probabilities.
+    let inputs: [_; 8] = std::array::from_fn(|stripe| {
+        let col = k.add_u32_imm(lane, stripe as u32 * 32);
+        let ptr = k.global_addr_2d(scores, row, 512, col, 2);
+        k.ld_global_bf16_as_f32(ptr)
     });
-    let total = k.const_f32(0.);
-    let iv = k.const_u32(0);
-    k.while_lt_u32_step(iv, count, 1, |k, expert| {
-        let x = load(k, row, expert);
-        let term = shifted_exp(k, x, maximum);
-        k.add_f32_into(total, total, term);
-    });
-    // At least one term is exactly exp(0) = 1, even when others underflow.
-    let one = k.const_f32(1.);
+    let mut maximum = inputs[0];
+    for &x in &inputs[1..] {
+        maximum = k.max_f32(maximum, x);
+    }
+    for d in [16, 8, 4, 2, 1] {
+        let peer = k.shfl_bfly_f32(maximum, d);
+        maximum = k.max_f32(maximum, peer);
+    }
+    let mut total = shifted_exp(&mut k, inputs[0], maximum, zero);
+    for &x in &inputs[1..] {
+        let exp = shifted_exp(&mut k, x, maximum, zero);
+        total = k.add_f32(total, exp);
+    }
+    let total = k.warp_reduce_sum_f32(total);
+    let one = k.const_f32(1.0);
     let denom = k.max_f32(total, one);
     let inv = k.rcp_rn_f32(denom);
-    let slots: [_; 8] = std::array::from_fn(|_| (k.const_f32(f32::NEG_INFINITY), k.const_u32(0)));
-    let iv = k.const_u32(0);
-    k.while_lt_u32_step(iv, count, 1, |k, expert| {
-        let x = load(k, row, expert);
-        let term = shifted_exp(k, x, maximum);
-        let prob = k.mul_f32(term, inv);
-        // Compare with the old list, then shift in descending rank order.
-        let wins = slots.map(|(v, _)| k.setp_gt_f32(prob, v));
-        for j in (0..8).rev() {
-            let (v, id) = slots[j];
-            let mut next = k.selp_f32(prob, v, wins[j]);
-            k.selp_u32_into(id, expert, id, wins[j]);
-            if j > 0 {
-                let (prev, prev_id) = slots[j - 1];
-                next = k.selp_f32(prev, next, wins[j - 1]);
-                k.selp_u32_into(id, prev_id, id, wins[j - 1]);
-            }
-            k.assign_f32(v, next);
+    let values = k.declare_shared("values", SmemAlign::B4, "f32", 4, 256);
+    let indices = k.declare_shared("indices", SmemAlign::B4, "u32", 4, 256);
+    let values = k.smem_base(&values);
+    let indices = k.smem_base(&indices);
+    for start in [0, 128] {
+        let col = k.add_u32_imm(tid, start);
+        let ptr = k.global_addr_2d(scores, row, 512, col, 2);
+        let x = k.ld_global_bf16_as_f32(ptr);
+        let exp = shifted_exp(&mut k, x, maximum, zero);
+        let prob = k.mul_f32(exp, inv);
+        let v = k.mad_lo_u32_imm(col, 4, values);
+        let i = k.mad_lo_u32_imm(col, 4, indices);
+        k.st_shared_f32(v, prob);
+        k.st_shared_u32(i, col);
+    }
+    bitonic_sort(&mut k, tid, values, indices, 256, 128);
+    let active = k.setp_lt_u32_imm(tid, 8);
+    k.if_then(active, |k| {
+        let mut sum = k.ld_shared_f32(values);
+        sum = k.max_f32(sum, zero);
+        for rank in 1..8 {
+            let ptr = k.add_u32_imm(values, rank * 4);
+            let prob = k.ld_shared_f32(ptr);
+            let prob = k.max_f32(prob, zero);
+            sum = k.add_f32(sum, prob);
         }
+        let floor = k.const_f32(1.0 / 512.);
+        let mass = k.max_f32(sum, floor);
+        let v = k.mad_lo_u32_imm(tid, 4, values);
+        let i = k.mad_lo_u32_imm(tid, 4, indices);
+        let prob = k.ld_shared_f32(v);
+        let prob = k.max_f32(prob, zero);
+        let id = k.ld_shared_u32(i);
+        let weight = k.div_rn_f32(prob, mass);
+        let a = k.global_addr_2d(experts, row, 32, tid, 4);
+        let b = k.global_addr_2d(weights, row, 16, tid, 2);
+        k.st_global_u32(a, id);
+        k.st_global_f32_as_bf16(b, weight);
     });
-    let zero = k.const_f32(0.);
-    let slots = slots.map(|(v, id)| (k.max_f32(v, zero), id));
-    let mut sum = slots[0].0;
-    for &(v, _) in &slots[1..] {
-        sum = k.add_f32(sum, v);
-    }
-    // The best probability alone is >= 1/256 in real arithmetic. The
-    // weaker floor leaves rounding margin and proves division is safe.
-    let floor = k.const_f32(1. / 512.);
-    let sum = k.max_f32(sum, floor);
-    let out_ids = k.global_addr_1d(experts, t, 32);
-    let out_weights = k.global_addr_1d(weights, t, 16);
-    for (j, (v, id)) in slots.into_iter().enumerate() {
-        let weight = k.div_rn_f32(v, sum);
-        let dest = k.add_u64_imm(out_ids, j as u64 * 4);
-        k.st_global_u32(dest, id);
-        let dest = k.add_u64_imm(out_weights, j as u64 * 2);
-        k.st_global_f32_as_bf16(dest, weight);
-    }
     s.math = vec![
         json!({"op":"reduce","out":"maximum","kind":"max","input":"scores","axis":1,"keepdims":true}),
         pw("gap", "sub", &["maximum", "scores"]),
@@ -235,7 +304,7 @@ fn route() -> Kernel {
         pw("normalized", "div", &["chosen", "normalizer"]),
         pw("weights", "cast_bf16", &["normalized"]),
     ]);
-    s.reference(k, "tokens")
+    s.finish(k, "parallel", ["tokens", "1", "1"], 128)
 }
 
 // Sixteen lanes each load eight contiguous BF16 elements. The other lanes
@@ -355,8 +424,12 @@ fn score() -> Kernel {
     s.finish(k, "paged", ["max_groups", "tokens", "1"], 32)
 }
 
-fn select() -> Kernel {
-    let (mut s, mut k) = OpSpec::new("qsa_topk_select");
+fn select(fixed_width: Option<u32>) -> Kernel {
+    let name = match fixed_width {
+        Some(width) => format!("qsa_topk_select_{width}"),
+        None => "qsa_topk_select".to_owned(),
+    };
+    let (mut s, mut k) = OpSpec::new(&name);
     // Valid scores are bounded by 4 * 128 * 65536^2 / sqrt(128) < 2e11.
     // -1 strictly loses to a valid zero, including ties at the cutoff.
     let scores = s.buffer(
@@ -371,6 +444,71 @@ fn select() -> Kernel {
     let ranks = s.ids(&mut k, "ranks", &["512"], BUDGET);
     let groups = s.buffer(&mut k, "groups", "u32", &["tokens", "512"], "out", None);
     s.tokens(&mut k);
+    s.math = vec![
+        constant("length", "add", "positions", 1.),
+        constant("n", "floor_div", "length", 4.),
+        constant("dense", "cmp_lt", "n", 513.),
+        pw("valid", "cmp_lt", &["ranks", "n"]),
+        masked("prefix", "valid", "ranks"),
+        json!({"op":"top_k","out_indices":"ranked","input":"scores","k":"512","axis":1,"largest":true}),
+        pw("groups", "where", &["dense", "prefix", "ranked"]),
+    ];
+    if let Some(width) = fixed_width {
+        s.dim(&mut k, "max_groups", width, width);
+        let threads = 1024.min(width / 2);
+        let row = k.ctaid_x();
+        let tid = k.tid_x();
+        let ptr = k.global_addr_1d(positions, row, 4);
+        let pos = k.ld_global_u32(ptr);
+        let len = k.add_u32_imm(pos, 1);
+        let n = k.shr_u32_imm(len, 2);
+        let dense = k.setp_lt_u32_imm(n, 513);
+        k.if_then(dense, |k| {
+            let zero = k.const_u32(0);
+            let active = k.setp_lt_u32_imm(tid, 512);
+            k.if_then(active, |k| {
+                for tile in 0..512 / threads.min(512) {
+                    let col = k.add_u32_imm(tid, tile * threads);
+                    let src = k.global_addr_1d(ranks, col, 4);
+                    let rank = k.ld_global_u32(src);
+                    let valid = k.setp_lt_u32(rank, n);
+                    let id = k.selp_u32(rank, zero, valid);
+                    let dst = k.global_addr_2d(groups, row, 2048, col, 4);
+                    k.st_global_u32(dst, id);
+                }
+            });
+        });
+        k.return_if(dense);
+        let values = k.declare_shared("values", SmemAlign::B4, "f32", 4, width);
+        let indices = k.declare_shared("indices", SmemAlign::B4, "u32", 4, width);
+        let values = k.smem_base(&values);
+        let indices = k.smem_base(&indices);
+        for tile in 0..width / threads {
+            let col = k.add_u32_imm(tid, tile * threads);
+            let src = k.global_addr_2d(scores, row, width * 4, col, 4);
+            let score = k.ld_global_f32(src);
+            let v = k.mad_lo_u32_imm(col, 4, values);
+            let i = k.mad_lo_u32_imm(col, 4, indices);
+            k.st_shared_f32(v, score);
+            k.st_shared_u32(i, col);
+        }
+        bitonic_sort(&mut k, tid, values, indices, width, threads);
+        if threads > 512 {
+            let k_const = k.const_u32(512);
+            let skip = k.setp_ge_u32(tid, k_const);
+            k.return_if(skip);
+        }
+        for tile in 0..512 / threads.min(512) {
+            let col = k.add_u32_imm(tid, tile * threads);
+            let ptr = k.mad_lo_u32_imm(col, 4, indices);
+            let id = k.ld_shared_u32(ptr);
+            let dst = k.global_addr_2d(groups, row, 2048, col, 4);
+            k.st_global_u32(dst, id);
+        }
+        return s.finish(k, "parallel", ["tokens", "1", "1"], threads);
+    }
+
+    // Other context limits can cap the stride at a non-power of two or above 4096.
     let width = s.dim(&mut k, "max_groups", BUDGET, MAX_GROUPS);
     let t = k.ctaid_x();
     let tid = k.tid_x();
@@ -436,15 +574,6 @@ fn select() -> Kernel {
         let dst = k.global_addr_2d(groups, t, BUDGET * 4, j, 4);
         k.st_global_u32(dst, id);
     });
-    s.math = vec![
-        constant("length", "add", "positions", 1.),
-        constant("n", "floor_div", "length", 4.),
-        constant("dense", "cmp_lt", "n", 513.),
-        pw("valid", "cmp_lt", &["ranks", "n"]),
-        masked("prefix", "valid", "ranks"),
-        json!({"op":"top_k","out_indices":"ranked","input":"scores","k":"512","axis":1,"largest":true}),
-        pw("groups", "where", &["dense", "prefix", "ranked"]),
-    ];
     s.finish(k, "ranked", ["tokens", "1", "1"], BUDGET)
 }
 
@@ -498,18 +627,12 @@ mod tests {
     #[test]
     fn moe_route_ranks_probabilities_before_renormalization_and_rounding() {
         let k = route();
-        for opcode in [
-            "fma.rm.f32",
-            "shl.b32",
-            "ex2.approx.ftz.f32",
-            "0fbfb8aa3b",
-            "0fb2a57060",
-        ] {
-            assert_eq!(k.ptx.matches(opcode).count(), 2, "{opcode}");
-        }
+        assert_eq!(k.launch.block, [128, 1, 1]);
+        assert_eq!(k.ptx.matches("bar.sync 0;").count(), 37);
+        assert_eq!(k.ptx.matches("ex2.approx.f32").count(), 10);
         assert_eq!(k.ptx.matches("rcp.rn.f32").count(), 1);
-        assert_eq!(k.ptx.matches("setp.gt.f32").count(), 8);
-        assert_eq!(k.ptx.matches("div.rn.f32").count(), 8);
+        assert_eq!(k.ptx.matches("setp.gt.f32").count(), 36);
+        assert_eq!(k.ptx.matches("div.rn.f32").count(), 1);
         let ranked = k
             .spec
             .math
@@ -528,7 +651,7 @@ mod tests {
     #[test]
     fn qsa_index_score_and_select_share_the_masked_workspace() {
         let producer = score();
-        let consumer = select();
+        let consumer = select(None);
         assert_eq!(producer.ptx.matches("ld.global.v4.b32").count(), 5);
         assert_eq!(producer.ptx.matches("fma.rn.f32").count(), 32);
         assert_eq!(producer.ptx.matches("shfl.sync.bfly.b32").count(), 20);
@@ -556,5 +679,17 @@ mod tests {
         );
         assert_eq!(consumer.launch.block, [BUDGET, 1, 1]);
         assert_eq!(consumer.ptx.matches("setp.gt.f32").count(), 1);
+        for width in [512u32, 1024, 2048, 4096] {
+            let parallel = select(Some(width));
+            assert_eq!(parallel.spec.params, consumer.spec.params);
+            assert_eq!(parallel.spec.math, consumer.spec.math);
+            assert_eq!(parallel.spec.dims["max_groups"], json!({"eq":width}));
+            assert_eq!(parallel.launch.block, [(width / 2).min(1024), 1, 1]);
+            let stages = width.ilog2() * (width.ilog2() + 1) / 2;
+            assert_eq!(
+                parallel.ptx.matches("bar.sync 0;").count(),
+                (stages + 1) as usize
+            );
+        }
     }
 }

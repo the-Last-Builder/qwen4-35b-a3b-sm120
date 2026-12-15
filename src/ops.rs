@@ -46,15 +46,26 @@ fn kernel(
     params: &[(&str, Arg)],
 ) -> Result<OpId, Diagnostic> {
     let signature: Vec<_> = params.iter().map(|&(n, a)| a.signature(n)).collect();
-    let sha = manifest.digest(name, &signature, axes, threads)?;
-    let symbol = format!("vk_{name}");
-    let module = b.module(
-        &symbol,
-        sha,
-        format!("{symbol}.cubin"),
-        ModuleKind::Cubin,
-        TARGET,
-    );
+    let mut declare = |name: &str, threads| {
+        let sha = manifest.digest(name, &signature, axes, threads)?;
+        let symbol = format!("vk_{name}");
+        let module = b.module(
+            &symbol,
+            sha,
+            format!("{symbol}.cubin"),
+            ModuleKind::Cubin,
+            TARGET,
+        );
+        Ok::<_, Diagnostic>((module, symbol))
+    };
+    let (module, symbol) = declare(name, threads)?;
+    let mut selectors = Vec::new();
+    if name == "qsa_topk_select" {
+        for (width, block) in [(512, 256), (1024, 512), (2048, 1024), (4096, 1024)] {
+            let (id, entry) = declare(&format!("{name}_{width}"), block)?;
+            selectors.push((width, block, id, entry));
+        }
+    }
     // Resolve only the package's own grid literals, not expressions supplied by artifacts.
     let axis = |expr: &str| -> Result<DimExpr, Diagnostic> {
         if let Ok(n) = expr.parse::<u64>() {
@@ -79,7 +90,7 @@ fn kernel(
     };
     let grid = [axis(axes[0])?, axis(axes[1])?, axis(axes[2])?];
     Ok(b.op(name, |op| {
-        let args = params
+        let args: Vec<_> = params
             .iter()
             .map(|&(n, arg)| {
                 KernelArg::param(match arg {
@@ -107,6 +118,25 @@ fn kernel(
             "gdn_wy_vnew" | "gdn_wy_out" | "gdn_wy_state_update" | "gdn_wy_unpack_out"
         )
         .then(|| op.dim("depth_active"));
+        if name == "qsa_topk_select" {
+            // Makos requires contiguous guard coverage. Keep the variable-stride kernel
+            // for other context caps; the 16K planner emits only the four exact widths.
+            let max_groups = ParamIdx(5);
+            let mut start = 1;
+            for (width, block, id, entry) in selectors {
+                op.kernel(module, &symbol, grid.clone(), [threads, 1, 1], args.clone())
+                    .when(max_groups, start, width - 1);
+                op.kernel(id, entry, grid.clone(), [block, 1, 1], args.clone())
+                    .when(max_groups, width, width);
+                start = width + 1;
+            }
+            op.kernel(module, symbol, grid, [threads, 1, 1], args).when(
+                max_groups,
+                start,
+                (crate::config::CONTEXT / 4) as u64,
+            );
+            return;
+        }
         let mut launch = op.kernel(module, symbol, grid, [threads, 1, 1], args);
         if let Some(active) = depth_active {
             launch.when(active, 1, 1);
@@ -254,7 +284,7 @@ declare_ops! {
     qsa_attention ["2", "tokens", "1"; 256] (q: Read(BF16), k: State(BF16), v: State(BF16), selected: Read(U32), kv_lens: Read(U32), out: Write(F32), tokens: Dim);
     qsa_attention_gate_bf16 ["16*tokens", "1", "1"; 256] (out: Read(F32), qg: Read(BF16), y: Write(BF16), tokens: Dim);
 
-    moe_route ["tokens", "1", "1"; 256] (scores: Read(BF16), experts: Write(U32), weights: Write(BF16), tokens: Dim);
+    moe_route ["tokens", "1", "1"; 128] (scores: Read(BF16), experts: Write(U32), weights: Write(BF16), tokens: Dim);
     moe_fp8_quant_act_bf16 ["tokens", "16", "1"; 32] (x: Read(BF16), x_q: Write(BF16), x_scale: Write(F32), tokens: Dim);
     moe_fp8_gate_up ["tokens", "8", "16"; 32] (x: Read(BF16), experts: Read(U32), x_scale: Read(F32), gate: Read(FP8E4M3), gate_scale: Read(F32), up: Read(FP8E4M3), up_scale: Read(F32), act: Write(BF16), tokens: Dim);
     moe_fp8_down ["tokens", "8", "64"; 32] (act: Read(BF16), experts: Read(U32), act_scale: Read(F32), down: Read(FP8E4M3), down_scale: Read(F32), routed: Write(BF16), tokens: Dim);

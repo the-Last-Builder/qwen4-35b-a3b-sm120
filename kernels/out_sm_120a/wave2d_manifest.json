@@ -1602,12 +1602,12 @@
     },
     {
       "op_name": "moe_route",
-      "variant": "reference",
+      "variant": "parallel",
       "symbol": "vk_moe_route",
       "cubin": "vk_moe_route.cubin",
-      "cubin_sha256": "5d11b782a55c66e9f961d15c7a92f762901f9e77bf87bcd97c9552799c863a05",
+      "cubin_sha256": "162660dea990188c1812b915953b8fa04634dc1bcaba3103a17c2d3ddeefd2b8",
       "vkcert": "vk_moe_route.cubin.vkcert.json",
-      "vkcert_sha256": "f8a897063a5ccb680e95f720bf005f559516cdfb7cc5e03ac5997d3f4812ceed",
+      "vkcert_sha256": "54afa8b8567b41083098e6819d6c96f4810585f41ab25209e250ea1b107f6f68",
       "candidate": "vk_moe_route.candidate.json",
       "params": [
         "scores",
@@ -1621,11 +1621,11 @@
         "1"
       ],
       "block": [
-        256,
+        128,
         1,
         1
       ],
-      "regs": 40,
+      "regs": 33,
       "spills": 0
     },
     {
@@ -2244,6 +2244,126 @@
         1
       ],
       "regs": 16,
+      "spills": 0
+    },
+    {
+      "op_name": "qsa_topk_select_1024",
+      "variant": "parallel",
+      "symbol": "vk_qsa_topk_select_1024",
+      "cubin": "vk_qsa_topk_select_1024.cubin",
+      "cubin_sha256": "a45f3258c12b1ddd0c6352597f41f3b8f188129c4e6f7bb054112ea15c39ef5a",
+      "vkcert": "vk_qsa_topk_select_1024.cubin.vkcert.json",
+      "vkcert_sha256": "1bd28b25b384c790c8d88cbe7260f9233b587c739c2a31e4a53e8e115c336773",
+      "candidate": "vk_qsa_topk_select_1024.candidate.json",
+      "params": [
+        "scores",
+        "positions",
+        "ranks",
+        "groups",
+        "tokens",
+        "max_groups"
+      ],
+      "grid": [
+        "tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        512,
+        1,
+        1
+      ],
+      "regs": 38,
+      "spills": 0
+    },
+    {
+      "op_name": "qsa_topk_select_2048",
+      "variant": "parallel",
+      "symbol": "vk_qsa_topk_select_2048",
+      "cubin": "vk_qsa_topk_select_2048.cubin",
+      "cubin_sha256": "92ca2662450b9c3bb2a747540ba6e3c04572d18a055bfedb53adafd22cb94cd1",
+      "vkcert": "vk_qsa_topk_select_2048.cubin.vkcert.json",
+      "vkcert_sha256": "12cc223e4a613d384459bb2febab2a053f638964a30cc5454b40465258a2354a",
+      "candidate": "vk_qsa_topk_select_2048.candidate.json",
+      "params": [
+        "scores",
+        "positions",
+        "ranks",
+        "groups",
+        "tokens",
+        "max_groups"
+      ],
+      "grid": [
+        "tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        1024,
+        1,
+        1
+      ],
+      "regs": 40,
+      "spills": 0
+    },
+    {
+      "op_name": "qsa_topk_select_4096",
+      "variant": "parallel",
+      "symbol": "vk_qsa_topk_select_4096",
+      "cubin": "vk_qsa_topk_select_4096.cubin",
+      "cubin_sha256": "9ce29dd439bfa8f69a74d9ad62b3d1e186c1be69a42224374703ae0e9997b43d",
+      "vkcert": "vk_qsa_topk_select_4096.cubin.vkcert.json",
+      "vkcert_sha256": "6d60d3f3a433cc97e25430b65d8374d6982115ffb8d38af549bdc9727deb8fcc",
+      "candidate": "vk_qsa_topk_select_4096.candidate.json",
+      "params": [
+        "scores",
+        "positions",
+        "ranks",
+        "groups",
+        "tokens",
+        "max_groups"
+      ],
+      "grid": [
+        "tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        1024,
+        1,
+        1
+      ],
+      "regs": 40,
+      "spills": 0
+    },
+    {
+      "op_name": "qsa_topk_select_512",
+      "variant": "parallel",
+      "symbol": "vk_qsa_topk_select_512",
+      "cubin": "vk_qsa_topk_select_512.cubin",
+      "cubin_sha256": "d187c68bdcbc364d1ae818ad9f60ec419e974d1e1d24452751c64c6b76363d9f",
+      "vkcert": "vk_qsa_topk_select_512.cubin.vkcert.json",
+      "vkcert_sha256": "6ff897d85b441bf38f165d312af6b397d22b4ad3bdc78fb2346577f01cb6307a",
+      "candidate": "vk_qsa_topk_select_512.candidate.json",
+      "params": [
+        "scores",
+        "positions",
+        "ranks",
+        "groups",
+        "tokens",
+        "max_groups"
+      ],
+      "grid": [
+        "tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 38,
       "spills": 0
     },
     {
