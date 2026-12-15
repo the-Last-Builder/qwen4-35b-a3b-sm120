@@ -1,0 +1,278 @@
+{
+  "op_name": "qsa_attention_reduce_gate",
+  "dims": {
+    "splits": {
+      "max": 16,
+      "min": 1
+    },
+    "tokens": {
+      "max": 32,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "parts",
+      "shape": [
+        "tokens",
+        "16",
+        "16",
+        "256"
+      ],
+      "value_range": {
+        "max": 131072.0,
+        "min": -131072.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "lse",
+      "shape": [
+        "tokens",
+        "16",
+        "16",
+        "1"
+      ],
+      "value_range": {
+        "max": 100000000000.0,
+        "min": -100000000000.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "active",
+      "shape": [
+        "tokens",
+        "16",
+        "1",
+        "1"
+      ],
+      "value_range": {
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "qg",
+      "shape": [
+        "tokens",
+        "16",
+        "512"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "y",
+      "shape": [
+        "tokens",
+        "16",
+        "256"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    },
+    {
+      "binds_dim": "splits",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "splits",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "axis": 1,
+      "end": "splits",
+      "input": "parts",
+      "op": "slice",
+      "out": "parts_used",
+      "start": "0"
+    },
+    {
+      "axis": 1,
+      "end": "splits",
+      "input": "lse",
+      "op": "slice",
+      "out": "lse_used",
+      "start": "0"
+    },
+    {
+      "axis": 1,
+      "end": "splits",
+      "input": "active",
+      "op": "slice",
+      "out": "active_used",
+      "start": "0"
+    },
+    {
+      "const_f64": -1.0000000200408773e+20,
+      "func": "where",
+      "inputs": [
+        "active_used",
+        "lse_used"
+      ],
+      "op": "pointwise",
+      "out": "valid_lse"
+    },
+    {
+      "axis": 1,
+      "input": "valid_lse",
+      "keepdims": true,
+      "kind": "max",
+      "op": "reduce",
+      "out": "maximum"
+    },
+    {
+      "func": "sub",
+      "inputs": [
+        "maximum",
+        "valid_lse"
+      ],
+      "op": "pointwise",
+      "out": "gap"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "max",
+      "inputs": [
+        "gap"
+      ],
+      "op": "pointwise",
+      "out": "nonnegative"
+    },
+    {
+      "func": "neg",
+      "inputs": [
+        "nonnegative"
+      ],
+      "op": "pointwise",
+      "out": "shift"
+    },
+    {
+      "func": "exp",
+      "inputs": [
+        "shift"
+      ],
+      "op": "pointwise",
+      "out": "exps"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "where",
+      "inputs": [
+        "active_used",
+        "exps"
+      ],
+      "op": "pointwise",
+      "out": "weights"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "parts_used",
+        "weights"
+      ],
+      "op": "pointwise",
+      "out": "terms"
+    },
+    {
+      "axis": 1,
+      "input": "weights",
+      "kind": "sum",
+      "op": "reduce",
+      "out": "mass"
+    },
+    {
+      "axis": 1,
+      "input": "terms",
+      "kind": "sum",
+      "op": "reduce",
+      "out": "sum"
+    },
+    {
+      "const_f64": 1.0,
+      "func": "max",
+      "inputs": [
+        "mass"
+      ],
+      "op": "pointwise",
+      "out": "denom"
+    },
+    {
+      "func": "div",
+      "inputs": [
+        "sum",
+        "denom"
+      ],
+      "op": "pointwise",
+      "out": "normalized"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "normalized"
+      ],
+      "op": "pointwise",
+      "out": "attn"
+    },
+    {
+      "axis": 2,
+      "end": "512",
+      "input": "qg",
+      "op": "slice",
+      "out": "z",
+      "start": "256"
+    },
+    {
+      "func": "sigmoid",
+      "inputs": [
+        "z"
+      ],
+      "op": "pointwise",
+      "out": "g"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "attn",
+        "g"
+      ],
+      "op": "pointwise",
+      "out": "product"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "product"
+      ],
+      "op": "pointwise",
+      "out": "y"
+    }
+  ]
+}

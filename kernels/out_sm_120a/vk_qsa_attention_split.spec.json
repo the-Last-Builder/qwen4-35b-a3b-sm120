@@ -1,0 +1,135 @@
+{
+  "op_name": "qsa_attention_split",
+  "dims": {
+    "tokens": {
+      "max": 32,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "q",
+      "shape": [
+        "16*tokens",
+        "16",
+        "1",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "k",
+      "shape": [
+        "8109923",
+        "4",
+        "2",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "v",
+      "shape": [
+        "8109923",
+        "4",
+        "2",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "selected",
+      "shape": [
+        "16*tokens",
+        "33"
+      ],
+      "value_range": {
+        "max": 8109922.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "kv_lens",
+      "shape": [
+        "16*tokens"
+      ],
+      "value_range": {
+        "max": 132.0,
+        "min": 1.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "out",
+      "shape": [
+        "16*tokens",
+        "16",
+        "1",
+        "256"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "lse",
+      "shape": [
+        "16*tokens",
+        "16",
+        "1"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "causal": false,
+      "k": "k",
+      "kv_lens": "kv_lens",
+      "op": "attention",
+      "out": "out",
+      "out_lse": "lse",
+      "page_table": "selected",
+      "q": "q",
+      "scale": 0.0625,
+      "v": "v"
+    }
+  ]
+}

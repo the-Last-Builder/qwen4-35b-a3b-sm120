@@ -10,7 +10,10 @@ const TAIL_ROWS: u32 = (SLOT_COUNT - 1) * (SLOT_STRIDE_BYTES / 512) + 1;
 
 pub fn kernels() -> Vec<Kernel> {
     vec![
-        attention(),
+        attention(false),
+        pack(),
+        attention(true),
+        reduce_gate(),
         gate(false),
         gate(true),
         rope_trig_eval(),
@@ -29,55 +32,82 @@ pub fn kernels() -> Vec<Kernel> {
 
 // A virtual page is four tokens of one plane. K and V point at their own
 // offsets within the same layer, so the sparse table is shared between them.
-fn attention() -> Kernel {
-    let (mut s, mut k) = OpSpec::new("qsa_attention");
-    let shape = ["tokens", "16", "1", "256"];
+fn attention(split: bool) -> Kernel {
+    let (mut s, mut k) = OpSpec::new(if split {
+        "qsa_attention_split"
+    } else {
+        "qsa_attention"
+    });
+    let batch = if split { "16*tokens" } else { "tokens" };
+    let shape = [batch, "16", "1", "256"];
     let groups = KV_GROUPS.to_string();
     let kv = [groups.as_str(), "4", "2", "256"];
     let q = s.bf16(&mut k, "q", &shape, "in");
     let key = s.bf16(&mut k, "k", &kv, "in");
     let value = s.bf16(&mut k, "v", &kv, "in");
-    let table = s.ids(&mut k, "selected", &["tokens", "513"], KV_GROUPS);
+    let table = s.ids(
+        &mut k,
+        "selected",
+        &[batch, if split { "33" } else { "513" }],
+        KV_GROUPS,
+    );
     let lens = s.buffer(
         &mut k,
         "kv_lens",
         "u32",
-        &["tokens"],
+        &[batch],
         "in",
-        Some((1., 2051.)),
+        Some((1., if split { 132. } else { 2051. })),
     );
     let out = s.buffer(&mut k, "out", "f32", &shape, "out", None);
-    s.tokens(&mut k);
-    let head = k.ctaid_x();
-    let t = k.ctaid_y();
-    let lane = k.tid_x();
+    let lse = split.then(|| s.buffer(&mut k, "lse", "f32", &[batch, "16", "1"], "out", None));
+    if split {
+        s.dim(&mut k, "tokens", 1, 32);
+    } else {
+        s.tokens(&mut k);
+    }
+    let kv_head = k.ctaid_x();
+    let token = k.ctaid_y();
+    let t = if split {
+        let rank = k.ctaid_z();
+        k.mad_lo_u32_imm(token, 16, rank)
+    } else {
+        token
+    };
+    let warp = k.warpid();
+    let lane = k.laneid();
+    let head = k.mad_lo_u32_imm(kv_head, 8, warp);
     let row = k.mad_lo_u32_imm(t, 16, head);
-    let kv_head = k.shr_u32_imm(head, 3);
     let keys = id_at(&mut k, lens, t);
-    let i = k.mad_lo_u32_imm(row, 256, lane);
+    // Each stripe spans 64 consecutive bytes; the eight warps reuse the
+    // same K/V cache lines. Keep the warp sum in the original channel order.
+    let query = k.global_addr_2d(q, row, 512, lane, 2);
     let qs: [_; 8] = std::array::from_fn(|j| {
-        let idx = k.add_u32_imm(i, 32 * j as u32);
-        load(&mut k, q, idx)
+        let p = k.add_u64_imm(query, 64 * j as u64);
+        k.ld_global_bf16_as_f32(p)
     });
+    let base = k.mad_lo_u32_imm(kv_head, 256, lane);
+    let pages = k.global_addr_1d(table, t, if split { 132 } else { 2052 });
     let m = k.const_f32(-1.0e30);
     let l = k.const_f32(0.);
     let acc = qs.map(|_| k.const_f32(0.));
     let start = k.const_u32(0);
     k.while_lt_u32_step(start, keys, 1, |k, j| {
         let group = k.shr_u32_imm(j, 2);
-        let entry = k.mad_lo_u32_imm(t, 513, group);
-        let page = id_at(k, table, entry);
+        let page = id_at(k, pages, group);
         let offset = k.and_b32_imm(j, 3);
         let id = k.mad_lo_u32_imm(page, 4, offset);
-        let base = k.mad_lo_u32_imm(kv_head, 256, lane);
+        let kp = k.global_addr_2d(key, id, 1024, base, 2);
+        let vp = k.global_addr_2d(value, id, 1024, base, 2);
         let mut dot = k.const_f32(0.);
-        let vs = std::array::from_fn::<_, 8, _>(|d| {
-            let a = k.add_u32_imm(base, d as u32 * 32);
-            let kp = k.global_addr_2d(key, id, 1024, a, 2);
-            let vp = k.global_addr_2d(value, id, 1024, a, 2);
-            let x = k.ld_global_bf16_as_f32(kp);
-            dot = k.fma_f32(qs[d], x, dot);
-            k.ld_global_bf16_as_f32(vp)
+        for (d, q) in qs.into_iter().enumerate() {
+            let p = k.add_u64_imm(kp, d as u64 * 64);
+            let x = k.ld_global_bf16_as_f32(p);
+            dot = k.fma_f32(q, x, dot);
+        }
+        let vs: [_; 8] = std::array::from_fn(|d| {
+            let p = k.add_u64_imm(vp, d as u64 * 64);
+            k.ld_global_bf16_as_f32(p)
         });
         let sum = k.warp_reduce_sum_f32(dot);
         let score = k.mul_f32_imm(sum, std::f32::consts::LOG2_E / 16.);
@@ -93,13 +123,163 @@ fn attention() -> Kernel {
         }
         k.assign_f32(m, next);
     });
+    let dst = k.global_addr_2d(out, row, 1024, lane, 4);
     for (j, a) in acc.into_iter().enumerate() {
-        let idx = k.add_u32_imm(i, 32 * j as u32);
+        let p = k.add_u64_imm(dst, 128 * j as u64);
         let o = k.div_rn_f32(a, l);
-        store_f32(&mut k, out, idx, o);
+        k.st_global_f32(p, o);
     }
     s.math.push(json!({"op":"attention","out":"out","q":"q","k":"k","v":"v","scale":0.0625,"causal":false,"page_table":"selected","kv_lens":"kv_lens"}));
-    s.finish(k, "paged", ["16", "tokens", "1"], 32)
+    if let Some(lse) = lse {
+        let leader = k.setp_eq_u32_imm(lane, 0);
+        k.if_then(leader, |k| {
+            let log = k.lg2_approx_f32(l);
+            let log_sum = k.add_f32(m, log);
+            let result = k.mul_f32_imm(log_sum, std::f32::consts::LN_2);
+            store_f32(k, lse, row, result);
+        });
+        s.math[0]["out_lse"] = json!("lse");
+    }
+    s.finish(
+        k,
+        "paged",
+        ["2", "tokens", if split { "16" } else { "1" }],
+        256,
+    )
+}
+
+// Each split is an independent, nonempty paged attention batch entry. Materialize
+// its Q row and gather its virtual page list with one CTA per (token, split).
+fn pack() -> Kernel {
+    let (mut s, mut k) = OpSpec::new("qsa_attention_pack");
+    let q = s.bf16(&mut k, "q", &["tokens", "1", "4096"], "in");
+    let selected = s.ids(&mut k, "selected", &["tokens", "513"], KV_GROUPS);
+    let indices = s.ids(&mut k, "indices", &["tokens", "16", "33"], 513);
+    let queries = s.bf16(&mut k, "queries", &["tokens", "16", "4096"], "out");
+    let pages = s.buffer(&mut k, "pages", "u32", &["tokens", "16", "33"], "out", None);
+    s.dim(&mut k, "tokens", 1, 32);
+    let row = k.ctaid_x();
+    let t = k.shr_u32_imm(row, 4);
+    let d = k.tid_x();
+    let src = k.global_addr_2d(q, t, 8192, d, 16);
+    let dst = k.global_addr_2d(queries, row, 8192, d, 16);
+    let v = k.ld_global_v4_b32(src, 0);
+    k.st_global_v4_b32(dst, 0, v);
+    let valid = k.setp_lt_u32_imm(d, 33);
+    k.if_then(valid, |k| {
+        let i = k.mad_lo_u32_imm(row, 33, d);
+        let rank = id_at(k, indices, i);
+        let src = k.mad_lo_u32_imm(t, 513, rank);
+        let page = id_at(k, selected, src);
+        let dst = k.global_addr_1d(pages, i, 4);
+        k.st_global_u32(dst, page);
+    });
+    s.math = vec![
+        json!({"op":"concat","out":"queries","inputs":vec!["q";16],"axis":1}),
+        json!({"op":"gather","out":"pages","table":"selected","indices":"indices","axis":1,"batch_dims":1}),
+    ];
+    s.finish(k, "decode", ["16*tokens", "1", "1"], 512)
+}
+
+// The split producer returns normalized vectors and natural-log partition sums.
+// Exclude empty splits both from the maximum and from the weighted reduction.
+fn reduce_gate() -> Kernel {
+    let (mut s, mut k) = OpSpec::new("qsa_attention_reduce_gate");
+    let parts = s.buffer(
+        &mut k,
+        "parts",
+        "f32",
+        &["tokens", "16", "16", "256"],
+        "in",
+        Some((-131072., 131072.)),
+    );
+    let lse = s.buffer(
+        &mut k,
+        "lse",
+        "f32",
+        &["tokens", "16", "16", "1"],
+        "in",
+        Some((-1e11, 1e11)),
+    );
+    let active = s.ids(&mut k, "active", &["tokens", "16", "1", "1"], 2);
+    let qg = s.bf16(&mut k, "qg", &["tokens", "16", "512"], "in");
+    let y = s.bf16(&mut k, "y", &["tokens", "16", "256"], "out");
+    s.dim(&mut k, "tokens", 1, 32);
+    let count = s.dim(&mut k, "splits", 1, 16);
+    let h = k.ctaid_x();
+    let t = k.ctaid_y();
+    let d = k.tid_x();
+    let row = k.mad_lo_u32_imm(t, 16, h);
+    let dst = k.mad_lo_u32_imm(row, 256, d);
+    let zero = k.const_f32(0.);
+    let pad = k.const_f32(-1e20);
+    let item = |k: &mut KernelBuilder, j| {
+        let split = k.mad_lo_u32_imm(t, 16, j);
+        let idx = k.mad_lo_u32_imm(split, 16, h);
+        let mask = id_at(k, active, split);
+        let valid = k.setp_ne_u32_imm(mask, 0);
+        let x = load_f32(k, lse, idx);
+        (idx, valid, k.selp_f32(x, pad, valid))
+    };
+    let maximum = k.const_f32(-1e20);
+    let start = k.const_u32(0);
+    k.while_lt_u32_step(start, count, 1, |k, j| {
+        let (_, _, x) = item(k, j);
+        let next = k.max_f32(maximum, x);
+        k.assign_f32(maximum, next);
+    });
+    let mass = k.const_f32(0.);
+    let sum = k.const_f32(0.);
+    let start = k.const_u32(0);
+    k.while_lt_u32_step(start, count, 1, |k, j| {
+        let (idx, valid, x) = item(k, j);
+        let gap = k.sub_f32(maximum, x);
+        let gap = k.max_f32(gap, zero);
+        let shift = k.neg_f32(gap);
+        let shift = k.mul_f32_imm(shift, std::f32::consts::LOG2_E);
+        let p = k.ex2_approx_f32(shift);
+        let w = k.selp_f32(p, zero, valid);
+        let src = k.mad_lo_u32_imm(idx, 256, d);
+        let v = load_f32(k, parts, src);
+        k.fma_f32_into(sum, v, w, sum);
+        k.add_f32_into(mass, mass, w);
+    });
+    // A nonempty set has a maximum with weight one.
+    let one = k.const_f32(1.);
+    let denom = k.max_f32(mass, one);
+    let x = k.div_rn_f32(sum, denom);
+    let x = round_bf16(&mut k, x);
+    let gate = k.mad_lo_u32_imm(row, 512, d);
+    let gate = k.add_u32_imm(gate, 256);
+    let z = load(&mut k, qg, gate);
+    let g = sigmoid(&mut k, z);
+    let product = k.mul_f32(x, g);
+    store(&mut k, y, dst, product);
+    for input in ["parts", "lse", "active"] {
+        s.math.push(json!({"op":"slice","out":format!("{input}_used"),"input":input,"axis":1,"start":"0","end":"splits"}));
+    }
+    let mut valid = pw("valid_lse", "where", &["active_used", "lse_used"]);
+    valid["const_f64"] = json!(f64::from(-1e20f32));
+    s.math.extend([
+        valid,
+        json!({"op":"reduce","out":"maximum","kind":"max","input":"valid_lse","axis":1,"keepdims":true}),
+        pw("gap", "sub", &["maximum", "valid_lse"]),
+        constant("nonnegative", "max", "gap", 0.),
+        pw("shift", "neg", &["nonnegative"]),
+        pw("exps", "exp", &["shift"]),
+        masked("weights", "active_used", "exps"),
+        pw("terms", "mul", &["parts_used", "weights"]),
+        json!({"op":"reduce","out":"mass","kind":"sum","input":"weights","axis":1}),
+        json!({"op":"reduce","out":"sum","kind":"sum","input":"terms","axis":1}),
+        constant("denom", "max", "mass", 1.),
+        pw("normalized", "div", &["sum", "denom"]),
+        pw("attn", "cast_bf16", &["normalized"]),
+        slice("z", "qg", 2, 256, 512),
+        pw("g", "sigmoid", &["z"]),
+        pw("product", "mul", &["attn", "g"]),
+        pw("y", "cast_bf16", &["product"]),
+    ]);
+    s.finish(k, "fused", ["16", "tokens", "1"], 256)
 }
 
 fn gate(materialize: bool) -> Kernel {

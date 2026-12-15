@@ -225,7 +225,8 @@ fn route() -> Kernel {
     s.reference(k, "tokens")
 }
 
-// One warp owns (token, logical group); all four heads reuse each key stripe.
+// Sixteen lanes each load eight contiguous BF16 elements. The other lanes
+// contribute zero and rejoin before the full-warp reduction for each head.
 fn score() -> Kernel {
     let (mut s, mut k) = OpSpec::new("qsa_index_score");
     let iq = s.bf16(&mut k, "iq", &["tokens", "1", "4", "128"], "in");
@@ -268,19 +269,22 @@ fn score() -> Kernel {
             let seq = id_at(k, seqs, t);
             let sequence_rows = k.mad_wide_u32(seq, stride, rows);
             let row = id_at(k, sequence_rows, g);
-            let key = k.global_addr_2d(plane, row, 256, lane, 2);
-            let query = k.global_addr_2d(iq, t, 1024, lane, 2);
+            let first = k.setp_lt_u32_imm(lane, 16);
+            let dots: [_; 4] = std::array::from_fn(|_| k.const_f32(0.));
             let zero = k.const_f32(0.);
-            let mut dots = [zero; 4];
-            for stripe in 0..4 {
-                let ptr = k.add_u64_imm(key, stripe * 64);
-                let x = k.ld_global_bf16_as_f32(ptr);
-                for (h, acc) in dots.iter_mut().enumerate() {
-                    let ptr = k.add_u64_imm(query, h as u64 * 256 + stripe * 64);
-                    let q = k.ld_global_bf16_as_f32(ptr);
-                    *acc = k.fma_f32(q, x, *acc);
+            k.if_then(first, |k| {
+                let key = k.global_addr_2d(plane, row, 256, lane, 16);
+                let query = k.global_addr_2d(iq, t, 1024, lane, 16);
+                let xs = load8(k, key, 0);
+                for (h, acc) in dots.into_iter().enumerate() {
+                    let qs = load8(k, query, h as i32 * 256);
+                    let mut dot = zero;
+                    for (q, x) in qs.into_iter().zip(xs) {
+                        dot = k.fma_f32(q, x, dot);
+                    }
+                    k.assign_f32(acc, dot);
                 }
-            }
+            });
             let mut total = zero;
             for acc in dots {
                 let dot = k.warp_reduce_sum_f32(acc);
@@ -302,7 +306,27 @@ fn score() -> Kernel {
         gather("keys", "table", "token_seq_indices"),
         reshape("key", "keys", &["tokens", "max_groups", "1", "128"]),
         pw("product", "mul", &["iq", "key"]),
-        json!({"op":"reduce","kind":"sum","out":"dots","input":"product","axis":3}),
+        reshape(
+            "vectors",
+            "product",
+            &["tokens", "max_groups", "4", "16", "8"],
+        ),
+        slice("sum0", "vectors", 4, 0, 1),
+    ];
+    for d in 1..8 {
+        let lane = format!("element{d}");
+        s.math.push(slice(&lane, "vectors", 4, d, d + 1));
+        s.math.push(pw(
+            &format!("sum{d}"),
+            "add",
+            &[&format!("sum{}", d - 1), &lane],
+        ));
+    }
+    s.math.extend([
+        reshape("sums", "sum7", &["tokens", "max_groups", "4", "16"]),
+        constant("zero_lanes", "scale", "sums", 0.),
+        json!({"op":"concat","out":"padded","inputs":["sums","zero_lanes"],"axis":3}),
+        json!({"op":"reduce","kind":"sum","out":"dots","input":"padded","axis":3}),
         constant("relu", "max", "dots", 0.),
         slice("h0", "relu", 2, 0, 1),
         slice("h1", "relu", 2, 1, 2),
@@ -314,7 +338,7 @@ fn score() -> Kernel {
         reshape("total", "heads", &["tokens", "max_groups"]),
         constant("scaled", "scale", "total", f64::from(scale)),
         mask,
-    ];
+    ]);
     s.finish(k, "paged", ["max_groups", "tokens", "1"], 32)
 }
 
@@ -490,6 +514,9 @@ mod tests {
     fn qsa_index_score_and_select_share_the_masked_workspace() {
         let producer = score();
         let consumer = select();
+        assert_eq!(producer.ptx.matches("ld.global.v4.b32").count(), 5);
+        assert_eq!(producer.ptx.matches("fma.rn.f32").count(), 32);
+        assert_eq!(producer.ptx.matches("shfl.sync.bfly.b32").count(), 20);
         assert_eq!(producer.spec.dims, consumer.spec.dims);
         let out = producer
             .spec

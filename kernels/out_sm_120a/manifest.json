@@ -1508,9 +1508,9 @@
       "variant": "paged",
       "symbol": "vk_qsa_attention",
       "cubin": "vk_qsa_attention.cubin",
-      "cubin_sha256": "f0c467e2b625583c1bbd500e60909eff2b56bf1f4e10c3dd4603561adf116792",
+      "cubin_sha256": "f3475406a035156f79a715de5ff852cbbb8a0efb821a0cd95627e1d820d39efe",
       "vkcert": "vk_qsa_attention.cubin.vkcert.json",
-      "vkcert_sha256": "66d54e42b2ecb904640abfbd6076d3af4a2d131487052846384ad5cb6510d769",
+      "vkcert_sha256": "3096a4f665077df529db74a28ae00d501ba4a0bc72f2109ee1f0c760432da0d7",
       "candidate": "vk_qsa_attention.candidate.json",
       "params": [
         "q",
@@ -1522,16 +1522,16 @@
         "tokens"
       ],
       "grid": [
-        "16",
+        "2",
         "tokens",
         "1"
       ],
       "block": [
-        32,
+        256,
         1,
         1
       ],
-      "regs": 56,
+      "regs": 40,
       "spills": 0
     },
     {
@@ -1560,6 +1560,99 @@
         1
       ],
       "regs": 14,
+      "spills": 0
+    },
+    {
+      "op_name": "qsa_attention_pack",
+      "variant": "decode",
+      "symbol": "vk_qsa_attention_pack",
+      "cubin": "vk_qsa_attention_pack.cubin",
+      "cubin_sha256": "dd34486f5adab584acf5e8b05e362cac39655681681cea2e006998cda02d24f8",
+      "vkcert": "vk_qsa_attention_pack.cubin.vkcert.json",
+      "vkcert_sha256": "863c7694a0a1ee54ee47dec3be22a9b74e095916bf0d09fe41ed37fd3801a49c",
+      "candidate": "vk_qsa_attention_pack.candidate.json",
+      "params": [
+        "q",
+        "selected",
+        "indices",
+        "queries",
+        "pages",
+        "tokens"
+      ],
+      "grid": [
+        "16*tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        512,
+        1,
+        1
+      ],
+      "regs": 16,
+      "spills": 0
+    },
+    {
+      "op_name": "qsa_attention_reduce_gate",
+      "variant": "fused",
+      "symbol": "vk_qsa_attention_reduce_gate",
+      "cubin": "vk_qsa_attention_reduce_gate.cubin",
+      "cubin_sha256": "5e00255895c3b243193283dbb154d8c69ecd8137695ff8fa6d3d236e4b36fcec",
+      "vkcert": "vk_qsa_attention_reduce_gate.cubin.vkcert.json",
+      "vkcert_sha256": "8062c34dc8c94dc9079f7d569a90bce04bb0d6c8f0c57ce760bc11501b4c97f0",
+      "candidate": "vk_qsa_attention_reduce_gate.candidate.json",
+      "params": [
+        "parts",
+        "lse",
+        "active",
+        "qg",
+        "y",
+        "tokens",
+        "splits"
+      ],
+      "grid": [
+        "16",
+        "tokens",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 24,
+      "spills": 0
+    },
+    {
+      "op_name": "qsa_attention_split",
+      "variant": "paged",
+      "symbol": "vk_qsa_attention_split",
+      "cubin": "vk_qsa_attention_split.cubin",
+      "cubin_sha256": "b2fd22d07ce9988c1a971355e36245d38aef071473a363953453aaa0b961d5ba",
+      "vkcert": "vk_qsa_attention_split.cubin.vkcert.json",
+      "vkcert_sha256": "0721d17490a866ff4e9a7bf7128484fc39d2414014db9ddaa66d56767f3cb71f",
+      "candidate": "vk_qsa_attention_split.candidate.json",
+      "params": [
+        "q",
+        "k",
+        "v",
+        "selected",
+        "kv_lens",
+        "out",
+        "lse",
+        "tokens"
+      ],
+      "grid": [
+        "2",
+        "tokens",
+        "16"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 40,
       "spills": 0
     },
     {
@@ -1747,9 +1840,9 @@
       "variant": "paged",
       "symbol": "vk_qsa_index_score",
       "cubin": "vk_qsa_index_score.cubin",
-      "cubin_sha256": "d14ea90fbf7918c85b5f102bb9ce0f5c10e8042a666f7b890a7d6bb4dd01e4ce",
+      "cubin_sha256": "decddf198caa9fe966e20152b4313fae51ab28560a48d3e762d5ca384e74c972",
       "vkcert": "vk_qsa_index_score.cubin.vkcert.json",
-      "vkcert_sha256": "c331cc54031a2724e61a4983555fd1a841d6bb04342ca54c29c182b9dedde408",
+      "vkcert_sha256": "9ff6ea07d01049482082a8c32fe20ab64af108f04590023a3a05540c18a5bd05",
       "candidate": "vk_qsa_index_score.candidate.json",
       "params": [
         "iq",
@@ -1772,7 +1865,7 @@
         1,
         1
       ],
-      "regs": 30,
+      "regs": 34,
       "spills": 0
     },
     {

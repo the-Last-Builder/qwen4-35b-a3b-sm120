@@ -14,6 +14,8 @@ use std::sync::Mutex;
 
 pub const PREFILL: &str = "prefill";
 pub const DECODE: &str = "decode";
+pub const QSA_SPLITS: u64 = 16;
+pub const QSA_SPLIT_GROUPS: u64 = 513u64.div_ceil(QSA_SPLITS);
 const TOKENS: &str = "tokens";
 const SEQS: &str = "seqs";
 const GROUPS: &str = "groups";
@@ -156,6 +158,9 @@ pub struct Batch {
     pub counts: BufId,
     pub tails: BufId,
     pub kv_lens: BufId,
+    pub split_indices: BufId,
+    pub split_kv_lens: BufId,
+    pub split_active: BufId,
     pub logits: BufId,
     pub sampled: BufId,
 }
@@ -211,6 +216,13 @@ impl Batch {
             counts: b.input("counts", U32, [tokens]),
             tails: b.input("tails", U32, [tokens]),
             kv_lens: b.input("kv_lens", U32, [tokens]),
+            split_indices: b.input(
+                "split_indices",
+                U32,
+                [s.clone(), (QSA_SPLITS * QSA_SPLIT_GROUPS).into()],
+            ),
+            split_kv_lens: b.input("split_kv_lens", U32, [s.clone(), QSA_SPLITS.into()]),
+            split_active: b.input("split_active", U32, [s.clone(), QSA_SPLITS.into()]),
             logits: b.output(LOGITS, F32, [s, VOCAB.into()]),
             sampled: b.output(SAMPLED, U32, [seqs]),
         }
@@ -267,6 +279,9 @@ pub fn bindings() -> ServingBindings {
         "counts",
         "tails",
         "kv_lens",
+        "split_indices",
+        "split_kv_lens",
+        "split_active",
         "ple_sources",
         "ple_taps",
         "ple_tail",
@@ -538,7 +553,38 @@ fn score_capacity(context: usize) -> usize {
     context.div_ceil(4).max(512)
 }
 
-fn attention(out: &mut StepInputs, segments: &[Segment<'_>], positions: &[u32], context: usize) {
+// Distribute complete virtual pages round-robin, so the longest split is at
+// most four keys longer than the shortest. Only the last group may be partial.
+fn split_attention(out: &mut StepInputs, lengths: &[u32], seqs: usize) {
+    const SPLITS: usize = QSA_SPLITS as usize;
+    const GROUPS: usize = QSA_SPLIT_GROUPS as usize;
+    let mut indices = vec![0; seqs * SPLITS * GROUPS];
+    let mut lens = vec![0; seqs * SPLITS];
+    for (t, &len) in lengths.iter().enumerate() {
+        for rank in 0..len.div_ceil(4) {
+            let split = t * SPLITS + rank as usize % SPLITS;
+            indices[split * GROUPS + rank as usize / SPLITS] = rank;
+            lens[split] += (len - 4 * rank).min(4);
+        }
+    }
+    // Attention requires a nonempty row: a dummy split reads key zero, then
+    // receives exactly zero mass in the merge, including for a one-key row.
+    let active: Vec<_> = lens.iter().map(|&n| u32::from(n != 0)).collect();
+    for n in &mut lens {
+        *n = (*n).max(1);
+    }
+    out.set_u32_slice("split_indices", &indices);
+    out.set_u32_slice("split_kv_lens", &lens);
+    out.set_u32_slice("split_active", &active);
+}
+
+fn attention(
+    out: &mut StepInputs,
+    segments: &[Segment<'_>],
+    positions: &[u32],
+    context: usize,
+    decode: bool,
+) {
     // Bound captured decode shapes without changing the position-based -1 score mask.
     let width = positions
         .iter()
@@ -624,6 +670,8 @@ fn attention(out: &mut StepInputs, segments: &[Segment<'_>], positions: &[u32], 
     out.set_u32_slice("counts", &counts);
     out.set_u32_slice("tails", &tails);
     out.set_u32_slice("kv_lens", &kv_lens);
+    // All serving inputs must be bound. Prefill never launches a split op.
+    split_attention(out, if decode { &kv_lens } else { &[] }, segments.len());
 }
 
 pub fn plan_step(
@@ -669,6 +717,7 @@ pub fn plan_step(
         &segments,
         &batch.positions,
         config.runtime.max_model_len,
+        decode,
     );
     *current = next;
     StepDispatch::program(if decode { DECODE } else { PREFILL })
