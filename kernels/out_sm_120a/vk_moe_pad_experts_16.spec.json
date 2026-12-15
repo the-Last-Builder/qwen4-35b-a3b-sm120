@@ -1,0 +1,104 @@
+{
+  "op_name": "moe_pad_experts_16",
+  "dims": {
+    "chunks": {
+      "max": 2048,
+      "min": 1
+    },
+    "tokens": {
+      "max": 32768,
+      "min": 16
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "experts",
+      "shape": [
+        "tokens",
+        "8"
+      ],
+      "value_range": {
+        "max": 255.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "experts_pad",
+      "shape": [
+        "chunks",
+        "128"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    },
+    {
+      "binds_dim": "chunks",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "chunks",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "experts"
+      ],
+      "op": "pointwise",
+      "out": "zeros"
+    },
+    {
+      "const_f64": 256.0,
+      "func": "add",
+      "inputs": [
+        "zeros"
+      ],
+      "op": "pointwise",
+      "out": "sentinels"
+    },
+    {
+      "axis": 0,
+      "inputs": [
+        "experts",
+        "sentinels"
+      ],
+      "op": "concat",
+      "out": "padded"
+    },
+    {
+      "axis": 0,
+      "end": "16*chunks",
+      "input": "padded",
+      "op": "slice",
+      "out": "active",
+      "start": "0"
+    },
+    {
+      "input": "active",
+      "op": "reshape",
+      "out": "experts_pad",
+      "shape": [
+        "chunks",
+        "128"
+      ]
+    }
+  ]
+}

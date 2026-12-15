@@ -1,6 +1,8 @@
 # Grouped FP8 expert projections for `sm_120a` prefill
 
-[Candidate manifest](out_sm_120a/grouped_moe_manifest.json) SHA-256: `04d01b586ca3f71e9f1f55d8d22a5d6ffedb9509fe772005c9e1aa8186b19b15`.
+[Candidate manifest](out_sm_120a/grouped_moe_manifest.json) SHA-256: `f5edbdf6e5b8daa74e13f5fa22c08b7b4d750cc1f2c1a6b2a5ec2b1151e87279`.
+
+This 14-symbol recipe is for aligned lengths. For **all** prefill lengths from 16 to 32,768 use the [15-symbol padding recipe](PREFILL_PAD16_REPORT.md). Both inventories share the sentinel-safe histogram and sort.
 
 All **14** symbols passed `verikernel compile` and a separate `verify --solver dual` on the published PTX, launch bindings and specs. All **70** domain results passed (contract, memory, synchronization, functional and numerics; Z3 and CVC5), with **489** obligations and **zero spill bytes**. These are per-kernel proofs under the respective input contracts. Composition requirements and numerical checks are below.
 
@@ -18,7 +20,7 @@ The deployment manifest includes this inventory in the `prefill_grouped` program
 | [vk_moe_group_counts](out_sm_120a/vk_moe_group_counts.spec.json) | 256 totals | `(1,1,1)` | 256 | 12 | 0 | 23 | 0 |
 | [vk_moe_group_sizes](out_sm_120a/vk_moe_group_sizes.spec.json) | 256 tile counts | `(1,1,1)` | 256 | 12 | 0 | 28 | 0 |
 | [vk_moe_group_offsets](out_sm_120a/vk_moe_group_offsets.spec.json) | 256 intervals | `(1,1,1)` | 256 | 22 | 0 | 34 | 0 |
-| [vk_moe_group_sort](out_sm_120a/vk_moe_group_sort.spec.json) | 128 destinations | `(C,1,1)` | 128 | 24 | 0 | 35 | 0 |
+| [vk_moe_group_sort](out_sm_120a/vk_moe_group_sort.spec.json) | 128 destinations | `(C,1,1)` | 128 | 24 | 0 | 37 | 0 |
 | [vk_moe_group_tiles](out_sm_120a/vk_moe_group_tiles.spec.json) | 1 tile ID | `(P,1,1)` | 256 | 18 | 0 | 35 | 0 |
 | [vk_moe_group_clear](out_sm_120a/vk_moe_group_clear.spec.json) | 2,048 bytes + 16 scales | `(P,32,1)` | 256 | 16 | 0 | 82 | 0 |
 | [vk_moe_pack_e4m3](out_sm_120a/vk_moe_pack_e4m3.spec.json) | 1 routed input row | `(T,8,1)` | 256 | 21 | 0 | 3200 | 0 |
@@ -31,7 +33,7 @@ The deployment manifest includes this inventory in the `prefill_grouped` program
 
 ## Binding and dispatch recipe
 
-Use the grouped path only for prefill with `16 <= T <= 32768` and `T % 16 == 0`. Otherwise use the direct warp-collaborative projections, including for decode. Set `C`, `P` and `R=32P` from **T alone**; `P=512` at 1,024 tokens and `P=1280` at 4,096. No data-dependent launch grid, CPU readback or cross-CTA atomics. The last 256 tiles of capacity allow for per-expert rounding, not a per-expert token cap.
+Use this unpadded recipe only for prefill with `16 <= T <= 32768` and `T % 16 == 0`. Use the padding recipe for other in-range lengths and keep the scalar path for decode. Set `C`, `P` and `R=32P` from **T alone**; `P=512` at 1,024 tokens and `P=1280` at 4,096. No data-dependent launch grid, CPU readback or cross-CTA atomics. The last 256 tiles of capacity allow for per-expert rounding, not a per-expert token cap.
 
 Supply immutable device `u32` iotas `expert_ids[256]`, `chunk_ids[C]`, `slot_ids[128]`, `tile_ids[P]`, `row_ids[32]`, `column_ids[2048]` with value `i` at position `i`. `slot_ids` are **within-chunk positions**, not cache IDs. Supply `ceil_tiles: f32[262145]` with `ceil_tiles[n] = ((n+31)/32) as f32` using integer division for `0..=262144`. Prepare once per batch, not per layer. The full table covers even repeated selections of a single expert. VeriKernel currently cannot lift the integer `shr` in `(count+31)>>5` as a stored value; the verified `Gather` avoids that requirement. The iotas and lookup contents are caller obligations, not inferred from their range annotations.
 
@@ -75,7 +77,7 @@ This argument depends on the specified tables, bounds and launch ordering. The s
 
 ```sh
 ./script/verify exec bash -ec '
-cd /workspace/models/qwen4-35b-a3b-sm120/kernels
+cd /workspace/models/wt-opt-prefill-pad16/kernels
 export VERIKERNEL=$PWD/target/release/verikernel CARGO_TARGET_DIR=$PWD/target
 cargo build --release --locked --offline
 bin=target/release/qwen4-vk-kernels

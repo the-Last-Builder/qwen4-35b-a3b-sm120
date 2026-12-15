@@ -7,9 +7,11 @@ use serde_json::json;
 
 const MAX_CHUNKS: u32 = MAX_TOKENS / 16;
 const MAX_SLOTS: u32 = MAX_TOKENS * 8;
+const PAD_EXPERT: u32 = 256;
 
 pub fn kernels() -> Vec<Kernel> {
     vec![
+        pad_experts(),
         histogram(),
         prefix(),
         counts(),
@@ -24,9 +26,49 @@ pub fn kernels() -> Vec<Kernel> {
     ]
 }
 
+// For C = ceil(T / 16), T >= 16, the spec's virtual suffix has T rows,
+// more than enough for the 0..15 sentinel rows. Only real rows are loaded.
+fn pad_experts() -> Kernel {
+    let (mut s, mut k) = OpSpec::new("moe_pad_experts_16");
+    let experts = s.ids(&mut k, "experts", &["tokens", "8"], 256);
+    let padded = s.buffer(
+        &mut k,
+        "experts_pad",
+        "u32",
+        &["chunks", "128"],
+        "out",
+        None,
+    );
+    let tokens = s.dim(&mut k, "tokens", 16, MAX_TOKENS);
+    s.dim(&mut k, "chunks", 1, MAX_CHUNKS);
+    let chunk = k.ctaid_x();
+    let tid = k.tid_x();
+    let slot = k.mad_lo_u32_imm(chunk, 128, tid);
+    let row = k.shr_u32_imm(tid, 3);
+    let token = k.mad_lo_u32_imm(chunk, 16, row);
+    let rank = k.and_b32_imm(tid, 7);
+    let valid = k.setp_lt_u32(token, tokens);
+    let value = k.const_u32(PAD_EXPERT);
+    k.if_then(valid, |k| {
+        let addr = k.global_addr_2d(experts, token, 32, rank, 4);
+        let id = k.ld_global_u32(addr);
+        k.assign_u32(value, id);
+    });
+    let out = k.global_addr_1d(padded, slot, 4);
+    k.st_global_u32(out, value);
+    s.math = vec![
+        constant("zeros", "scale", "experts", 0.),
+        constant("sentinels", "add", "zeros", f64::from(PAD_EXPERT)),
+        json!({"op":"concat","out":"padded","inputs":["experts","sentinels"],"axis":0}),
+        json!({"op":"slice","out":"active","input":"padded","axis":0,"start":"0","end":"16*chunks"}),
+        reshape("experts_pad", "active", &["chunks", "128"]),
+    ];
+    s.finish(k, "stage", ["chunks", "1", "1"], 128)
+}
+
 fn histogram() -> Kernel {
     let (mut s, mut k) = OpSpec::new("moe_group_histogram");
-    let experts = s.ids(&mut k, "experts", &["chunks", "128"], 256);
+    let experts = s.ids(&mut k, "experts", &["chunks", "128"], PAD_EXPERT + 1);
     let ids = s.ids(&mut k, "expert_ids", &["256"], 256);
     let hist = s.buffer(&mut k, "hist", "f32", &["chunks", "256"], "out", None);
     s.dim(&mut k, "chunks", 1, MAX_CHUNKS);
@@ -195,7 +237,7 @@ fn offsets() -> Kernel {
 // expert's prior chunk count and padded starting row. No atomic allocation.
 fn sort() -> Kernel {
     let (mut s, mut k) = OpSpec::new("moe_group_sort");
-    let experts = s.ids(&mut k, "experts", &["chunks", "128"], 256);
+    let experts = s.ids(&mut k, "experts", &["chunks", "128"], PAD_EXPERT + 1);
     let prefix = s.buffer(
         &mut k,
         "prefix",
@@ -226,9 +268,18 @@ fn sort() -> Kernel {
     let tid = k.tid_x();
     let slot = k.mad_lo_u32_imm(chunk, 128, tid);
     let e = id_at(&mut k, experts, slot);
-    let base = load_f32(&mut k, offsets, e);
-    let entry = k.mad_lo_u32_imm(chunk, 256, e);
-    let across = load_f32(&mut k, prefix, entry);
+    // The extra zero entries in the spec are virtual: neither 256-wide
+    // table may be indexed by a sentinel, even before masking the result.
+    let valid = k.setp_lt_u32_imm(e, PAD_EXPERT);
+    let base = k.const_f32(0.);
+    let across = k.const_f32(0.);
+    k.if_then(valid, |k| {
+        let offset = load_f32(k, offsets, e);
+        let entry = k.mad_lo_u32_imm(chunk, 256, e);
+        let prior = load_f32(k, prefix, entry);
+        k.assign_f32(base, offset);
+        k.assign_f32(across, prior);
+    });
     let e = k.cvt_rn_f32_u32(e);
     let row = id_at(&mut k, ids, tid);
     let row = k.cvt_rn_f32_u32(row);
@@ -251,7 +302,8 @@ fn sort() -> Kernel {
     });
     let block = k.mul_f32_imm(base, 32.);
     let row = k.add_f32(block, across);
-    let row = k.add_f32(row, count);
+    let within = k.selp_f32(count, zero, valid);
+    let row = k.add_f32(row, within);
     let id = k.cvt_rni_s32_f32(row);
     let out = k.global_addr_1d(dst, slot, 4);
     k.st_global_u32(out, id);
@@ -263,10 +315,18 @@ fn sort() -> Kernel {
         reshape("rhs", "experts", &["chunks", "1", "128"]),
         pw("eq", "cmp_eq", &["lhs", "rhs"]),
         pw("matches", "mul", &["lt", "eq"]),
-        json!({"op":"reduce","input":"matches","out":"within","axis":2,"kind":"sum"}),
-        gather("tile", "offsets", "experts"),
+        json!({"op":"reduce","input":"matches","out":"count","axis":2,"kind":"sum"}),
+        constant("valid", "cmp_lt", "experts", f64::from(PAD_EXPERT)),
+        masked("within", "valid", "count"),
+        slice("first_tile", "offsets", 0, 0, 1),
+        constant("zero_tile", "scale", "first_tile", 0.),
+        json!({"op":"concat","out":"padded_offsets","inputs":["offsets","zero_tile"],"axis":0}),
+        slice("first_col", "prefix", 1, 0, 1),
+        constant("zero_col", "scale", "first_col", 0.),
+        json!({"op":"concat","out":"padded_prefix","inputs":["prefix","zero_col"],"axis":1}),
+        gather("tile", "padded_offsets", "experts"),
         constant("base", "scale", "tile", 32.),
-        json!({"op":"gather","table":"prefix","indices":"experts","out":"across","axis":1,"batch_dims":1}),
+        json!({"op":"gather","table":"padded_prefix","indices":"experts","out":"across","axis":1,"batch_dims":1}),
         pw("start", "add", &["base", "across"]),
         pw("destinations", "add", &["start", "within"]),
     ];
@@ -473,48 +533,139 @@ fn unpack() -> Kernel {
 mod tests {
     use super::*;
 
-    // Scatter requires a unique immutable index tensor. Compare its producer's
-    // formula with a stable sort of the original (token, rank) positions.
+    // Sparse exact E4M3 fixture. Five base-eight digits identify a token;
+    // three more identify its expert. All other output columns are zero.
+    fn digit(id: usize, column: usize) -> f32 {
+        ((id >> (3 * column)) & 7) as f32 + 1.
+    }
+
+    fn bf16_bits(value: f32) -> u16 {
+        assert_eq!(value.to_bits() & 0xffff, 0);
+        (value.to_bits() >> 16) as u16
+    }
+
+    fn grouped_output(token: usize, expert: usize) -> [u16; 8] {
+        // The leading one drives the gate; 448 fixes both block scales at
+        // one. SiLU(32) rounds to 32, so the diagonal up weight cancels it.
+        let mut x = [1.; 7];
+        for (col, v) in x[1..6].iter_mut().enumerate() {
+            *v = digit(token, col);
+        }
+        x[6] = 448.;
+        let gate = 32. * x[0];
+        let act = x.map(|v| gate / (1. + (-gate).exp()) * (v / 32.));
+        assert_eq!(act[6], 448.);
+        std::array::from_fn(|col| {
+            bf16_bits(if col < 5 {
+                act[col + 1]
+            } else {
+                act[0] * digit(expert, col - 5)
+            })
+        })
+    }
+
     fn check_permutation(experts: &[usize]) {
-        let chunks = experts.as_chunks::<128>();
-        assert!(chunks.1.is_empty());
+        let tokens = experts.len() / 8;
+        let chunks = tokens.div_ceil(16);
+        let capacity = 4 * chunks + 256;
+        let mut padded = experts.to_vec();
+        padded.resize(128 * chunks, PAD_EXPERT as usize);
+        let (groups, tail) = padded.as_chunks::<128>();
+        assert!(tail.is_empty());
         let mut counts = [0usize; 256];
         let mut prefix = Vec::new();
-        for chunk in chunks.0 {
+        for chunk in groups {
             prefix.push(counts);
             for &expert in chunk {
-                counts[expert] += 1;
+                if expert < 256 {
+                    counts[expert] += 1;
+                }
             }
         }
+        let mut reference = [0usize; 256];
+        for &expert in experts {
+            reference[expert] += 1;
+        }
+        assert_eq!(counts, reference);
         let mut used = 0;
         let ends = counts.map(|n| {
             used += n.div_ceil(32);
             used
         });
-        let capacity = experts.len() / 32 + 256;
         assert!(used <= capacity && capacity <= MAX_TILES as usize);
         let tiles: Vec<_> = (0..capacity)
             .map(|tile| ends.partition_point(|&end| end <= tile).min(255))
             .collect();
-        let mut packed = vec![None; 32 * capacity];
         let mut destinations = Vec::new();
-        for (c, chunk) in chunks.0.iter().enumerate() {
+        for (c, chunk) in groups.iter().enumerate() {
             for (j, &expert) in chunk.iter().enumerate() {
-                let offset = if expert == 0 { 0 } else { ends[expert - 1] };
                 let local = chunk[..j].iter().filter(|&&e| e == expert).count();
-                let dst = offset * 32 + prefix[c][expert] + local;
-                assert!(dst < 32 * used);
-                assert_eq!(tiles[dst / 32], expert);
-                assert!(packed[dst].replace(c * 128 + j).is_none());
+                let dst = if expert < 256 {
+                    let offset = if expert == 0 { 0 } else { ends[expert - 1] };
+                    offset * 32 + prefix[c][expert] + local
+                } else {
+                    0
+                };
                 destinations.push(dst);
             }
         }
-        for (slot, &dst) in destinations.iter().enumerate() {
+        // Only the [T,8] prefix participates in pack and unpack. A real
+        // route may itself own row zero, so padding cannot be scattered.
+        let (real, tail) = destinations.split_at(tokens * 8);
+        assert!(tail.iter().all(|&dst| dst == 0));
+        let mut packed = vec![None; 32 * capacity];
+        for (slot, &dst) in real.iter().enumerate() {
+            assert!(dst < 32 * used);
+            assert_eq!(tiles[dst / 32], experts[slot]);
+            assert!(packed[dst].replace(slot).is_none());
+        }
+        let down: Vec<_> = packed
+            .iter()
+            .enumerate()
+            .map(|(row, slot)| slot.map_or([0; 8], |i| grouped_output(i / 8, tiles[row / 32])))
+            .collect();
+        for (slot, &dst) in real.iter().enumerate() {
             assert_eq!(packed[dst], Some(slot));
+            let direct = (experts[slot] << 15) | (slot / 8);
+            let expected = std::array::from_fn(|col| bf16_bits(digit(direct, col)));
+            assert_eq!(down[dst], expected, "T={tokens}, slot={slot}");
         }
         let mut expected: Vec<_> = (0..experts.len()).collect();
         expected.sort_by_key(|&i| experts[i]);
         assert!(packed.into_iter().flatten().eq(expected));
+    }
+
+    #[test]
+    fn moe_pad_experts_16_preserves_real_routes_and_outputs_for_every_tail() {
+        for tokens in (17..32).chain([458, 513, 1001, 1025, 4095, 4554, 8396, 32767]) {
+            let ids: Vec<_> = (0..tokens * 8)
+                .map(|i| (i / 8 * 31 + i % 8 * 17) % 256)
+                .collect();
+            check_permutation(&ids);
+        }
+        // The last real expert is not the sentinel, even in a one-expert batch.
+        check_permutation(&[255; 17 * 8]);
+    }
+
+    #[test]
+    fn moe_pad_experts_16_sentinel_is_excluded_from_real_expert_ids() {
+        let pad = pad_experts();
+        assert_eq!(pad.spec.params[0]["value_range"]["max"], 255.);
+        assert_eq!(pad.spec.params[0]["shape"], json!(["tokens", "8"]));
+        assert_eq!(pad.spec.params[1]["shape"], json!(["chunks", "128"]));
+        assert!(
+            pad.spec
+                .math
+                .contains(&constant("sentinels", "add", "zeros", 256.))
+        );
+        for op in [histogram(), sort()] {
+            assert_eq!(op.spec.params[0]["value_range"]["max"], 256.);
+            assert_eq!(op.spec.params[0]["shape"], pad.spec.params[1]["shape"]);
+        }
+        assert_eq!(histogram().spec.params[1]["value_range"]["max"], 255.);
+        for op in [pack(), unpack()] {
+            assert_eq!(op.launch.grid, ["tokens", "8", "1"]);
+        }
     }
 
     #[test]
