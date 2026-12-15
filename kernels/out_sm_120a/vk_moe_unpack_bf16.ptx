@@ -1,0 +1,28 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_moe_unpack_bf16(.param .u64 sorted, .param .u64 destinations, .param .u64 routed, .param .u32 tokens)
+{
+    .reg .b32 %r<10>;
+    .reg .b64 %rd<11>;
+    ld.param.u64 %rd0, [sorted];
+    ld.param.u64 %rd1, [destinations];
+    ld.param.u64 %rd2, [routed];
+    ld.param.u32 %r0, [tokens];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %ctaid.y;
+    mov.u32 %r3, %tid.x;
+    mad.lo.u32 %r4, %r1, 8, %r2;
+    mul.wide.u32 %rd3, %r4, 4;
+    add.u64 %rd4, %rd1, %rd3;
+    ld.global.u32 %r5, [%rd4];
+    mul.wide.u32 %rd5, %r5, 4096;
+    mad.wide.u32 %rd6, %r3, 16, %rd5;
+    add.u64 %rd7, %rd0, %rd6;
+    mul.wide.u32 %rd8, %r4, 4096;
+    mad.wide.u32 %rd9, %r3, 16, %rd8;
+    add.u64 %rd10, %rd2, %rd9;
+    ld.global.v4.b32 {%r6, %r7, %r8, %r9}, [%rd7];
+    st.global.v4.b32 [%rd10], {%r6, %r7, %r8, %r9};
+    ret;
+}

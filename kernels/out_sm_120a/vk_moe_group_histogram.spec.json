@@ -1,0 +1,98 @@
+{
+  "op_name": "moe_group_histogram",
+  "dims": {
+    "chunks": {
+      "max": 2048,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "experts",
+      "shape": [
+        "chunks",
+        "128"
+      ],
+      "value_range": {
+        "max": 255.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "expert_ids",
+      "shape": [
+        "256"
+      ],
+      "value_range": {
+        "max": 255.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "hist",
+      "shape": [
+        "chunks",
+        "256"
+      ]
+    },
+    {
+      "binds_dim": "chunks",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "chunks",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "input": "expert_ids",
+      "op": "reshape",
+      "out": "ids",
+      "shape": [
+        "1",
+        "256",
+        "1"
+      ]
+    },
+    {
+      "input": "experts",
+      "op": "reshape",
+      "out": "slots",
+      "shape": [
+        "chunks",
+        "1",
+        "128"
+      ]
+    },
+    {
+      "func": "cmp_eq",
+      "inputs": [
+        "ids",
+        "slots"
+      ],
+      "op": "pointwise",
+      "out": "matches"
+    },
+    {
+      "axis": 2,
+      "input": "matches",
+      "kind": "sum",
+      "op": "reduce",
+      "out": "hist"
+    }
+  ]
+}

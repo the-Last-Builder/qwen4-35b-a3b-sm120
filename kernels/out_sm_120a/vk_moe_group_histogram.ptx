@@ -1,0 +1,44 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_moe_group_histogram(.param .u64 experts, .param .u64 expert_ids, .param .u64 hist, .param .u32 chunks)
+{
+    .reg .pred %p<2>;
+    .reg .b32 %r<9>;
+    .reg .b64 %rd<9>;
+    .reg .f32 %f<6>;
+    ld.param.u64 %rd0, [experts];
+    ld.param.u64 %rd1, [expert_ids];
+    ld.param.u64 %rd2, [hist];
+    ld.param.u32 %r0, [chunks];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %tid.x;
+    mul.wide.u32 %rd3, %r2, 4;
+    add.u64 %rd4, %rd1, %rd3;
+    ld.global.u32 %r3, [%rd4];
+    cvt.rn.f32.u32 %f0, %r3;
+    mov.f32 %f1, 0f00000000;
+    mov.f32 %f2, 0f00000000;
+    mov.f32 %f3, 0f3f800000;
+    mov.u32 %r4, 0;
+    mov.u32 %r5, 128;
+L_LOOP_0:
+    setp.lt.u32 %p0, %r4, %r5;
+    @!%p0 bra L_EXIT_1;
+    mad.lo.u32 %r6, %r1, 128, %r4;
+    mul.wide.u32 %rd5, %r6, 4;
+    add.u64 %rd6, %rd0, %rd5;
+    ld.global.u32 %r7, [%rd6];
+    cvt.rn.f32.u32 %f4, %r7;
+    setp.eq.f32 %p1, %f0, %f4;
+    selp.f32 %f5, %f3, %f2, %p1;
+    add.f32 %f1, %f1, %f5;
+    add.u32 %r4, %r4, 1;
+    bra L_LOOP_0;
+L_EXIT_1:
+    mad.lo.u32 %r8, %r1, 256, %r2;
+    mul.wide.u32 %rd7, %r8, 4;
+    add.u64 %rd8, %rd2, %rd7;
+    st.global.f32 [%rd8], %f1;
+    ret;
+}

@@ -1,0 +1,70 @@
+{
+  "op_name": "moe_unpack_bf16",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "sorted",
+      "shape": [
+        "270336",
+        "2048"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "destinations",
+      "shape": [
+        "tokens",
+        "8"
+      ],
+      "value_range": {
+        "max": 270335.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "routed",
+      "shape": [
+        "tokens",
+        "8",
+        "2048"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "indices": "destinations",
+      "op": "gather",
+      "out": "routed",
+      "table": "sorted"
+    }
+  ]
+}

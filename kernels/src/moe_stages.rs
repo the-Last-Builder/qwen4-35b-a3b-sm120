@@ -2,16 +2,27 @@ use crate::common::*;
 use serde_json::json;
 
 pub fn kernels() -> Vec<Kernel> {
-    vec![quantize(), reduce(), merge()]
+    vec![quantize(false), quantize(true), reduce(), merge()]
 }
 
-// Dynamic per-token, per-K-block scaling, not MXFP8. The downstream
-// activation workspace holds the rounded E4M3 values widened to BF16.
-fn quantize() -> Kernel {
-    let (mut s, mut k) = OpSpec::new("moe_fp8_quant_act_bf16");
+// Dynamic per-token, per-K-block scaling, not MXFP8. Both workspaces
+// contain identical E4M3 values; only the scalar path widens them to BF16.
+fn quantize(packed: bool) -> Kernel {
+    let (mut s, mut k) = OpSpec::new(if packed {
+        "moe_fp8_quant_act_e4m3"
+    } else {
+        "moe_fp8_quant_act_bf16"
+    });
     let shape = ["tokens", "16", "128"];
     let x = s.buffer(&mut k, "x", "bf16", &shape, "in", Some((-65536., 65536.)));
-    let q = s.bf16(&mut k, "x_q", &shape, "out");
+    let q = s.buffer(
+        &mut k,
+        "x_q",
+        if packed { "e4m3" } else { "bf16" },
+        &shape,
+        "out",
+        None,
+    );
     let scales = s.buffer(
         &mut k,
         "x_scale",
@@ -20,7 +31,12 @@ fn quantize() -> Kernel {
         "out",
         None,
     );
-    s.tokens(&mut k);
+    if packed {
+        // Four padded 512-wide rows fit in a single 2048-wide quantizer row.
+        s.dim(&mut k, "tokens", 1, crate::moe_mma::MAX_ROWS / 4);
+    } else {
+        s.tokens(&mut k);
+    }
     let token = k.ctaid_x();
     let block = k.ctaid_y();
     let lane = k.laneid();
@@ -43,12 +59,21 @@ fn quantize() -> Kernel {
     let clamped = k.max_f32(amax, eps);
     let scale = k.div_rn_f32(clamped, limit);
     let inv = k.rcp_rn_f32(scale);
-    for i in [0, 2] {
-        let lo = k.mul_f32(vals[i], inv);
-        let hi = k.mul_f32(vals[i + 1], inv);
-        let (a, b) = k.round_e4m3x2_f32(hi, lo);
-        store(&mut k, q, indices[i], a);
-        store(&mut k, q, indices[i + 1], b);
+    if packed {
+        // Two typed stores retain the finite E4M3 pair bounds through verification.
+        let [a, b, c, d] = vals.map(|v| k.mul_f32(v, inv));
+        let p = k.global_addr_1d(q, start, 1);
+        k.st_global_f32x2_as_e4m3x2(p, b, a);
+        let p = k.add_u64_imm(p, 2);
+        k.st_global_f32x2_as_e4m3x2(p, d, c);
+    } else {
+        for i in [0, 2] {
+            let lo = k.mul_f32(vals[i], inv);
+            let hi = k.mul_f32(vals[i + 1], inv);
+            let (a, b) = k.round_e4m3x2_f32(hi, lo);
+            store(&mut k, q, indices[i], a);
+            store(&mut k, q, indices[i + 1], b);
+        }
     }
     let leader = k.setp_eq_u32_imm(lane, 0);
     k.if_then(leader, |k| {
@@ -71,9 +96,15 @@ fn quantize() -> Kernel {
         constant("clamped", "max", "amax", f64::from(1e-10f32)),
         constant("scale", "div", "clamped", 448.),
         pw("x_scale", "cast_f32", &["scale"]),
-        pw("scaled", "div", &["x", "scale"]),
-        pw("x_q", "cast_bf16", &["scaled"]),
     ]);
+    if packed {
+        s.math.push(pw("x_q", "div", &["x", "scale"]));
+    } else {
+        s.math.extend([
+            pw("scaled", "div", &["x", "scale"]),
+            pw("x_q", "cast_bf16", &["scaled"]),
+        ]);
+    }
     s.finish(k, "stage", ["tokens", "16", "1"], 32)
 }
 

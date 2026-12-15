@@ -1,0 +1,88 @@
+{
+  "op_name": "moe_group_swiglu",
+  "dims": {
+    "tiles": {
+      "max": 8448,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "gate",
+      "shape": [
+        "64*tiles",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "up",
+      "shape": [
+        "64*tiles",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "act",
+      "shape": [
+        "64*tiles",
+        "256"
+      ]
+    },
+    {
+      "binds_dim": "tiles",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tiles",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "func": "silu",
+      "inputs": [
+        "gate"
+      ],
+      "op": "pointwise",
+      "out": "activated"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "activated",
+        "up"
+      ],
+      "op": "pointwise",
+      "out": "product"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "product"
+      ],
+      "op": "pointwise",
+      "out": "act"
+    }
+  ]
+}

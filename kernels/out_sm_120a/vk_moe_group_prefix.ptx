@@ -1,0 +1,46 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_moe_group_prefix(.param .u64 hist, .param .u64 chunk_ids, .param .u64 prefix, .param .u32 chunks)
+{
+    .reg .pred %p<2>;
+    .reg .b32 %r<8>;
+    .reg .b64 %rd<11>;
+    .reg .f32 %f<7>;
+    ld.param.u64 %rd0, [hist];
+    ld.param.u64 %rd1, [chunk_ids];
+    ld.param.u64 %rd2, [prefix];
+    ld.param.u32 %r0, [chunks];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %tid.x;
+    mul.wide.u32 %rd3, %r1, 4;
+    add.u64 %rd4, %rd1, %rd3;
+    ld.global.u32 %r3, [%rd4];
+    cvt.rn.f32.u32 %f0, %r3;
+    mov.f32 %f1, 0f00000000;
+    mov.f32 %f2, 0f00000000;
+    mov.f32 %f3, 0f3f800000;
+    mov.u32 %r4, 0;
+L_LOOP_0:
+    setp.lt.u32 %p0, %r4, %r0;
+    @!%p0 bra L_EXIT_1;
+    mad.lo.u32 %r5, %r4, 256, %r2;
+    mul.wide.u32 %rd5, %r5, 4;
+    add.u64 %rd6, %rd0, %rd5;
+    ld.global.f32 %f4, [%rd6];
+    mul.wide.u32 %rd7, %r4, 4;
+    add.u64 %rd8, %rd1, %rd7;
+    ld.global.u32 %r6, [%rd8];
+    cvt.rn.f32.u32 %f5, %r6;
+    setp.lt.f32 %p1, %f5, %f0;
+    selp.f32 %f6, %f3, %f2, %p1;
+    fma.rn.f32 %f1, %f6, %f4, %f1;
+    add.u32 %r4, %r4, 1;
+    bra L_LOOP_0;
+L_EXIT_1:
+    mad.lo.u32 %r7, %r1, 256, %r2;
+    mul.wide.u32 %rd9, %r7, 4;
+    add.u64 %rd10, %rd2, %rd9;
+    st.global.f32 [%rd10], %f1;
+    ret;
+}

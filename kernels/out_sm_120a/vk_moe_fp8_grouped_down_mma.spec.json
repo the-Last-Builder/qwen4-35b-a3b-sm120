@@ -1,0 +1,467 @@
+{
+  "op_name": "moe_fp8_grouped_down_mma",
+  "dims": {
+    "tiles": {
+      "max": 8448,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "e4m3",
+      "kind": "buffer",
+      "name": "x",
+      "shape": [
+        "tiles*32",
+        "512"
+      ]
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "tile_expert_ids",
+      "shape": [
+        "tiles"
+      ],
+      "value_range": {
+        "max": 255.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "x_scale",
+      "shape": [
+        "tiles*32",
+        "4"
+      ],
+      "value_range": {
+        "max": 147.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "e4m3",
+      "kind": "buffer",
+      "name": "w",
+      "shape": [
+        "524288",
+        "512"
+      ]
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "w_scale",
+      "shape": [
+        "256",
+        "16",
+        "4"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "y",
+      "shape": [
+        "tiles*32",
+        "2048"
+      ]
+    },
+    {
+      "binds_dim": "tiles",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tiles",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "input": "x",
+      "op": "reshape",
+      "out": "activation",
+      "shape": [
+        "tiles",
+        "32",
+        "512"
+      ]
+    },
+    {
+      "input": "w",
+      "op": "reshape",
+      "out": "experts",
+      "shape": [
+        "256",
+        "2048",
+        "512"
+      ]
+    },
+    {
+      "indices": "tile_expert_ids",
+      "op": "gather",
+      "out": "weights",
+      "table": "experts"
+    },
+    {
+      "input": "x_scale",
+      "op": "reshape",
+      "out": "sx",
+      "shape": [
+        "tiles",
+        "32",
+        "1",
+        "4"
+      ]
+    },
+    {
+      "indices": "tile_expert_ids",
+      "op": "gather",
+      "out": "sw",
+      "table": "w_scale"
+    },
+    {
+      "input": "sw",
+      "op": "reshape",
+      "out": "weight_scale",
+      "shape": [
+        "tiles",
+        "1",
+        "16",
+        "4"
+      ]
+    },
+    {
+      "axis": 2,
+      "end": "128",
+      "input": "activation",
+      "op": "slice",
+      "out": "lhs_0",
+      "start": "0"
+    },
+    {
+      "axis": 2,
+      "end": "128",
+      "input": "weights",
+      "op": "slice",
+      "out": "rhs_0",
+      "start": "0"
+    },
+    {
+      "lhs": "lhs_0",
+      "op": "contract",
+      "out": "dots_0",
+      "rhs": "rhs_0",
+      "transpose_rhs": true
+    },
+    {
+      "input": "dots_0",
+      "op": "reshape",
+      "out": "partial_0",
+      "shape": [
+        "tiles",
+        "32",
+        "16",
+        "128"
+      ]
+    },
+    {
+      "axis": 3,
+      "end": "1",
+      "input": "sx",
+      "op": "slice",
+      "out": "x_scale_0",
+      "start": "0"
+    },
+    {
+      "axis": 3,
+      "end": "1",
+      "input": "weight_scale",
+      "op": "slice",
+      "out": "w_scale_0",
+      "start": "0"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "x_scale_0",
+        "w_scale_0"
+      ],
+      "op": "pointwise",
+      "out": "scale_0"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "partial_0",
+        "scale_0"
+      ],
+      "op": "pointwise",
+      "out": "scaled_0"
+    },
+    {
+      "axis": 2,
+      "end": "256",
+      "input": "activation",
+      "op": "slice",
+      "out": "lhs_1",
+      "start": "128"
+    },
+    {
+      "axis": 2,
+      "end": "256",
+      "input": "weights",
+      "op": "slice",
+      "out": "rhs_1",
+      "start": "128"
+    },
+    {
+      "lhs": "lhs_1",
+      "op": "contract",
+      "out": "dots_1",
+      "rhs": "rhs_1",
+      "transpose_rhs": true
+    },
+    {
+      "input": "dots_1",
+      "op": "reshape",
+      "out": "partial_1",
+      "shape": [
+        "tiles",
+        "32",
+        "16",
+        "128"
+      ]
+    },
+    {
+      "axis": 3,
+      "end": "2",
+      "input": "sx",
+      "op": "slice",
+      "out": "x_scale_1",
+      "start": "1"
+    },
+    {
+      "axis": 3,
+      "end": "2",
+      "input": "weight_scale",
+      "op": "slice",
+      "out": "w_scale_1",
+      "start": "1"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "x_scale_1",
+        "w_scale_1"
+      ],
+      "op": "pointwise",
+      "out": "scale_1"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "partial_1",
+        "scale_1"
+      ],
+      "op": "pointwise",
+      "out": "scaled_1"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "scaled_0",
+        "scaled_1"
+      ],
+      "op": "pointwise",
+      "out": "sum_1"
+    },
+    {
+      "axis": 2,
+      "end": "384",
+      "input": "activation",
+      "op": "slice",
+      "out": "lhs_2",
+      "start": "256"
+    },
+    {
+      "axis": 2,
+      "end": "384",
+      "input": "weights",
+      "op": "slice",
+      "out": "rhs_2",
+      "start": "256"
+    },
+    {
+      "lhs": "lhs_2",
+      "op": "contract",
+      "out": "dots_2",
+      "rhs": "rhs_2",
+      "transpose_rhs": true
+    },
+    {
+      "input": "dots_2",
+      "op": "reshape",
+      "out": "partial_2",
+      "shape": [
+        "tiles",
+        "32",
+        "16",
+        "128"
+      ]
+    },
+    {
+      "axis": 3,
+      "end": "3",
+      "input": "sx",
+      "op": "slice",
+      "out": "x_scale_2",
+      "start": "2"
+    },
+    {
+      "axis": 3,
+      "end": "3",
+      "input": "weight_scale",
+      "op": "slice",
+      "out": "w_scale_2",
+      "start": "2"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "x_scale_2",
+        "w_scale_2"
+      ],
+      "op": "pointwise",
+      "out": "scale_2"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "partial_2",
+        "scale_2"
+      ],
+      "op": "pointwise",
+      "out": "scaled_2"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sum_1",
+        "scaled_2"
+      ],
+      "op": "pointwise",
+      "out": "sum_2"
+    },
+    {
+      "axis": 2,
+      "end": "512",
+      "input": "activation",
+      "op": "slice",
+      "out": "lhs_3",
+      "start": "384"
+    },
+    {
+      "axis": 2,
+      "end": "512",
+      "input": "weights",
+      "op": "slice",
+      "out": "rhs_3",
+      "start": "384"
+    },
+    {
+      "lhs": "lhs_3",
+      "op": "contract",
+      "out": "dots_3",
+      "rhs": "rhs_3",
+      "transpose_rhs": true
+    },
+    {
+      "input": "dots_3",
+      "op": "reshape",
+      "out": "partial_3",
+      "shape": [
+        "tiles",
+        "32",
+        "16",
+        "128"
+      ]
+    },
+    {
+      "axis": 3,
+      "end": "4",
+      "input": "sx",
+      "op": "slice",
+      "out": "x_scale_3",
+      "start": "3"
+    },
+    {
+      "axis": 3,
+      "end": "4",
+      "input": "weight_scale",
+      "op": "slice",
+      "out": "w_scale_3",
+      "start": "3"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "x_scale_3",
+        "w_scale_3"
+      ],
+      "op": "pointwise",
+      "out": "scale_3"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "partial_3",
+        "scale_3"
+      ],
+      "op": "pointwise",
+      "out": "scaled_3"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sum_2",
+        "scaled_3"
+      ],
+      "op": "pointwise",
+      "out": "sum_3"
+    },
+    {
+      "input": "sum_3",
+      "op": "reshape",
+      "out": "flat",
+      "shape": [
+        "tiles*32",
+        "2048"
+      ]
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "flat"
+      ],
+      "op": "pointwise",
+      "out": "y"
+    }
+  ]
+}

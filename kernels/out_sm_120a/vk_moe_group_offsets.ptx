@@ -1,0 +1,51 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_moe_group_offsets(.param .u64 sizes, .param .u64 expert_ids, .param .u64 offsets, .param .u64 ends)
+{
+    .reg .pred %p<3>;
+    .reg .b32 %r<5>;
+    .reg .b64 %rd<14>;
+    .reg .f32 %f<9>;
+    ld.param.u64 %rd0, [sizes];
+    ld.param.u64 %rd1, [expert_ids];
+    ld.param.u64 %rd2, [offsets];
+    ld.param.u64 %rd3, [ends];
+    mov.u32 %r0, %tid.x;
+    mul.wide.u32 %rd4, %r0, 4;
+    add.u64 %rd5, %rd1, %rd4;
+    ld.global.u32 %r1, [%rd5];
+    cvt.rn.f32.u32 %f0, %r1;
+    mov.f32 %f1, 0f00000000;
+    mov.f32 %f2, 0f00000000;
+    mov.f32 %f3, 0f00000000;
+    mov.f32 %f4, 0f3f800000;
+    mov.u32 %r2, 0;
+    mov.u32 %r3, 256;
+L_LOOP_0:
+    setp.lt.u32 %p0, %r2, %r3;
+    @!%p0 bra L_EXIT_1;
+    mul.wide.u32 %rd6, %r2, 4;
+    add.u64 %rd7, %rd0, %rd6;
+    ld.global.f32 %f5, [%rd7];
+    mul.wide.u32 %rd8, %r2, 4;
+    add.u64 %rd9, %rd1, %rd8;
+    ld.global.u32 %r4, [%rd9];
+    cvt.rn.f32.u32 %f6, %r4;
+    setp.lt.f32 %p1, %f6, %f0;
+    setp.ge.f32 %p2, %f0, %f6;
+    selp.f32 %f7, %f4, %f3, %p1;
+    selp.f32 %f8, %f4, %f3, %p2;
+    fma.rn.f32 %f1, %f7, %f5, %f1;
+    fma.rn.f32 %f2, %f8, %f5, %f2;
+    add.u32 %r2, %r2, 1;
+    bra L_LOOP_0;
+L_EXIT_1:
+    mul.wide.u32 %rd10, %r0, 4;
+    add.u64 %rd11, %rd2, %rd10;
+    st.global.f32 [%rd11], %f1;
+    mul.wide.u32 %rd12, %r0, 4;
+    add.u64 %rd13, %rd3, %rd12;
+    st.global.f32 [%rd13], %f2;
+    ret;
+}

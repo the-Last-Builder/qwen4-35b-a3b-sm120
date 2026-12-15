@@ -1,0 +1,79 @@
+{
+  "op": "moe_group_counts",
+  "provenance": {
+    "target_sm": "sm_120a",
+    "repro_cmd": "verikernel compile --ptx vk_moe_group_counts.ptx --spec vk_moe_group_counts.spec.json --launch vk_moe_group_counts.launch.json --out-cubin vk_moe_group_counts.cubin --out-candidate vk_moe_group_counts.candidate.json --op moe_group_counts --module-name vk_moe_group_counts --timeout-ms 30000"
+  },
+  "modules": [
+    {
+      "name": "vk_moe_group_counts",
+      "sha256": "796edd7876fcd214d0c64126aed69b8e183b707c65e74f857b563f531191f554",
+      "source": "vk_moe_group_counts.cubin",
+      "kind": "Cubin",
+      "target_sm": "sm_120a"
+    }
+  ],
+  "locals": [],
+  "launches": [
+    {
+      "when": null,
+      "action": {
+        "Kernel": {
+          "module": 0,
+          "entry": "vk_moe_group_counts",
+          "grid": [
+            {
+              "Const": 1
+            },
+            {
+              "Const": 1
+            },
+            {
+              "Const": 1
+            }
+          ],
+          "block": [
+            256,
+            1,
+            1
+          ],
+          "shared_mem": {
+            "Const": 0
+          },
+          "cluster": null,
+          "pdl": false,
+          "args": [
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 0
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 1
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 2
+                },
+                "dtype": "U32"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

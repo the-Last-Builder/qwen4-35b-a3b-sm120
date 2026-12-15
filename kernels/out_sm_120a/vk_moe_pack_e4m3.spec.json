@@ -1,0 +1,138 @@
+{
+  "op_name": "moe_pack_e4m3",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "e4m3",
+      "kind": "buffer",
+      "name": "x",
+      "shape": [
+        "tokens",
+        "1",
+        "2048"
+      ]
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "scale",
+      "shape": [
+        "tokens",
+        "1",
+        "16"
+      ],
+      "value_range": {
+        "max": 147.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "elem_invariant": {
+        "kind": "unique"
+      },
+      "kind": "buffer",
+      "name": "destinations",
+      "shape": [
+        "tokens",
+        "8"
+      ],
+      "value_range": {
+        "max": 270335.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in_out",
+      "dtype": "e4m3",
+      "kind": "buffer",
+      "name": "sorted",
+      "shape": [
+        "270336",
+        "2048"
+      ]
+    },
+    {
+      "access": "in_out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "scales",
+      "shape": [
+        "270336",
+        "16"
+      ],
+      "value_range": {
+        "max": 147.0,
+        "min": 0.0
+      }
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "axis": 1,
+      "inputs": [
+        "x",
+        "x",
+        "x",
+        "x",
+        "x",
+        "x",
+        "x",
+        "x"
+      ],
+      "op": "concat",
+      "out": "codes"
+    },
+    {
+      "axis": 1,
+      "inputs": [
+        "scale",
+        "scale",
+        "scale",
+        "scale",
+        "scale",
+        "scale",
+        "scale",
+        "scale"
+      ],
+      "op": "concat",
+      "out": "factors"
+    },
+    {
+      "base": "sorted",
+      "indices": "destinations",
+      "mode": "write",
+      "op": "scatter",
+      "out": "sorted",
+      "values": "codes"
+    },
+    {
+      "base": "scales",
+      "indices": "destinations",
+      "mode": "write",
+      "op": "scatter",
+      "out": "scales",
+      "values": "factors"
+    }
+  ]
+}

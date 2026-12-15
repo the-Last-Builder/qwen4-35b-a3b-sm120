@@ -20,6 +20,8 @@ mod gdn_wy;
 mod gemv;
 mod hc;
 mod moe_fp8;
+mod moe_group;
+mod moe_mma;
 mod moe_stages;
 mod ple;
 mod qsa;
@@ -37,6 +39,7 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const DOMAINS: [&str; 5] = ["contract", "memory", "sync", "functional", "numerics"];
+const GROUPED: &str = "grouped_moe_manifest.json";
 const PREVIOUS: &str = "wave2c_manifest.json";
 const UNIFIED: &str = "wave2d_manifest.json";
 
@@ -313,6 +316,8 @@ fn kernels() -> Vec<Kernel> {
     let mut kernels = basic::kernels();
     kernels.extend(moe_stages::kernels());
     kernels.extend(moe_fp8::kernels());
+    kernels.extend(moe_group::kernels());
+    kernels.extend(moe_mma::kernels());
     kernels.extend(ple::kernels());
     kernels.extend(hc::kernels());
     kernels.extend(gemv::kernels());
@@ -399,6 +404,12 @@ fn build(options: &Options, stage: &Path, kernels: &[Kernel]) -> Result<()> {
 
 fn inventory(name: &str) -> &'static str {
     match name.strip_prefix("vk_").unwrap_or(name) {
+        op if op.starts_with("moe_group_") => GROUPED,
+        "moe_pack_e4m3"
+        | "moe_unpack_bf16"
+        | "moe_fp8_quant_act_e4m3"
+        | "moe_fp8_grouped_gate_up_mma"
+        | "moe_fp8_grouped_down_mma" => GROUPED,
         "ple_ngram_gather" | "ple_conv_load" | "ple_conv_window" | "ple_conv_commit"
         | "moe_gate_up" | "moe_down" | "rope_trig_eval" => PREVIOUS,
         "moe_fp8_gate_up"
@@ -419,6 +430,9 @@ fn inventory(name: &str) -> &'static str {
 }
 
 fn included(name: &str, op: &str) -> bool {
+    if inventory(op) == GROUPED {
+        return name == GROUPED;
+    }
     match name {
         PREVIOUS => !matches!(inventory(op), UNIFIED | "manifest.json"),
         UNIFIED => inventory(op) != "manifest.json",
@@ -462,9 +476,10 @@ fn main() -> Result<()> {
             kernels.retain(|k| included(name, &k.spec.op_name))
         }
         "candidates_manifest.json" => kernels.retain(|k| k.variant != "reference"),
-        name @ ("wave1_manifest.json" | "wave2a_manifest.json" | "wave2b_manifest.json") => {
-            kernels.retain(|k| inventory(&k.spec.op_name) == name)
-        }
+        name @ (GROUPED
+        | "wave1_manifest.json"
+        | "wave2a_manifest.json"
+        | "wave2b_manifest.json") => kernels.retain(|k| inventory(&k.spec.op_name) == name),
         _ => (),
     }
     if let Some(name) = &options.filter {
@@ -865,6 +880,7 @@ mod tests {
 
     #[test]
     fn unified_manifest_binds_all_generated_inputs_and_cubins() {
+        assert_inventory(GROUPED);
         assert_inventory(PREVIOUS);
         assert_inventory(UNIFIED);
         assert_inventory("manifest.json");

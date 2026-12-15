@@ -1,0 +1,94 @@
+{
+  "op_name": "moe_group_tiles",
+  "dims": {
+    "tiles": {
+      "max": 8448,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "ends",
+      "shape": [
+        "256"
+      ],
+      "value_range": {
+        "max": 8448.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "tile_ids",
+      "shape": [
+        "tiles"
+      ],
+      "value_range": {
+        "max": 8447.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "tile_expert_ids",
+      "shape": [
+        "tiles"
+      ]
+    },
+    {
+      "binds_dim": "tiles",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tiles",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "input": "tile_ids",
+      "op": "reshape",
+      "out": "rows",
+      "shape": [
+        "tiles",
+        "1"
+      ]
+    },
+    {
+      "func": "cmp_le",
+      "inputs": [
+        "ends",
+        "rows"
+      ],
+      "op": "pointwise",
+      "out": "le"
+    },
+    {
+      "axis": 1,
+      "input": "le",
+      "kind": "sum",
+      "op": "reduce",
+      "out": "count"
+    },
+    {
+      "const_f64": 255.0,
+      "func": "min",
+      "inputs": [
+        "count"
+      ],
+      "op": "pointwise",
+      "out": "tile_expert_ids"
+    }
+  ]
+}

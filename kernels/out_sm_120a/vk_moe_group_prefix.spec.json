@@ -1,0 +1,95 @@
+{
+  "op_name": "moe_group_prefix",
+  "dims": {
+    "chunks": {
+      "max": 2048,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "hist",
+      "shape": [
+        "chunks",
+        "256"
+      ],
+      "value_range": {
+        "max": 128.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "chunk_ids",
+      "shape": [
+        "chunks"
+      ],
+      "value_range": {
+        "max": 2047.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "prefix",
+      "shape": [
+        "chunks",
+        "256"
+      ]
+    },
+    {
+      "binds_dim": "chunks",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "chunks",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "input": "chunk_ids",
+      "op": "reshape",
+      "out": "rows",
+      "shape": [
+        "chunks",
+        "1"
+      ]
+    },
+    {
+      "input": "chunk_ids",
+      "op": "reshape",
+      "out": "cols",
+      "shape": [
+        "1",
+        "chunks"
+      ]
+    },
+    {
+      "func": "cmp_lt",
+      "inputs": [
+        "cols",
+        "rows"
+      ],
+      "op": "pointwise",
+      "out": "earlier"
+    },
+    {
+      "lhs": "earlier",
+      "op": "contract",
+      "out": "prefix",
+      "rhs": "hist"
+    }
+  ]
+}
