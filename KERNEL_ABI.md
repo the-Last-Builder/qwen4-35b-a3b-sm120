@@ -102,7 +102,7 @@ For each depth `d`, the final op-only parameter `depth_active = clamp(gdn_num_ch
   `g:f32[32769,32], beta:f32[32769,32], chunk_rows:u32[chunks,64], tril:f32[64,64], out prefix:f32[chunks,32,64], out beta_chunk:f32[chunks,32,64], sentinel:u32[1], chunks:u32`
 * **`vk_gdn_wy_pack_chunk` · `vk_gdn_wy_pack_chunk.cubin` · grid `[chunks,32,64]` · 128 threads**
   `qk:f32[32769,32,128], qkv:bf16[32769,64,128], chunk_rows:u32[chunks,64], prefix:f32[chunks,32,64], beta_chunk:f32[chunks,32,64], out q_chunk:f32[chunks,32,64,128], out k_chunk:f32[chunks,32,64,128], out w_raw:f32[chunks,32,64,128], out u_raw:f32[chunks,32,64,128], out q_scaled:f32[chunks,32,64,128], out k_scaled:f32[chunks,32,64,128], out chunk_decay:f32[chunks,32], sentinel:u32[1], chunks:u32`
-* **`vk_gdn_wy_gram` · `vk_gdn_wy_gram.cubin` · grid `[32*chunks,64,1]` · 64 threads**
+* **`vk_gdn_wy_gram` · `vk_gdn_wy_gram.cubin` · grid `[32*chunks,1,1]` · 256 threads**
   `q_chunk:f32[chunks,32,64,128], k_chunk:f32[chunks,32,64,128], out kk:f32[chunks,32,64,64], out qk:f32[chunks,32,64,64], chunks:u32`
 * **`vk_gdn_wy_scale_tril` · `vk_gdn_wy_scale_tril.cubin` · grid `[32*chunks,64,1]` · 64 threads**
   `kk:f32[chunks,32,64,64], qk:f32[chunks,32,64,64], prefix:f32[chunks,32,64], beta_chunk:f32[chunks,32,64], ranks:u32[64], out a_kk:f32[chunks,32,64,64], out a_qk:f32[chunks,32,64,64], chunks:u32`
@@ -122,13 +122,13 @@ For each depth `d`, the final op-only parameter `depth_active = clamp(gdn_num_ch
   `a_kk:f32[32*chunks,4096], indices:u32[1,32,32], diag:f32[32*chunks,16,32,4], out left_rows:f32[32*chunks,32,1,32], out right_rows:f32[32*chunks,32,1,32], out mid:f32[32*chunks,32,1,32], chunks:u32`
 * **`vk_gdn_wy_tril_inv64` · `vk_gdn_wy_tril_inv64.cubin` · grid `[32*chunks,32,1]` · 32 threads**
   `mid:f32[32*chunks,32,1,32], left_rows:f32[32*chunks,32,1,32], right_rows:f32[32*chunks,32,1,32], out inverse:f32[32*chunks,32,32,4], chunks:u32`
-* **`vk_gdn_wy_transform` · `vk_gdn_wy_transform.cubin` · grid `[32*chunks,64,1]` · 128 threads**
+* **`vk_gdn_wy_transform` · `vk_gdn_wy_transform.cubin` · grid `[32*chunks,2,1]` · 256 threads**
   `inverse:f32[32*chunks,32,32,4], w_raw:f32[chunks,32,64,128], u_raw:f32[chunks,32,64,128], out w:f32[chunks,32,64,128], out u:f32[chunks,32,64,128], chunks:u32`
-* **`vk_gdn_wy_vnew` · `vk_gdn_wy_vnew.cubin` · grid `[seqs,32,64]` · 128 threads**
+* **`vk_gdn_wy_vnew` · `vk_gdn_wy_vnew.cubin` · grid `[seqs,32,2]` · 256 threads**
   `w:f32[544,32,64,128], u:f32[544,32,64,128], chunk_ids:u32[seqs], slot_ids:u32[seqs], reset_mask:u32[seqs], matrix:f32[32,32,128,128], out v_new:f32[seqs,32,64,128], seqs:u32`
-* **`vk_gdn_wy_out` · `vk_gdn_wy_out.cubin` · grid `[seqs,32,64]` · 128 threads**
+* **`vk_gdn_wy_out` · `vk_gdn_wy_out.cubin` · grid `[seqs,32,2]` · 256 threads**
   `q_scaled:f32[544,32,64,128], a_qk:f32[544,32,64,64], v_new:f32[seqs,32,64,128], chunk_ids:u32[seqs], slot_ids:u32[seqs], reset_mask:u32[seqs], matrix:f32[32,32,128,128], out o_chunk:f32[seqs,32,64,128], seqs:u32`
-* **`vk_gdn_wy_state_update` · `vk_gdn_wy_state_update.cubin` · grid `[seqs,32,128]` · 128 threads**
+* **`vk_gdn_wy_state_update` · `vk_gdn_wy_state_update.cubin` · grid `[seqs,32,4]` · 256 threads**
   `k_scaled:f32[544,32,64,128], chunk_decay:f32[544,32], v_new:f32[seqs,32,64,128], chunk_ids:u32[seqs], slot_ids:u32[seqs], reset_mask:u32[seqs], io matrix:f32[32,32,128,128], seqs:u32`
 * **`vk_gdn_wy_unpack_out` · `vk_gdn_wy_unpack_out.cubin` · grid `[valid,32,1]` · 128 threads**
   `o_chunk:f32[32,32,64,128], source_rows:u32[valid], rows:u32[valid], io o:f32[32768,32,128], valid:u32`

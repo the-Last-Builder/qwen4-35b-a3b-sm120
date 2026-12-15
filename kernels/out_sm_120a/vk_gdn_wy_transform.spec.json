@@ -63,8 +63,7 @@
       "shape": [
         "chunks",
         "32",
-        "64",
-        "128"
+        "8192"
       ]
     },
     {
@@ -75,8 +74,7 @@
       "shape": [
         "chunks",
         "32",
-        "64",
-        "128"
+        "8192"
       ]
     },
     {
@@ -129,18 +127,134 @@
       ]
     },
     {
-      "lhs": "t",
+      "axis": 3,
+      "end": "32",
+      "input": "t",
+      "op": "slice",
+      "out": "wt_lhs_0",
+      "start": "0"
+    },
+    {
+      "axis": 2,
+      "end": "32",
+      "input": "w_raw",
+      "op": "slice",
+      "out": "wt_rhs_0",
+      "start": "0"
+    },
+    {
+      "lhs": "wt_lhs_0",
       "op": "contract",
-      "out": "w",
-      "rhs": "w_raw",
+      "out": "wt_product_0",
+      "rhs": "wt_rhs_0",
       "transpose_rhs": false
     },
     {
-      "lhs": "t",
+      "axis": 3,
+      "end": "64",
+      "input": "t",
+      "op": "slice",
+      "out": "wt_lhs_32",
+      "start": "32"
+    },
+    {
+      "axis": 2,
+      "end": "64",
+      "input": "w_raw",
+      "op": "slice",
+      "out": "wt_rhs_32",
+      "start": "32"
+    },
+    {
+      "lhs": "wt_lhs_32",
       "op": "contract",
-      "out": "u",
-      "rhs": "u_raw",
+      "out": "wt_product_32",
+      "rhs": "wt_rhs_32",
       "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "wt_product_0",
+        "wt_product_32"
+      ],
+      "op": "pointwise",
+      "out": "wt"
+    },
+    {
+      "input": "wt",
+      "op": "reshape",
+      "out": "w",
+      "shape": [
+        "chunks",
+        "32",
+        "8192"
+      ]
+    },
+    {
+      "axis": 3,
+      "end": "32",
+      "input": "t",
+      "op": "slice",
+      "out": "ut_lhs_0",
+      "start": "0"
+    },
+    {
+      "axis": 2,
+      "end": "32",
+      "input": "u_raw",
+      "op": "slice",
+      "out": "ut_rhs_0",
+      "start": "0"
+    },
+    {
+      "lhs": "ut_lhs_0",
+      "op": "contract",
+      "out": "ut_product_0",
+      "rhs": "ut_rhs_0",
+      "transpose_rhs": false
+    },
+    {
+      "axis": 3,
+      "end": "64",
+      "input": "t",
+      "op": "slice",
+      "out": "ut_lhs_32",
+      "start": "32"
+    },
+    {
+      "axis": 2,
+      "end": "64",
+      "input": "u_raw",
+      "op": "slice",
+      "out": "ut_rhs_32",
+      "start": "32"
+    },
+    {
+      "lhs": "ut_lhs_32",
+      "op": "contract",
+      "out": "ut_product_32",
+      "rhs": "ut_rhs_32",
+      "transpose_rhs": false
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "ut_product_0",
+        "ut_product_32"
+      ],
+      "op": "pointwise",
+      "out": "ut"
+    },
+    {
+      "input": "ut",
+      "op": "reshape",
+      "out": "u",
+      "shape": [
+        "chunks",
+        "32",
+        "8192"
+      ]
     }
   ]
 }

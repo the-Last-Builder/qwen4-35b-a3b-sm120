@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_wy_out",
-      "sha256": "8b054c9b5b7c85b92fb23da8ecd32b45e0cad9828109d6ec3de68e356f1562c8",
+      "sha256": "7bbf5e5caf3b7bad3a3e2afbb20b1588eba833dfe6c519a017de10712c76831f",
       "source": "vk_gdn_wy_out.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -29,11 +29,11 @@
               "Const": 32
             },
             {
-              "Const": 64
+              "Const": 2
             }
           ],
           "block": [
-            128,
+            256,
             1,
             1
           ],

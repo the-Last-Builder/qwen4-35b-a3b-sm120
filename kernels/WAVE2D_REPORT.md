@@ -1,33 +1,41 @@
 # Chunked WY Gated DeltaNet prefill · sm_120a
 
-**C = 64, D = 128.** [Unified manifest](out_sm_120a/wave2d_manifest.json) SHA-256 `f7709b29f524cf534504f12846edd9abff243dd32b10e9a95140d7389d2d1441`. All **81** symbols passed `verikernel compile` with zero spill bytes and an independent dual-solver verification of the published inputs. All **405** domain results passed (contract, memory, sync, functional, numerics; Z3 ∧ CVC5), covering 2,734 obligations, 430 of them for the **18 new symbols**. The 26, 25, 5 and 63 records in the four earlier inventories are included unchanged. See the [prior inventory](WAVE2C_REPORT.md) for those ABIs. All new PTX is direct `verikernel-dsl` output from [gdn_wy.rs](src/gdn_wy.rs) and the [shared gate builder](src/gdn.rs).
+**C = 64, D = 128.** [Unified manifest](out_sm_120a/wave2d_manifest.json) SHA-256 `842f3ab830bf29fc102480e588f6d67912d3ec847c0e08603c3eea2a18951a3b`. The 81-symbol inventory retains zero-spill dual-solver certificates. Independent verification of all **18 WY stages** passed all **90** domain results (contract, memory, sync, functional, numerics; Z3 ∧ CVC5), covering 5,479 obligations, 5,142 of them for the five tiled matrix kernels. The 26, 25, 5 and 63 records in the four earlier inventories are included unchanged. See the [prior inventory](WAVE2C_REPORT.md) for those ABIs. All new PTX is direct `verikernel-dsl` output from [gdn_wy.rs](src/gdn_wy.rs) and the [shared gate builder](src/gdn.rs).
 
 The selected composition uses **only verified `vk_*` kernels** for these operations: no cuBLASLt dispatches, TF32, reduced-precision MMA, or per-token recurrent launches. The Gram and transform kernels each compute two contractions in one launch. The state path is split into three contractions/epilogues so both reads precede the single mutation. This is an algebraic certificate and a CPU numerical comparison, not a GPU throughput measurement or a bitwise guarantee.
 
 ## New symbols in launch order
 
-`H = 32*chunks`. Block Y and Z are 1. Static shared memory is zero for every new kernel. `verify_ms` is a CPU `verify --solver dual` report's `duration_ms`, not device latency. The links give the precise input ranges and mathematical DAGs. Each `.launch.json`, `.ptx`, `.cubin`, `.cubin.vkcert.json`, `.candidate.json` and byte-identical `.cand.json` is alongside its spec.
+`H = 32*chunks`. Block Y and Z are 1. Static shared memory is 16 KiB for Gram, V-new and output, 24 KiB for transform, 20 KiB for state update, and zero otherwise. No dynamic shared memory is required. `verify_ms` is a CPU `verify --solver dual` report's `duration_ms`, not device latency. The links give the precise input ranges and mathematical DAGs. Each `.launch.json`, `.ptx`, `.cubin`, `.cubin.vkcert.json`, `.candidate.json` and byte-identical `.cand.json` is alongside its spec.
 
 | Symbol / OpSpec | Grid (X,Y,Z) | Block X | Regs | Spill bytes | verify_ms |
 |---|---|---:|---:|---:|---:|
-| [vk_gdn_log_gates](out_sm_120a/vk_gdn_log_gates.spec.json) | `tokens,1,1` | 32 | 20 | 0 | 34 |
-| [vk_gdn_wy_prefix](out_sm_120a/vk_gdn_wy_prefix.spec.json) | `chunks,64,1` | 32 | 24 | 0 | 39 |
-| [vk_gdn_wy_pack_chunk](out_sm_120a/vk_gdn_wy_pack_chunk.spec.json) | `chunks,32,64` | 128 | 27 | 0 | 98 |
-| [vk_gdn_wy_gram](out_sm_120a/vk_gdn_wy_gram.spec.json) | `H,64,1` | 64 | 24 | 0 | 43 |
-| [vk_gdn_wy_scale_tril](out_sm_120a/vk_gdn_wy_scale_tril.spec.json) | `H,64,1` | 64 | 21 | 0 | 63 |
-| [vk_gdn_wy_tril_inv2](out_sm_120a/vk_gdn_wy_tril_inv2.spec.json) | `H,1,1` | 32 | 14 | 0 | 24 |
-| [vk_gdn_wy_tril_inv4](out_sm_120a/vk_gdn_wy_tril_inv4.spec.json) | `H,2,1` | 32 | 28 | 0 | 53 |
-| [vk_gdn_wy_tril_inv8](out_sm_120a/vk_gdn_wy_tril_inv8.spec.json) | `H,4,1` | 32 | 35 | 0 | 409 |
-| [vk_gdn_wy_tril_inv16](out_sm_120a/vk_gdn_wy_tril_inv16.spec.json) | `H,8,1` | 32 | 40 | 0 | 1188 |
-| [vk_gdn_wy_tril_inv32_product](out_sm_120a/vk_gdn_wy_tril_inv32_product.spec.json) | `H,16,1` | 32 | 28 | 0 | 184 |
+| [vk_gdn_log_gates](out_sm_120a/vk_gdn_log_gates.spec.json) | `tokens,1,1` | 32 | 20 | 0 | 33 |
+| [vk_gdn_wy_prefix](out_sm_120a/vk_gdn_wy_prefix.spec.json) | `chunks,64,1` | 32 | 24 | 0 | 38 |
+| [vk_gdn_wy_pack_chunk](out_sm_120a/vk_gdn_wy_pack_chunk.spec.json) | `chunks,32,64` | 128 | 27 | 0 | 95 |
+| [vk_gdn_wy_gram](out_sm_120a/vk_gdn_wy_gram.spec.json) | `H,1,1` | 256 | 128 | 0 | 319265 |
+| [vk_gdn_wy_scale_tril](out_sm_120a/vk_gdn_wy_scale_tril.spec.json) | `H,64,1` | 64 | 21 | 0 | 61 |
+| [vk_gdn_wy_tril_inv2](out_sm_120a/vk_gdn_wy_tril_inv2.spec.json) | `H,1,1` | 32 | 14 | 0 | 23 |
+| [vk_gdn_wy_tril_inv4](out_sm_120a/vk_gdn_wy_tril_inv4.spec.json) | `H,2,1` | 32 | 28 | 0 | 51 |
+| [vk_gdn_wy_tril_inv8](out_sm_120a/vk_gdn_wy_tril_inv8.spec.json) | `H,4,1` | 32 | 35 | 0 | 394 |
+| [vk_gdn_wy_tril_inv16](out_sm_120a/vk_gdn_wy_tril_inv16.spec.json) | `H,8,1` | 32 | 40 | 0 | 1149 |
+| [vk_gdn_wy_tril_inv32_product](out_sm_120a/vk_gdn_wy_tril_inv32_product.spec.json) | `H,16,1` | 32 | 28 | 0 | 183 |
 | [vk_gdn_wy_tril_inv32](out_sm_120a/vk_gdn_wy_tril_inv32.spec.json) | `H,16,1` | 32 | 22 | 0 | 42 |
-| [vk_gdn_wy_tril_inv64_product](out_sm_120a/vk_gdn_wy_tril_inv64_product.spec.json) | `H,32,1` | 32 | 28 | 0 | 197 |
+| [vk_gdn_wy_tril_inv64_product](out_sm_120a/vk_gdn_wy_tril_inv64_product.spec.json) | `H,32,1` | 32 | 28 | 0 | 193 |
 | [vk_gdn_wy_tril_inv64](out_sm_120a/vk_gdn_wy_tril_inv64.spec.json) | `H,32,1` | 32 | 22 | 0 | 78 |
-| [vk_gdn_wy_transform](out_sm_120a/vk_gdn_wy_transform.spec.json) | `H,64,1` | 128 | 22 | 0 | 97 |
-| [vk_gdn_wy_vnew](out_sm_120a/vk_gdn_wy_vnew.spec.json) | `seqs,32,64` | 128 | 20 | 0 | 32 |
-| [vk_gdn_wy_out](out_sm_120a/vk_gdn_wy_out.spec.json) | `seqs,32,64` | 128 | 22 | 0 | 38 |
-| [vk_gdn_wy_state_update](out_sm_120a/vk_gdn_wy_state_update.spec.json) | `seqs,32,128` | 128 | 22 | 0 | 56 |
-| [vk_gdn_wy_unpack_out](out_sm_120a/vk_gdn_wy_unpack_out.spec.json) | `valid,32,1` | 128 | 14 | 0 | 38 |
+| [vk_gdn_wy_transform](out_sm_120a/vk_gdn_wy_transform.spec.json) | `H,2,1` | 256 | 80 | 0 | 15927 |
+| [vk_gdn_wy_vnew](out_sm_120a/vk_gdn_wy_vnew.spec.json) | `seqs,32,2` | 256 | 96 | 0 | 270754 |
+| [vk_gdn_wy_out](out_sm_120a/vk_gdn_wy_out.spec.json) | `seqs,32,2` | 256 | 128 | 0 | 433712 |
+| [vk_gdn_wy_state_update](out_sm_120a/vk_gdn_wy_state_update.spec.json) | `seqs,32,4` | 256 | 64 | 0 | 67841 |
+| [vk_gdn_wy_unpack_out](out_sm_120a/vk_gdn_wy_unpack_out.spec.json) | `valid,32,1` | 128 | 14 | 0 | 37 |
+
+## FP32 matrix tiles
+
+All five kernels use 256 threads, register-resident 4×4 outer products and increasing-K `fma.rn.f32` chains. Both Gram products and both transforms are paired. Gram fetches each Q and K element once per head in four depth-32 panels, reusing 16 KiB instead of allocating 64 KiB of static shared memory. Transform stages the interleaved inverse once per 64-column CTA, then streams pairs of 16-row W and U panels. The two projections use two 64×64 CTAs per head with 32-wide K tiles. The state update uses four 32×128 strips instead of square tiles so each writer has a direct inverse in the scatter proof. Each warp fetches one contiguous 32-element K strip using scalar loads; V and old state use vector loads.
+
+`cuobjdump -sass` shows `LDG.E.128` and `STG.E.128` in each cubin. On a continuing sequence the old and new CTA counts per head are respectively 64→1 for Gram, 64→2 for transform and both projections, and 128→4 for state update. The projections now read M once across the two CTAs, and state update reads V-new four times across the four strips. These are logical traffic reductions, not measured throughput. A live GPU benchmark is still required.
+
+The signatures below show the logical views. The certified tiled outputs use equivalent flat last axes (`4096` for Gram, `8192` for W/U/V-new/output, `16384` for updated state). This changes neither physical storage nor argument order. The proof DAG expresses the products as sums over contiguous K slices; these are mathematical decompositions only. Use the new grid and block with the matching cubin, not the previous launch dimensions.
 
 ## Ordered launch signatures
 
@@ -94,28 +102,29 @@ For step-local sequence `s` and valid local row `t`, append `source_rows[k]=64*s
 
 ## Numerical checks
 
-The [Rust unit test](src/gdn_wy.rs) compares the interleaved inverse and FP32 WY computation to an independent sequential update at D=128. It checks all 128 outputs per valid row, zero padded outputs and all 16,384 state entries after every chunk. Lengths **1, 7, 19, 63, 64 and 141** run both as continuations and fresh resets with nonzero initial memory. Maximum absolute errors were **1.676380634e-8** for output and **1.788139343e-7** for state, both below `1e-4`.
+The [Rust unit test](src/gdn_wy.rs) compares the interleaved inverse and FP32 WY computation to an independent sequential update at D=128. It checks all 128 outputs per valid row, zero padded outputs and all 16,384 state entries after every chunk. Lengths **1, 7, 19, 63, 64 and 141** run both as continuations and fresh resets with nonzero initial memory. Maximum absolute errors were **1.676380634e-8** for output and **1.788139343e-7** for state, both below the `1e-6` regression threshold.
 
-An additional local CPU simulator smoke test ran the published PTX of all 18 new stages on a restricted single-head grid with 51 real rows and 13 pads, checked `(I+A_kk)@T` against identity and compared outputs and final state to sequential FP32. Maximum output/state errors were `1.3969839e-8 / 5.2154064e-8` on carry and `1.4901161e-8 / 4.4703484e-8` on reset; the null-slot case preserved state and returned zeros. This is not full-grid hardware validation. No GPU workload, model graph or profile was changed or run.
+An additional local CPU simulator smoke test ran the published PTX of all 18 new stages on a restricted single-head grid with 51 real rows and 13 pads, checked `(I+A_kk)@T` against identity and compared outputs and final state to sequential FP32. Maximum output/state errors were `1.6763806e-8 / 5.9604645e-8` on carry and `1.3038516e-8 / 5.401671e-8` on reset; the null-slot case preserved state and returned zeros. Both Gram products and transforms also matched scalar FP32 FMA references exactly. This is not full-grid hardware validation. No GPU workload was run.
 
 ## Reproduction
 
-From the workspace root, with the supplied CLI SHA-256 `1d1cc52257130caf9c21e63aa7e73eb768e419bcafdeac8da1ba2c71453f759f`:
+From the workspace root, set `MODEL_DIR` to the workspace-relative model package directory. The supplied CLI SHA-256 is `1d1cc52257130caf9c21e63aa7e73eb768e419bcafdeac8da1ba2c71453f759f`:
 
 ```sh
 ./script/verify exec sh -ec '
-  cd models/qwen4-35b-a3b-sm120/kernels
-  export VERIKERNEL=/workspace/models/qwen4-35b-a3b-sm120/kernels/target/release/verikernel
+  cd "$1/kernels"
+  export VERIKERNEL="$PWD/target/release/verikernel"
   cargo build --release --offline --locked
   bin=target/release/qwen4-vk-kernels
   "$bin" build --out out_sm_120a --manifest-out wave2d_manifest.json
   "$bin" build --out out_sm_120a --manifest-out wave2d_manifest.json --verify-only
-  sha256sum out_sm_120a/wave2d_manifest.json
+  "$bin" build --out out_sm_120a --manifest-out manifest.json
+  sha256sum out_sm_120a/wave2d_manifest.json out_sm_120a/manifest.json
   cargo fmt --check
   cargo test --offline --locked
   cargo test --offline --locked chunked_wy_matches_sequential -- --nocapture
   cargo clippy --all-targets --offline --locked -- -D warnings
-'
+' sh "${MODEL_DIR:?set MODEL_DIR to the model package path}"
 ```
 
 For the exact domain statuses and obligation counts on any published entry, run the following inside the same container from `kernels/` with `VERIKERNEL` exported as above. Timings vary across runs.

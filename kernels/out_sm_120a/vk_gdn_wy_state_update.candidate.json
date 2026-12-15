@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_wy_state_update",
-      "sha256": "e85de74410c3a1b2beb854acf27e2a59f3b7be54d8977e09aabb78db02d00a54",
+      "sha256": "4e98a1329d6bd36521d67a0e608c612b89081d377a640dbf8ff3f51bf741dd2a",
       "source": "vk_gdn_wy_state_update.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -29,11 +29,11 @@
               "Const": 32
             },
             {
-              "Const": 128
+              "Const": 4
             }
           ],
           "block": [
-            128,
+            256,
             1,
             1
           ],

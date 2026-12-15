@@ -47,8 +47,7 @@
       "shape": [
         "chunks",
         "32",
-        "64",
-        "64"
+        "4096"
       ]
     },
     {
@@ -59,8 +58,7 @@
       "shape": [
         "chunks",
         "32",
-        "64",
-        "64"
+        "4096"
       ]
     },
     {
@@ -78,18 +76,8198 @@
   },
   "math": [
     {
-      "lhs": "k_chunk",
+      "axis": 3,
+      "end": "1",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_0",
+      "start": "0"
+    },
+    {
+      "axis": 3,
+      "end": "1",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_0",
+      "start": "0"
+    },
+    {
+      "lhs": "kk_tile_lhs_0",
       "op": "contract",
-      "out": "kk",
-      "rhs": "k_chunk",
+      "out": "kk_tile_product_0",
+      "rhs": "kk_tile_rhs_0",
       "transpose_rhs": true
     },
     {
-      "lhs": "q_chunk",
+      "axis": 3,
+      "end": "2",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_1",
+      "start": "1"
+    },
+    {
+      "axis": 3,
+      "end": "2",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_1",
+      "start": "1"
+    },
+    {
+      "lhs": "kk_tile_lhs_1",
       "op": "contract",
-      "out": "qk",
-      "rhs": "k_chunk",
+      "out": "kk_tile_product_1",
+      "rhs": "kk_tile_rhs_1",
       "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_product_0",
+        "kk_tile_product_1"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_2"
+    },
+    {
+      "axis": 3,
+      "end": "3",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_2",
+      "start": "2"
+    },
+    {
+      "axis": 3,
+      "end": "3",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_2",
+      "start": "2"
+    },
+    {
+      "lhs": "kk_tile_lhs_2",
+      "op": "contract",
+      "out": "kk_tile_product_2",
+      "rhs": "kk_tile_rhs_2",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_2",
+        "kk_tile_product_2"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_3"
+    },
+    {
+      "axis": 3,
+      "end": "4",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_3",
+      "start": "3"
+    },
+    {
+      "axis": 3,
+      "end": "4",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_3",
+      "start": "3"
+    },
+    {
+      "lhs": "kk_tile_lhs_3",
+      "op": "contract",
+      "out": "kk_tile_product_3",
+      "rhs": "kk_tile_rhs_3",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_3",
+        "kk_tile_product_3"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_4"
+    },
+    {
+      "axis": 3,
+      "end": "5",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_4",
+      "start": "4"
+    },
+    {
+      "axis": 3,
+      "end": "5",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_4",
+      "start": "4"
+    },
+    {
+      "lhs": "kk_tile_lhs_4",
+      "op": "contract",
+      "out": "kk_tile_product_4",
+      "rhs": "kk_tile_rhs_4",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_4",
+        "kk_tile_product_4"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_5"
+    },
+    {
+      "axis": 3,
+      "end": "6",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_5",
+      "start": "5"
+    },
+    {
+      "axis": 3,
+      "end": "6",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_5",
+      "start": "5"
+    },
+    {
+      "lhs": "kk_tile_lhs_5",
+      "op": "contract",
+      "out": "kk_tile_product_5",
+      "rhs": "kk_tile_rhs_5",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_5",
+        "kk_tile_product_5"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_6"
+    },
+    {
+      "axis": 3,
+      "end": "7",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_6",
+      "start": "6"
+    },
+    {
+      "axis": 3,
+      "end": "7",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_6",
+      "start": "6"
+    },
+    {
+      "lhs": "kk_tile_lhs_6",
+      "op": "contract",
+      "out": "kk_tile_product_6",
+      "rhs": "kk_tile_rhs_6",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_6",
+        "kk_tile_product_6"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_7"
+    },
+    {
+      "axis": 3,
+      "end": "8",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_7",
+      "start": "7"
+    },
+    {
+      "axis": 3,
+      "end": "8",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_7",
+      "start": "7"
+    },
+    {
+      "lhs": "kk_tile_lhs_7",
+      "op": "contract",
+      "out": "kk_tile_product_7",
+      "rhs": "kk_tile_rhs_7",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_7",
+        "kk_tile_product_7"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_8"
+    },
+    {
+      "axis": 3,
+      "end": "9",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_8",
+      "start": "8"
+    },
+    {
+      "axis": 3,
+      "end": "9",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_8",
+      "start": "8"
+    },
+    {
+      "lhs": "kk_tile_lhs_8",
+      "op": "contract",
+      "out": "kk_tile_product_8",
+      "rhs": "kk_tile_rhs_8",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_8",
+        "kk_tile_product_8"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_9"
+    },
+    {
+      "axis": 3,
+      "end": "10",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_9",
+      "start": "9"
+    },
+    {
+      "axis": 3,
+      "end": "10",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_9",
+      "start": "9"
+    },
+    {
+      "lhs": "kk_tile_lhs_9",
+      "op": "contract",
+      "out": "kk_tile_product_9",
+      "rhs": "kk_tile_rhs_9",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_9",
+        "kk_tile_product_9"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_10"
+    },
+    {
+      "axis": 3,
+      "end": "11",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_10",
+      "start": "10"
+    },
+    {
+      "axis": 3,
+      "end": "11",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_10",
+      "start": "10"
+    },
+    {
+      "lhs": "kk_tile_lhs_10",
+      "op": "contract",
+      "out": "kk_tile_product_10",
+      "rhs": "kk_tile_rhs_10",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_10",
+        "kk_tile_product_10"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_11"
+    },
+    {
+      "axis": 3,
+      "end": "12",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_11",
+      "start": "11"
+    },
+    {
+      "axis": 3,
+      "end": "12",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_11",
+      "start": "11"
+    },
+    {
+      "lhs": "kk_tile_lhs_11",
+      "op": "contract",
+      "out": "kk_tile_product_11",
+      "rhs": "kk_tile_rhs_11",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_11",
+        "kk_tile_product_11"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_12"
+    },
+    {
+      "axis": 3,
+      "end": "13",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_12",
+      "start": "12"
+    },
+    {
+      "axis": 3,
+      "end": "13",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_12",
+      "start": "12"
+    },
+    {
+      "lhs": "kk_tile_lhs_12",
+      "op": "contract",
+      "out": "kk_tile_product_12",
+      "rhs": "kk_tile_rhs_12",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_12",
+        "kk_tile_product_12"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_13"
+    },
+    {
+      "axis": 3,
+      "end": "14",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_13",
+      "start": "13"
+    },
+    {
+      "axis": 3,
+      "end": "14",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_13",
+      "start": "13"
+    },
+    {
+      "lhs": "kk_tile_lhs_13",
+      "op": "contract",
+      "out": "kk_tile_product_13",
+      "rhs": "kk_tile_rhs_13",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_13",
+        "kk_tile_product_13"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_14"
+    },
+    {
+      "axis": 3,
+      "end": "15",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_14",
+      "start": "14"
+    },
+    {
+      "axis": 3,
+      "end": "15",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_14",
+      "start": "14"
+    },
+    {
+      "lhs": "kk_tile_lhs_14",
+      "op": "contract",
+      "out": "kk_tile_product_14",
+      "rhs": "kk_tile_rhs_14",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_14",
+        "kk_tile_product_14"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_15"
+    },
+    {
+      "axis": 3,
+      "end": "16",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_15",
+      "start": "15"
+    },
+    {
+      "axis": 3,
+      "end": "16",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_15",
+      "start": "15"
+    },
+    {
+      "lhs": "kk_tile_lhs_15",
+      "op": "contract",
+      "out": "kk_tile_product_15",
+      "rhs": "kk_tile_rhs_15",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_15",
+        "kk_tile_product_15"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_16"
+    },
+    {
+      "axis": 3,
+      "end": "17",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_16",
+      "start": "16"
+    },
+    {
+      "axis": 3,
+      "end": "17",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_16",
+      "start": "16"
+    },
+    {
+      "lhs": "kk_tile_lhs_16",
+      "op": "contract",
+      "out": "kk_tile_product_16",
+      "rhs": "kk_tile_rhs_16",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_16",
+        "kk_tile_product_16"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_17"
+    },
+    {
+      "axis": 3,
+      "end": "18",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_17",
+      "start": "17"
+    },
+    {
+      "axis": 3,
+      "end": "18",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_17",
+      "start": "17"
+    },
+    {
+      "lhs": "kk_tile_lhs_17",
+      "op": "contract",
+      "out": "kk_tile_product_17",
+      "rhs": "kk_tile_rhs_17",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_17",
+        "kk_tile_product_17"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_18"
+    },
+    {
+      "axis": 3,
+      "end": "19",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_18",
+      "start": "18"
+    },
+    {
+      "axis": 3,
+      "end": "19",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_18",
+      "start": "18"
+    },
+    {
+      "lhs": "kk_tile_lhs_18",
+      "op": "contract",
+      "out": "kk_tile_product_18",
+      "rhs": "kk_tile_rhs_18",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_18",
+        "kk_tile_product_18"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_19"
+    },
+    {
+      "axis": 3,
+      "end": "20",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_19",
+      "start": "19"
+    },
+    {
+      "axis": 3,
+      "end": "20",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_19",
+      "start": "19"
+    },
+    {
+      "lhs": "kk_tile_lhs_19",
+      "op": "contract",
+      "out": "kk_tile_product_19",
+      "rhs": "kk_tile_rhs_19",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_19",
+        "kk_tile_product_19"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_20"
+    },
+    {
+      "axis": 3,
+      "end": "21",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_20",
+      "start": "20"
+    },
+    {
+      "axis": 3,
+      "end": "21",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_20",
+      "start": "20"
+    },
+    {
+      "lhs": "kk_tile_lhs_20",
+      "op": "contract",
+      "out": "kk_tile_product_20",
+      "rhs": "kk_tile_rhs_20",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_20",
+        "kk_tile_product_20"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_21"
+    },
+    {
+      "axis": 3,
+      "end": "22",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_21",
+      "start": "21"
+    },
+    {
+      "axis": 3,
+      "end": "22",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_21",
+      "start": "21"
+    },
+    {
+      "lhs": "kk_tile_lhs_21",
+      "op": "contract",
+      "out": "kk_tile_product_21",
+      "rhs": "kk_tile_rhs_21",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_21",
+        "kk_tile_product_21"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_22"
+    },
+    {
+      "axis": 3,
+      "end": "23",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_22",
+      "start": "22"
+    },
+    {
+      "axis": 3,
+      "end": "23",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_22",
+      "start": "22"
+    },
+    {
+      "lhs": "kk_tile_lhs_22",
+      "op": "contract",
+      "out": "kk_tile_product_22",
+      "rhs": "kk_tile_rhs_22",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_22",
+        "kk_tile_product_22"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_23"
+    },
+    {
+      "axis": 3,
+      "end": "24",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_23",
+      "start": "23"
+    },
+    {
+      "axis": 3,
+      "end": "24",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_23",
+      "start": "23"
+    },
+    {
+      "lhs": "kk_tile_lhs_23",
+      "op": "contract",
+      "out": "kk_tile_product_23",
+      "rhs": "kk_tile_rhs_23",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_23",
+        "kk_tile_product_23"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_24"
+    },
+    {
+      "axis": 3,
+      "end": "25",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_24",
+      "start": "24"
+    },
+    {
+      "axis": 3,
+      "end": "25",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_24",
+      "start": "24"
+    },
+    {
+      "lhs": "kk_tile_lhs_24",
+      "op": "contract",
+      "out": "kk_tile_product_24",
+      "rhs": "kk_tile_rhs_24",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_24",
+        "kk_tile_product_24"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_25"
+    },
+    {
+      "axis": 3,
+      "end": "26",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_25",
+      "start": "25"
+    },
+    {
+      "axis": 3,
+      "end": "26",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_25",
+      "start": "25"
+    },
+    {
+      "lhs": "kk_tile_lhs_25",
+      "op": "contract",
+      "out": "kk_tile_product_25",
+      "rhs": "kk_tile_rhs_25",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_25",
+        "kk_tile_product_25"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_26"
+    },
+    {
+      "axis": 3,
+      "end": "27",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_26",
+      "start": "26"
+    },
+    {
+      "axis": 3,
+      "end": "27",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_26",
+      "start": "26"
+    },
+    {
+      "lhs": "kk_tile_lhs_26",
+      "op": "contract",
+      "out": "kk_tile_product_26",
+      "rhs": "kk_tile_rhs_26",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_26",
+        "kk_tile_product_26"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_27"
+    },
+    {
+      "axis": 3,
+      "end": "28",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_27",
+      "start": "27"
+    },
+    {
+      "axis": 3,
+      "end": "28",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_27",
+      "start": "27"
+    },
+    {
+      "lhs": "kk_tile_lhs_27",
+      "op": "contract",
+      "out": "kk_tile_product_27",
+      "rhs": "kk_tile_rhs_27",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_27",
+        "kk_tile_product_27"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_28"
+    },
+    {
+      "axis": 3,
+      "end": "29",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_28",
+      "start": "28"
+    },
+    {
+      "axis": 3,
+      "end": "29",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_28",
+      "start": "28"
+    },
+    {
+      "lhs": "kk_tile_lhs_28",
+      "op": "contract",
+      "out": "kk_tile_product_28",
+      "rhs": "kk_tile_rhs_28",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_28",
+        "kk_tile_product_28"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_29"
+    },
+    {
+      "axis": 3,
+      "end": "30",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_29",
+      "start": "29"
+    },
+    {
+      "axis": 3,
+      "end": "30",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_29",
+      "start": "29"
+    },
+    {
+      "lhs": "kk_tile_lhs_29",
+      "op": "contract",
+      "out": "kk_tile_product_29",
+      "rhs": "kk_tile_rhs_29",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_29",
+        "kk_tile_product_29"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_30"
+    },
+    {
+      "axis": 3,
+      "end": "31",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_30",
+      "start": "30"
+    },
+    {
+      "axis": 3,
+      "end": "31",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_30",
+      "start": "30"
+    },
+    {
+      "lhs": "kk_tile_lhs_30",
+      "op": "contract",
+      "out": "kk_tile_product_30",
+      "rhs": "kk_tile_rhs_30",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_30",
+        "kk_tile_product_30"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_31"
+    },
+    {
+      "axis": 3,
+      "end": "32",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_31",
+      "start": "31"
+    },
+    {
+      "axis": 3,
+      "end": "32",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_31",
+      "start": "31"
+    },
+    {
+      "lhs": "kk_tile_lhs_31",
+      "op": "contract",
+      "out": "kk_tile_product_31",
+      "rhs": "kk_tile_rhs_31",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_31",
+        "kk_tile_product_31"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_32"
+    },
+    {
+      "axis": 3,
+      "end": "33",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_32",
+      "start": "32"
+    },
+    {
+      "axis": 3,
+      "end": "33",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_32",
+      "start": "32"
+    },
+    {
+      "lhs": "kk_tile_lhs_32",
+      "op": "contract",
+      "out": "kk_tile_product_32",
+      "rhs": "kk_tile_rhs_32",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_32",
+        "kk_tile_product_32"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_33"
+    },
+    {
+      "axis": 3,
+      "end": "34",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_33",
+      "start": "33"
+    },
+    {
+      "axis": 3,
+      "end": "34",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_33",
+      "start": "33"
+    },
+    {
+      "lhs": "kk_tile_lhs_33",
+      "op": "contract",
+      "out": "kk_tile_product_33",
+      "rhs": "kk_tile_rhs_33",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_33",
+        "kk_tile_product_33"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_34"
+    },
+    {
+      "axis": 3,
+      "end": "35",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_34",
+      "start": "34"
+    },
+    {
+      "axis": 3,
+      "end": "35",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_34",
+      "start": "34"
+    },
+    {
+      "lhs": "kk_tile_lhs_34",
+      "op": "contract",
+      "out": "kk_tile_product_34",
+      "rhs": "kk_tile_rhs_34",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_34",
+        "kk_tile_product_34"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_35"
+    },
+    {
+      "axis": 3,
+      "end": "36",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_35",
+      "start": "35"
+    },
+    {
+      "axis": 3,
+      "end": "36",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_35",
+      "start": "35"
+    },
+    {
+      "lhs": "kk_tile_lhs_35",
+      "op": "contract",
+      "out": "kk_tile_product_35",
+      "rhs": "kk_tile_rhs_35",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_35",
+        "kk_tile_product_35"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_36"
+    },
+    {
+      "axis": 3,
+      "end": "37",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_36",
+      "start": "36"
+    },
+    {
+      "axis": 3,
+      "end": "37",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_36",
+      "start": "36"
+    },
+    {
+      "lhs": "kk_tile_lhs_36",
+      "op": "contract",
+      "out": "kk_tile_product_36",
+      "rhs": "kk_tile_rhs_36",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_36",
+        "kk_tile_product_36"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_37"
+    },
+    {
+      "axis": 3,
+      "end": "38",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_37",
+      "start": "37"
+    },
+    {
+      "axis": 3,
+      "end": "38",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_37",
+      "start": "37"
+    },
+    {
+      "lhs": "kk_tile_lhs_37",
+      "op": "contract",
+      "out": "kk_tile_product_37",
+      "rhs": "kk_tile_rhs_37",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_37",
+        "kk_tile_product_37"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_38"
+    },
+    {
+      "axis": 3,
+      "end": "39",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_38",
+      "start": "38"
+    },
+    {
+      "axis": 3,
+      "end": "39",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_38",
+      "start": "38"
+    },
+    {
+      "lhs": "kk_tile_lhs_38",
+      "op": "contract",
+      "out": "kk_tile_product_38",
+      "rhs": "kk_tile_rhs_38",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_38",
+        "kk_tile_product_38"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_39"
+    },
+    {
+      "axis": 3,
+      "end": "40",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_39",
+      "start": "39"
+    },
+    {
+      "axis": 3,
+      "end": "40",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_39",
+      "start": "39"
+    },
+    {
+      "lhs": "kk_tile_lhs_39",
+      "op": "contract",
+      "out": "kk_tile_product_39",
+      "rhs": "kk_tile_rhs_39",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_39",
+        "kk_tile_product_39"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_40"
+    },
+    {
+      "axis": 3,
+      "end": "41",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_40",
+      "start": "40"
+    },
+    {
+      "axis": 3,
+      "end": "41",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_40",
+      "start": "40"
+    },
+    {
+      "lhs": "kk_tile_lhs_40",
+      "op": "contract",
+      "out": "kk_tile_product_40",
+      "rhs": "kk_tile_rhs_40",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_40",
+        "kk_tile_product_40"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_41"
+    },
+    {
+      "axis": 3,
+      "end": "42",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_41",
+      "start": "41"
+    },
+    {
+      "axis": 3,
+      "end": "42",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_41",
+      "start": "41"
+    },
+    {
+      "lhs": "kk_tile_lhs_41",
+      "op": "contract",
+      "out": "kk_tile_product_41",
+      "rhs": "kk_tile_rhs_41",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_41",
+        "kk_tile_product_41"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_42"
+    },
+    {
+      "axis": 3,
+      "end": "43",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_42",
+      "start": "42"
+    },
+    {
+      "axis": 3,
+      "end": "43",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_42",
+      "start": "42"
+    },
+    {
+      "lhs": "kk_tile_lhs_42",
+      "op": "contract",
+      "out": "kk_tile_product_42",
+      "rhs": "kk_tile_rhs_42",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_42",
+        "kk_tile_product_42"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_43"
+    },
+    {
+      "axis": 3,
+      "end": "44",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_43",
+      "start": "43"
+    },
+    {
+      "axis": 3,
+      "end": "44",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_43",
+      "start": "43"
+    },
+    {
+      "lhs": "kk_tile_lhs_43",
+      "op": "contract",
+      "out": "kk_tile_product_43",
+      "rhs": "kk_tile_rhs_43",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_43",
+        "kk_tile_product_43"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_44"
+    },
+    {
+      "axis": 3,
+      "end": "45",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_44",
+      "start": "44"
+    },
+    {
+      "axis": 3,
+      "end": "45",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_44",
+      "start": "44"
+    },
+    {
+      "lhs": "kk_tile_lhs_44",
+      "op": "contract",
+      "out": "kk_tile_product_44",
+      "rhs": "kk_tile_rhs_44",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_44",
+        "kk_tile_product_44"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_45"
+    },
+    {
+      "axis": 3,
+      "end": "46",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_45",
+      "start": "45"
+    },
+    {
+      "axis": 3,
+      "end": "46",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_45",
+      "start": "45"
+    },
+    {
+      "lhs": "kk_tile_lhs_45",
+      "op": "contract",
+      "out": "kk_tile_product_45",
+      "rhs": "kk_tile_rhs_45",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_45",
+        "kk_tile_product_45"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_46"
+    },
+    {
+      "axis": 3,
+      "end": "47",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_46",
+      "start": "46"
+    },
+    {
+      "axis": 3,
+      "end": "47",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_46",
+      "start": "46"
+    },
+    {
+      "lhs": "kk_tile_lhs_46",
+      "op": "contract",
+      "out": "kk_tile_product_46",
+      "rhs": "kk_tile_rhs_46",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_46",
+        "kk_tile_product_46"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_47"
+    },
+    {
+      "axis": 3,
+      "end": "48",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_47",
+      "start": "47"
+    },
+    {
+      "axis": 3,
+      "end": "48",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_47",
+      "start": "47"
+    },
+    {
+      "lhs": "kk_tile_lhs_47",
+      "op": "contract",
+      "out": "kk_tile_product_47",
+      "rhs": "kk_tile_rhs_47",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_47",
+        "kk_tile_product_47"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_48"
+    },
+    {
+      "axis": 3,
+      "end": "49",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_48",
+      "start": "48"
+    },
+    {
+      "axis": 3,
+      "end": "49",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_48",
+      "start": "48"
+    },
+    {
+      "lhs": "kk_tile_lhs_48",
+      "op": "contract",
+      "out": "kk_tile_product_48",
+      "rhs": "kk_tile_rhs_48",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_48",
+        "kk_tile_product_48"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_49"
+    },
+    {
+      "axis": 3,
+      "end": "50",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_49",
+      "start": "49"
+    },
+    {
+      "axis": 3,
+      "end": "50",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_49",
+      "start": "49"
+    },
+    {
+      "lhs": "kk_tile_lhs_49",
+      "op": "contract",
+      "out": "kk_tile_product_49",
+      "rhs": "kk_tile_rhs_49",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_49",
+        "kk_tile_product_49"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_50"
+    },
+    {
+      "axis": 3,
+      "end": "51",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_50",
+      "start": "50"
+    },
+    {
+      "axis": 3,
+      "end": "51",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_50",
+      "start": "50"
+    },
+    {
+      "lhs": "kk_tile_lhs_50",
+      "op": "contract",
+      "out": "kk_tile_product_50",
+      "rhs": "kk_tile_rhs_50",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_50",
+        "kk_tile_product_50"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_51"
+    },
+    {
+      "axis": 3,
+      "end": "52",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_51",
+      "start": "51"
+    },
+    {
+      "axis": 3,
+      "end": "52",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_51",
+      "start": "51"
+    },
+    {
+      "lhs": "kk_tile_lhs_51",
+      "op": "contract",
+      "out": "kk_tile_product_51",
+      "rhs": "kk_tile_rhs_51",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_51",
+        "kk_tile_product_51"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_52"
+    },
+    {
+      "axis": 3,
+      "end": "53",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_52",
+      "start": "52"
+    },
+    {
+      "axis": 3,
+      "end": "53",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_52",
+      "start": "52"
+    },
+    {
+      "lhs": "kk_tile_lhs_52",
+      "op": "contract",
+      "out": "kk_tile_product_52",
+      "rhs": "kk_tile_rhs_52",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_52",
+        "kk_tile_product_52"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_53"
+    },
+    {
+      "axis": 3,
+      "end": "54",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_53",
+      "start": "53"
+    },
+    {
+      "axis": 3,
+      "end": "54",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_53",
+      "start": "53"
+    },
+    {
+      "lhs": "kk_tile_lhs_53",
+      "op": "contract",
+      "out": "kk_tile_product_53",
+      "rhs": "kk_tile_rhs_53",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_53",
+        "kk_tile_product_53"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_54"
+    },
+    {
+      "axis": 3,
+      "end": "55",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_54",
+      "start": "54"
+    },
+    {
+      "axis": 3,
+      "end": "55",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_54",
+      "start": "54"
+    },
+    {
+      "lhs": "kk_tile_lhs_54",
+      "op": "contract",
+      "out": "kk_tile_product_54",
+      "rhs": "kk_tile_rhs_54",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_54",
+        "kk_tile_product_54"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_55"
+    },
+    {
+      "axis": 3,
+      "end": "56",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_55",
+      "start": "55"
+    },
+    {
+      "axis": 3,
+      "end": "56",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_55",
+      "start": "55"
+    },
+    {
+      "lhs": "kk_tile_lhs_55",
+      "op": "contract",
+      "out": "kk_tile_product_55",
+      "rhs": "kk_tile_rhs_55",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_55",
+        "kk_tile_product_55"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_56"
+    },
+    {
+      "axis": 3,
+      "end": "57",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_56",
+      "start": "56"
+    },
+    {
+      "axis": 3,
+      "end": "57",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_56",
+      "start": "56"
+    },
+    {
+      "lhs": "kk_tile_lhs_56",
+      "op": "contract",
+      "out": "kk_tile_product_56",
+      "rhs": "kk_tile_rhs_56",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_56",
+        "kk_tile_product_56"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_57"
+    },
+    {
+      "axis": 3,
+      "end": "58",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_57",
+      "start": "57"
+    },
+    {
+      "axis": 3,
+      "end": "58",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_57",
+      "start": "57"
+    },
+    {
+      "lhs": "kk_tile_lhs_57",
+      "op": "contract",
+      "out": "kk_tile_product_57",
+      "rhs": "kk_tile_rhs_57",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_57",
+        "kk_tile_product_57"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_58"
+    },
+    {
+      "axis": 3,
+      "end": "59",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_58",
+      "start": "58"
+    },
+    {
+      "axis": 3,
+      "end": "59",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_58",
+      "start": "58"
+    },
+    {
+      "lhs": "kk_tile_lhs_58",
+      "op": "contract",
+      "out": "kk_tile_product_58",
+      "rhs": "kk_tile_rhs_58",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_58",
+        "kk_tile_product_58"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_59"
+    },
+    {
+      "axis": 3,
+      "end": "60",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_59",
+      "start": "59"
+    },
+    {
+      "axis": 3,
+      "end": "60",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_59",
+      "start": "59"
+    },
+    {
+      "lhs": "kk_tile_lhs_59",
+      "op": "contract",
+      "out": "kk_tile_product_59",
+      "rhs": "kk_tile_rhs_59",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_59",
+        "kk_tile_product_59"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_60"
+    },
+    {
+      "axis": 3,
+      "end": "61",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_60",
+      "start": "60"
+    },
+    {
+      "axis": 3,
+      "end": "61",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_60",
+      "start": "60"
+    },
+    {
+      "lhs": "kk_tile_lhs_60",
+      "op": "contract",
+      "out": "kk_tile_product_60",
+      "rhs": "kk_tile_rhs_60",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_60",
+        "kk_tile_product_60"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_61"
+    },
+    {
+      "axis": 3,
+      "end": "62",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_61",
+      "start": "61"
+    },
+    {
+      "axis": 3,
+      "end": "62",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_61",
+      "start": "61"
+    },
+    {
+      "lhs": "kk_tile_lhs_61",
+      "op": "contract",
+      "out": "kk_tile_product_61",
+      "rhs": "kk_tile_rhs_61",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_61",
+        "kk_tile_product_61"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_62"
+    },
+    {
+      "axis": 3,
+      "end": "63",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_62",
+      "start": "62"
+    },
+    {
+      "axis": 3,
+      "end": "63",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_62",
+      "start": "62"
+    },
+    {
+      "lhs": "kk_tile_lhs_62",
+      "op": "contract",
+      "out": "kk_tile_product_62",
+      "rhs": "kk_tile_rhs_62",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_62",
+        "kk_tile_product_62"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_63"
+    },
+    {
+      "axis": 3,
+      "end": "64",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_63",
+      "start": "63"
+    },
+    {
+      "axis": 3,
+      "end": "64",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_63",
+      "start": "63"
+    },
+    {
+      "lhs": "kk_tile_lhs_63",
+      "op": "contract",
+      "out": "kk_tile_product_63",
+      "rhs": "kk_tile_rhs_63",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_63",
+        "kk_tile_product_63"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_64"
+    },
+    {
+      "axis": 3,
+      "end": "65",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_64",
+      "start": "64"
+    },
+    {
+      "axis": 3,
+      "end": "65",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_64",
+      "start": "64"
+    },
+    {
+      "lhs": "kk_tile_lhs_64",
+      "op": "contract",
+      "out": "kk_tile_product_64",
+      "rhs": "kk_tile_rhs_64",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_64",
+        "kk_tile_product_64"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_65"
+    },
+    {
+      "axis": 3,
+      "end": "66",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_65",
+      "start": "65"
+    },
+    {
+      "axis": 3,
+      "end": "66",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_65",
+      "start": "65"
+    },
+    {
+      "lhs": "kk_tile_lhs_65",
+      "op": "contract",
+      "out": "kk_tile_product_65",
+      "rhs": "kk_tile_rhs_65",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_65",
+        "kk_tile_product_65"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_66"
+    },
+    {
+      "axis": 3,
+      "end": "67",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_66",
+      "start": "66"
+    },
+    {
+      "axis": 3,
+      "end": "67",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_66",
+      "start": "66"
+    },
+    {
+      "lhs": "kk_tile_lhs_66",
+      "op": "contract",
+      "out": "kk_tile_product_66",
+      "rhs": "kk_tile_rhs_66",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_66",
+        "kk_tile_product_66"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_67"
+    },
+    {
+      "axis": 3,
+      "end": "68",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_67",
+      "start": "67"
+    },
+    {
+      "axis": 3,
+      "end": "68",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_67",
+      "start": "67"
+    },
+    {
+      "lhs": "kk_tile_lhs_67",
+      "op": "contract",
+      "out": "kk_tile_product_67",
+      "rhs": "kk_tile_rhs_67",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_67",
+        "kk_tile_product_67"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_68"
+    },
+    {
+      "axis": 3,
+      "end": "69",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_68",
+      "start": "68"
+    },
+    {
+      "axis": 3,
+      "end": "69",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_68",
+      "start": "68"
+    },
+    {
+      "lhs": "kk_tile_lhs_68",
+      "op": "contract",
+      "out": "kk_tile_product_68",
+      "rhs": "kk_tile_rhs_68",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_68",
+        "kk_tile_product_68"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_69"
+    },
+    {
+      "axis": 3,
+      "end": "70",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_69",
+      "start": "69"
+    },
+    {
+      "axis": 3,
+      "end": "70",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_69",
+      "start": "69"
+    },
+    {
+      "lhs": "kk_tile_lhs_69",
+      "op": "contract",
+      "out": "kk_tile_product_69",
+      "rhs": "kk_tile_rhs_69",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_69",
+        "kk_tile_product_69"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_70"
+    },
+    {
+      "axis": 3,
+      "end": "71",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_70",
+      "start": "70"
+    },
+    {
+      "axis": 3,
+      "end": "71",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_70",
+      "start": "70"
+    },
+    {
+      "lhs": "kk_tile_lhs_70",
+      "op": "contract",
+      "out": "kk_tile_product_70",
+      "rhs": "kk_tile_rhs_70",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_70",
+        "kk_tile_product_70"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_71"
+    },
+    {
+      "axis": 3,
+      "end": "72",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_71",
+      "start": "71"
+    },
+    {
+      "axis": 3,
+      "end": "72",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_71",
+      "start": "71"
+    },
+    {
+      "lhs": "kk_tile_lhs_71",
+      "op": "contract",
+      "out": "kk_tile_product_71",
+      "rhs": "kk_tile_rhs_71",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_71",
+        "kk_tile_product_71"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_72"
+    },
+    {
+      "axis": 3,
+      "end": "73",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_72",
+      "start": "72"
+    },
+    {
+      "axis": 3,
+      "end": "73",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_72",
+      "start": "72"
+    },
+    {
+      "lhs": "kk_tile_lhs_72",
+      "op": "contract",
+      "out": "kk_tile_product_72",
+      "rhs": "kk_tile_rhs_72",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_72",
+        "kk_tile_product_72"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_73"
+    },
+    {
+      "axis": 3,
+      "end": "74",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_73",
+      "start": "73"
+    },
+    {
+      "axis": 3,
+      "end": "74",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_73",
+      "start": "73"
+    },
+    {
+      "lhs": "kk_tile_lhs_73",
+      "op": "contract",
+      "out": "kk_tile_product_73",
+      "rhs": "kk_tile_rhs_73",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_73",
+        "kk_tile_product_73"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_74"
+    },
+    {
+      "axis": 3,
+      "end": "75",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_74",
+      "start": "74"
+    },
+    {
+      "axis": 3,
+      "end": "75",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_74",
+      "start": "74"
+    },
+    {
+      "lhs": "kk_tile_lhs_74",
+      "op": "contract",
+      "out": "kk_tile_product_74",
+      "rhs": "kk_tile_rhs_74",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_74",
+        "kk_tile_product_74"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_75"
+    },
+    {
+      "axis": 3,
+      "end": "76",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_75",
+      "start": "75"
+    },
+    {
+      "axis": 3,
+      "end": "76",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_75",
+      "start": "75"
+    },
+    {
+      "lhs": "kk_tile_lhs_75",
+      "op": "contract",
+      "out": "kk_tile_product_75",
+      "rhs": "kk_tile_rhs_75",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_75",
+        "kk_tile_product_75"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_76"
+    },
+    {
+      "axis": 3,
+      "end": "77",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_76",
+      "start": "76"
+    },
+    {
+      "axis": 3,
+      "end": "77",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_76",
+      "start": "76"
+    },
+    {
+      "lhs": "kk_tile_lhs_76",
+      "op": "contract",
+      "out": "kk_tile_product_76",
+      "rhs": "kk_tile_rhs_76",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_76",
+        "kk_tile_product_76"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_77"
+    },
+    {
+      "axis": 3,
+      "end": "78",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_77",
+      "start": "77"
+    },
+    {
+      "axis": 3,
+      "end": "78",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_77",
+      "start": "77"
+    },
+    {
+      "lhs": "kk_tile_lhs_77",
+      "op": "contract",
+      "out": "kk_tile_product_77",
+      "rhs": "kk_tile_rhs_77",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_77",
+        "kk_tile_product_77"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_78"
+    },
+    {
+      "axis": 3,
+      "end": "79",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_78",
+      "start": "78"
+    },
+    {
+      "axis": 3,
+      "end": "79",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_78",
+      "start": "78"
+    },
+    {
+      "lhs": "kk_tile_lhs_78",
+      "op": "contract",
+      "out": "kk_tile_product_78",
+      "rhs": "kk_tile_rhs_78",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_78",
+        "kk_tile_product_78"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_79"
+    },
+    {
+      "axis": 3,
+      "end": "80",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_79",
+      "start": "79"
+    },
+    {
+      "axis": 3,
+      "end": "80",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_79",
+      "start": "79"
+    },
+    {
+      "lhs": "kk_tile_lhs_79",
+      "op": "contract",
+      "out": "kk_tile_product_79",
+      "rhs": "kk_tile_rhs_79",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_79",
+        "kk_tile_product_79"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_80"
+    },
+    {
+      "axis": 3,
+      "end": "81",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_80",
+      "start": "80"
+    },
+    {
+      "axis": 3,
+      "end": "81",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_80",
+      "start": "80"
+    },
+    {
+      "lhs": "kk_tile_lhs_80",
+      "op": "contract",
+      "out": "kk_tile_product_80",
+      "rhs": "kk_tile_rhs_80",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_80",
+        "kk_tile_product_80"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_81"
+    },
+    {
+      "axis": 3,
+      "end": "82",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_81",
+      "start": "81"
+    },
+    {
+      "axis": 3,
+      "end": "82",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_81",
+      "start": "81"
+    },
+    {
+      "lhs": "kk_tile_lhs_81",
+      "op": "contract",
+      "out": "kk_tile_product_81",
+      "rhs": "kk_tile_rhs_81",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_81",
+        "kk_tile_product_81"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_82"
+    },
+    {
+      "axis": 3,
+      "end": "83",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_82",
+      "start": "82"
+    },
+    {
+      "axis": 3,
+      "end": "83",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_82",
+      "start": "82"
+    },
+    {
+      "lhs": "kk_tile_lhs_82",
+      "op": "contract",
+      "out": "kk_tile_product_82",
+      "rhs": "kk_tile_rhs_82",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_82",
+        "kk_tile_product_82"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_83"
+    },
+    {
+      "axis": 3,
+      "end": "84",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_83",
+      "start": "83"
+    },
+    {
+      "axis": 3,
+      "end": "84",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_83",
+      "start": "83"
+    },
+    {
+      "lhs": "kk_tile_lhs_83",
+      "op": "contract",
+      "out": "kk_tile_product_83",
+      "rhs": "kk_tile_rhs_83",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_83",
+        "kk_tile_product_83"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_84"
+    },
+    {
+      "axis": 3,
+      "end": "85",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_84",
+      "start": "84"
+    },
+    {
+      "axis": 3,
+      "end": "85",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_84",
+      "start": "84"
+    },
+    {
+      "lhs": "kk_tile_lhs_84",
+      "op": "contract",
+      "out": "kk_tile_product_84",
+      "rhs": "kk_tile_rhs_84",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_84",
+        "kk_tile_product_84"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_85"
+    },
+    {
+      "axis": 3,
+      "end": "86",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_85",
+      "start": "85"
+    },
+    {
+      "axis": 3,
+      "end": "86",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_85",
+      "start": "85"
+    },
+    {
+      "lhs": "kk_tile_lhs_85",
+      "op": "contract",
+      "out": "kk_tile_product_85",
+      "rhs": "kk_tile_rhs_85",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_85",
+        "kk_tile_product_85"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_86"
+    },
+    {
+      "axis": 3,
+      "end": "87",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_86",
+      "start": "86"
+    },
+    {
+      "axis": 3,
+      "end": "87",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_86",
+      "start": "86"
+    },
+    {
+      "lhs": "kk_tile_lhs_86",
+      "op": "contract",
+      "out": "kk_tile_product_86",
+      "rhs": "kk_tile_rhs_86",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_86",
+        "kk_tile_product_86"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_87"
+    },
+    {
+      "axis": 3,
+      "end": "88",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_87",
+      "start": "87"
+    },
+    {
+      "axis": 3,
+      "end": "88",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_87",
+      "start": "87"
+    },
+    {
+      "lhs": "kk_tile_lhs_87",
+      "op": "contract",
+      "out": "kk_tile_product_87",
+      "rhs": "kk_tile_rhs_87",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_87",
+        "kk_tile_product_87"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_88"
+    },
+    {
+      "axis": 3,
+      "end": "89",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_88",
+      "start": "88"
+    },
+    {
+      "axis": 3,
+      "end": "89",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_88",
+      "start": "88"
+    },
+    {
+      "lhs": "kk_tile_lhs_88",
+      "op": "contract",
+      "out": "kk_tile_product_88",
+      "rhs": "kk_tile_rhs_88",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_88",
+        "kk_tile_product_88"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_89"
+    },
+    {
+      "axis": 3,
+      "end": "90",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_89",
+      "start": "89"
+    },
+    {
+      "axis": 3,
+      "end": "90",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_89",
+      "start": "89"
+    },
+    {
+      "lhs": "kk_tile_lhs_89",
+      "op": "contract",
+      "out": "kk_tile_product_89",
+      "rhs": "kk_tile_rhs_89",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_89",
+        "kk_tile_product_89"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_90"
+    },
+    {
+      "axis": 3,
+      "end": "91",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_90",
+      "start": "90"
+    },
+    {
+      "axis": 3,
+      "end": "91",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_90",
+      "start": "90"
+    },
+    {
+      "lhs": "kk_tile_lhs_90",
+      "op": "contract",
+      "out": "kk_tile_product_90",
+      "rhs": "kk_tile_rhs_90",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_90",
+        "kk_tile_product_90"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_91"
+    },
+    {
+      "axis": 3,
+      "end": "92",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_91",
+      "start": "91"
+    },
+    {
+      "axis": 3,
+      "end": "92",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_91",
+      "start": "91"
+    },
+    {
+      "lhs": "kk_tile_lhs_91",
+      "op": "contract",
+      "out": "kk_tile_product_91",
+      "rhs": "kk_tile_rhs_91",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_91",
+        "kk_tile_product_91"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_92"
+    },
+    {
+      "axis": 3,
+      "end": "93",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_92",
+      "start": "92"
+    },
+    {
+      "axis": 3,
+      "end": "93",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_92",
+      "start": "92"
+    },
+    {
+      "lhs": "kk_tile_lhs_92",
+      "op": "contract",
+      "out": "kk_tile_product_92",
+      "rhs": "kk_tile_rhs_92",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_92",
+        "kk_tile_product_92"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_93"
+    },
+    {
+      "axis": 3,
+      "end": "94",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_93",
+      "start": "93"
+    },
+    {
+      "axis": 3,
+      "end": "94",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_93",
+      "start": "93"
+    },
+    {
+      "lhs": "kk_tile_lhs_93",
+      "op": "contract",
+      "out": "kk_tile_product_93",
+      "rhs": "kk_tile_rhs_93",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_93",
+        "kk_tile_product_93"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_94"
+    },
+    {
+      "axis": 3,
+      "end": "95",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_94",
+      "start": "94"
+    },
+    {
+      "axis": 3,
+      "end": "95",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_94",
+      "start": "94"
+    },
+    {
+      "lhs": "kk_tile_lhs_94",
+      "op": "contract",
+      "out": "kk_tile_product_94",
+      "rhs": "kk_tile_rhs_94",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_94",
+        "kk_tile_product_94"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_95"
+    },
+    {
+      "axis": 3,
+      "end": "96",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_95",
+      "start": "95"
+    },
+    {
+      "axis": 3,
+      "end": "96",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_95",
+      "start": "95"
+    },
+    {
+      "lhs": "kk_tile_lhs_95",
+      "op": "contract",
+      "out": "kk_tile_product_95",
+      "rhs": "kk_tile_rhs_95",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_95",
+        "kk_tile_product_95"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_96"
+    },
+    {
+      "axis": 3,
+      "end": "97",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_96",
+      "start": "96"
+    },
+    {
+      "axis": 3,
+      "end": "97",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_96",
+      "start": "96"
+    },
+    {
+      "lhs": "kk_tile_lhs_96",
+      "op": "contract",
+      "out": "kk_tile_product_96",
+      "rhs": "kk_tile_rhs_96",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_96",
+        "kk_tile_product_96"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_97"
+    },
+    {
+      "axis": 3,
+      "end": "98",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_97",
+      "start": "97"
+    },
+    {
+      "axis": 3,
+      "end": "98",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_97",
+      "start": "97"
+    },
+    {
+      "lhs": "kk_tile_lhs_97",
+      "op": "contract",
+      "out": "kk_tile_product_97",
+      "rhs": "kk_tile_rhs_97",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_97",
+        "kk_tile_product_97"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_98"
+    },
+    {
+      "axis": 3,
+      "end": "99",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_98",
+      "start": "98"
+    },
+    {
+      "axis": 3,
+      "end": "99",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_98",
+      "start": "98"
+    },
+    {
+      "lhs": "kk_tile_lhs_98",
+      "op": "contract",
+      "out": "kk_tile_product_98",
+      "rhs": "kk_tile_rhs_98",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_98",
+        "kk_tile_product_98"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_99"
+    },
+    {
+      "axis": 3,
+      "end": "100",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_99",
+      "start": "99"
+    },
+    {
+      "axis": 3,
+      "end": "100",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_99",
+      "start": "99"
+    },
+    {
+      "lhs": "kk_tile_lhs_99",
+      "op": "contract",
+      "out": "kk_tile_product_99",
+      "rhs": "kk_tile_rhs_99",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_99",
+        "kk_tile_product_99"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_100"
+    },
+    {
+      "axis": 3,
+      "end": "101",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_100",
+      "start": "100"
+    },
+    {
+      "axis": 3,
+      "end": "101",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_100",
+      "start": "100"
+    },
+    {
+      "lhs": "kk_tile_lhs_100",
+      "op": "contract",
+      "out": "kk_tile_product_100",
+      "rhs": "kk_tile_rhs_100",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_100",
+        "kk_tile_product_100"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_101"
+    },
+    {
+      "axis": 3,
+      "end": "102",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_101",
+      "start": "101"
+    },
+    {
+      "axis": 3,
+      "end": "102",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_101",
+      "start": "101"
+    },
+    {
+      "lhs": "kk_tile_lhs_101",
+      "op": "contract",
+      "out": "kk_tile_product_101",
+      "rhs": "kk_tile_rhs_101",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_101",
+        "kk_tile_product_101"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_102"
+    },
+    {
+      "axis": 3,
+      "end": "103",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_102",
+      "start": "102"
+    },
+    {
+      "axis": 3,
+      "end": "103",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_102",
+      "start": "102"
+    },
+    {
+      "lhs": "kk_tile_lhs_102",
+      "op": "contract",
+      "out": "kk_tile_product_102",
+      "rhs": "kk_tile_rhs_102",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_102",
+        "kk_tile_product_102"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_103"
+    },
+    {
+      "axis": 3,
+      "end": "104",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_103",
+      "start": "103"
+    },
+    {
+      "axis": 3,
+      "end": "104",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_103",
+      "start": "103"
+    },
+    {
+      "lhs": "kk_tile_lhs_103",
+      "op": "contract",
+      "out": "kk_tile_product_103",
+      "rhs": "kk_tile_rhs_103",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_103",
+        "kk_tile_product_103"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_104"
+    },
+    {
+      "axis": 3,
+      "end": "105",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_104",
+      "start": "104"
+    },
+    {
+      "axis": 3,
+      "end": "105",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_104",
+      "start": "104"
+    },
+    {
+      "lhs": "kk_tile_lhs_104",
+      "op": "contract",
+      "out": "kk_tile_product_104",
+      "rhs": "kk_tile_rhs_104",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_104",
+        "kk_tile_product_104"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_105"
+    },
+    {
+      "axis": 3,
+      "end": "106",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_105",
+      "start": "105"
+    },
+    {
+      "axis": 3,
+      "end": "106",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_105",
+      "start": "105"
+    },
+    {
+      "lhs": "kk_tile_lhs_105",
+      "op": "contract",
+      "out": "kk_tile_product_105",
+      "rhs": "kk_tile_rhs_105",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_105",
+        "kk_tile_product_105"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_106"
+    },
+    {
+      "axis": 3,
+      "end": "107",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_106",
+      "start": "106"
+    },
+    {
+      "axis": 3,
+      "end": "107",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_106",
+      "start": "106"
+    },
+    {
+      "lhs": "kk_tile_lhs_106",
+      "op": "contract",
+      "out": "kk_tile_product_106",
+      "rhs": "kk_tile_rhs_106",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_106",
+        "kk_tile_product_106"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_107"
+    },
+    {
+      "axis": 3,
+      "end": "108",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_107",
+      "start": "107"
+    },
+    {
+      "axis": 3,
+      "end": "108",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_107",
+      "start": "107"
+    },
+    {
+      "lhs": "kk_tile_lhs_107",
+      "op": "contract",
+      "out": "kk_tile_product_107",
+      "rhs": "kk_tile_rhs_107",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_107",
+        "kk_tile_product_107"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_108"
+    },
+    {
+      "axis": 3,
+      "end": "109",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_108",
+      "start": "108"
+    },
+    {
+      "axis": 3,
+      "end": "109",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_108",
+      "start": "108"
+    },
+    {
+      "lhs": "kk_tile_lhs_108",
+      "op": "contract",
+      "out": "kk_tile_product_108",
+      "rhs": "kk_tile_rhs_108",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_108",
+        "kk_tile_product_108"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_109"
+    },
+    {
+      "axis": 3,
+      "end": "110",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_109",
+      "start": "109"
+    },
+    {
+      "axis": 3,
+      "end": "110",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_109",
+      "start": "109"
+    },
+    {
+      "lhs": "kk_tile_lhs_109",
+      "op": "contract",
+      "out": "kk_tile_product_109",
+      "rhs": "kk_tile_rhs_109",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_109",
+        "kk_tile_product_109"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_110"
+    },
+    {
+      "axis": 3,
+      "end": "111",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_110",
+      "start": "110"
+    },
+    {
+      "axis": 3,
+      "end": "111",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_110",
+      "start": "110"
+    },
+    {
+      "lhs": "kk_tile_lhs_110",
+      "op": "contract",
+      "out": "kk_tile_product_110",
+      "rhs": "kk_tile_rhs_110",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_110",
+        "kk_tile_product_110"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_111"
+    },
+    {
+      "axis": 3,
+      "end": "112",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_111",
+      "start": "111"
+    },
+    {
+      "axis": 3,
+      "end": "112",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_111",
+      "start": "111"
+    },
+    {
+      "lhs": "kk_tile_lhs_111",
+      "op": "contract",
+      "out": "kk_tile_product_111",
+      "rhs": "kk_tile_rhs_111",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_111",
+        "kk_tile_product_111"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_112"
+    },
+    {
+      "axis": 3,
+      "end": "113",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_112",
+      "start": "112"
+    },
+    {
+      "axis": 3,
+      "end": "113",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_112",
+      "start": "112"
+    },
+    {
+      "lhs": "kk_tile_lhs_112",
+      "op": "contract",
+      "out": "kk_tile_product_112",
+      "rhs": "kk_tile_rhs_112",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_112",
+        "kk_tile_product_112"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_113"
+    },
+    {
+      "axis": 3,
+      "end": "114",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_113",
+      "start": "113"
+    },
+    {
+      "axis": 3,
+      "end": "114",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_113",
+      "start": "113"
+    },
+    {
+      "lhs": "kk_tile_lhs_113",
+      "op": "contract",
+      "out": "kk_tile_product_113",
+      "rhs": "kk_tile_rhs_113",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_113",
+        "kk_tile_product_113"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_114"
+    },
+    {
+      "axis": 3,
+      "end": "115",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_114",
+      "start": "114"
+    },
+    {
+      "axis": 3,
+      "end": "115",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_114",
+      "start": "114"
+    },
+    {
+      "lhs": "kk_tile_lhs_114",
+      "op": "contract",
+      "out": "kk_tile_product_114",
+      "rhs": "kk_tile_rhs_114",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_114",
+        "kk_tile_product_114"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_115"
+    },
+    {
+      "axis": 3,
+      "end": "116",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_115",
+      "start": "115"
+    },
+    {
+      "axis": 3,
+      "end": "116",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_115",
+      "start": "115"
+    },
+    {
+      "lhs": "kk_tile_lhs_115",
+      "op": "contract",
+      "out": "kk_tile_product_115",
+      "rhs": "kk_tile_rhs_115",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_115",
+        "kk_tile_product_115"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_116"
+    },
+    {
+      "axis": 3,
+      "end": "117",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_116",
+      "start": "116"
+    },
+    {
+      "axis": 3,
+      "end": "117",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_116",
+      "start": "116"
+    },
+    {
+      "lhs": "kk_tile_lhs_116",
+      "op": "contract",
+      "out": "kk_tile_product_116",
+      "rhs": "kk_tile_rhs_116",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_116",
+        "kk_tile_product_116"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_117"
+    },
+    {
+      "axis": 3,
+      "end": "118",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_117",
+      "start": "117"
+    },
+    {
+      "axis": 3,
+      "end": "118",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_117",
+      "start": "117"
+    },
+    {
+      "lhs": "kk_tile_lhs_117",
+      "op": "contract",
+      "out": "kk_tile_product_117",
+      "rhs": "kk_tile_rhs_117",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_117",
+        "kk_tile_product_117"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_118"
+    },
+    {
+      "axis": 3,
+      "end": "119",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_118",
+      "start": "118"
+    },
+    {
+      "axis": 3,
+      "end": "119",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_118",
+      "start": "118"
+    },
+    {
+      "lhs": "kk_tile_lhs_118",
+      "op": "contract",
+      "out": "kk_tile_product_118",
+      "rhs": "kk_tile_rhs_118",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_118",
+        "kk_tile_product_118"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_119"
+    },
+    {
+      "axis": 3,
+      "end": "120",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_119",
+      "start": "119"
+    },
+    {
+      "axis": 3,
+      "end": "120",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_119",
+      "start": "119"
+    },
+    {
+      "lhs": "kk_tile_lhs_119",
+      "op": "contract",
+      "out": "kk_tile_product_119",
+      "rhs": "kk_tile_rhs_119",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_119",
+        "kk_tile_product_119"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_120"
+    },
+    {
+      "axis": 3,
+      "end": "121",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_120",
+      "start": "120"
+    },
+    {
+      "axis": 3,
+      "end": "121",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_120",
+      "start": "120"
+    },
+    {
+      "lhs": "kk_tile_lhs_120",
+      "op": "contract",
+      "out": "kk_tile_product_120",
+      "rhs": "kk_tile_rhs_120",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_120",
+        "kk_tile_product_120"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_121"
+    },
+    {
+      "axis": 3,
+      "end": "122",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_121",
+      "start": "121"
+    },
+    {
+      "axis": 3,
+      "end": "122",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_121",
+      "start": "121"
+    },
+    {
+      "lhs": "kk_tile_lhs_121",
+      "op": "contract",
+      "out": "kk_tile_product_121",
+      "rhs": "kk_tile_rhs_121",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_121",
+        "kk_tile_product_121"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_122"
+    },
+    {
+      "axis": 3,
+      "end": "123",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_122",
+      "start": "122"
+    },
+    {
+      "axis": 3,
+      "end": "123",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_122",
+      "start": "122"
+    },
+    {
+      "lhs": "kk_tile_lhs_122",
+      "op": "contract",
+      "out": "kk_tile_product_122",
+      "rhs": "kk_tile_rhs_122",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_122",
+        "kk_tile_product_122"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_123"
+    },
+    {
+      "axis": 3,
+      "end": "124",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_123",
+      "start": "123"
+    },
+    {
+      "axis": 3,
+      "end": "124",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_123",
+      "start": "123"
+    },
+    {
+      "lhs": "kk_tile_lhs_123",
+      "op": "contract",
+      "out": "kk_tile_product_123",
+      "rhs": "kk_tile_rhs_123",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_123",
+        "kk_tile_product_123"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_124"
+    },
+    {
+      "axis": 3,
+      "end": "125",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_124",
+      "start": "124"
+    },
+    {
+      "axis": 3,
+      "end": "125",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_124",
+      "start": "124"
+    },
+    {
+      "lhs": "kk_tile_lhs_124",
+      "op": "contract",
+      "out": "kk_tile_product_124",
+      "rhs": "kk_tile_rhs_124",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_124",
+        "kk_tile_product_124"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_125"
+    },
+    {
+      "axis": 3,
+      "end": "126",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_125",
+      "start": "125"
+    },
+    {
+      "axis": 3,
+      "end": "126",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_125",
+      "start": "125"
+    },
+    {
+      "lhs": "kk_tile_lhs_125",
+      "op": "contract",
+      "out": "kk_tile_product_125",
+      "rhs": "kk_tile_rhs_125",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_125",
+        "kk_tile_product_125"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_126"
+    },
+    {
+      "axis": 3,
+      "end": "127",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_126",
+      "start": "126"
+    },
+    {
+      "axis": 3,
+      "end": "127",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_126",
+      "start": "126"
+    },
+    {
+      "lhs": "kk_tile_lhs_126",
+      "op": "contract",
+      "out": "kk_tile_product_126",
+      "rhs": "kk_tile_rhs_126",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_126",
+        "kk_tile_product_126"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile_sum_127"
+    },
+    {
+      "axis": 3,
+      "end": "128",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_lhs_127",
+      "start": "127"
+    },
+    {
+      "axis": 3,
+      "end": "128",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "kk_tile_rhs_127",
+      "start": "127"
+    },
+    {
+      "lhs": "kk_tile_lhs_127",
+      "op": "contract",
+      "out": "kk_tile_product_127",
+      "rhs": "kk_tile_rhs_127",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "kk_tile_sum_127",
+        "kk_tile_product_127"
+      ],
+      "op": "pointwise",
+      "out": "kk_tile"
+    },
+    {
+      "input": "kk_tile",
+      "op": "reshape",
+      "out": "kk",
+      "shape": [
+        "chunks",
+        "32",
+        "4096"
+      ]
+    },
+    {
+      "axis": 3,
+      "end": "1",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_0",
+      "start": "0"
+    },
+    {
+      "axis": 3,
+      "end": "1",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_0",
+      "start": "0"
+    },
+    {
+      "lhs": "qk_tile_lhs_0",
+      "op": "contract",
+      "out": "qk_tile_product_0",
+      "rhs": "qk_tile_rhs_0",
+      "transpose_rhs": true
+    },
+    {
+      "axis": 3,
+      "end": "2",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_1",
+      "start": "1"
+    },
+    {
+      "axis": 3,
+      "end": "2",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_1",
+      "start": "1"
+    },
+    {
+      "lhs": "qk_tile_lhs_1",
+      "op": "contract",
+      "out": "qk_tile_product_1",
+      "rhs": "qk_tile_rhs_1",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_product_0",
+        "qk_tile_product_1"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_2"
+    },
+    {
+      "axis": 3,
+      "end": "3",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_2",
+      "start": "2"
+    },
+    {
+      "axis": 3,
+      "end": "3",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_2",
+      "start": "2"
+    },
+    {
+      "lhs": "qk_tile_lhs_2",
+      "op": "contract",
+      "out": "qk_tile_product_2",
+      "rhs": "qk_tile_rhs_2",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_2",
+        "qk_tile_product_2"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_3"
+    },
+    {
+      "axis": 3,
+      "end": "4",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_3",
+      "start": "3"
+    },
+    {
+      "axis": 3,
+      "end": "4",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_3",
+      "start": "3"
+    },
+    {
+      "lhs": "qk_tile_lhs_3",
+      "op": "contract",
+      "out": "qk_tile_product_3",
+      "rhs": "qk_tile_rhs_3",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_3",
+        "qk_tile_product_3"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_4"
+    },
+    {
+      "axis": 3,
+      "end": "5",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_4",
+      "start": "4"
+    },
+    {
+      "axis": 3,
+      "end": "5",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_4",
+      "start": "4"
+    },
+    {
+      "lhs": "qk_tile_lhs_4",
+      "op": "contract",
+      "out": "qk_tile_product_4",
+      "rhs": "qk_tile_rhs_4",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_4",
+        "qk_tile_product_4"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_5"
+    },
+    {
+      "axis": 3,
+      "end": "6",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_5",
+      "start": "5"
+    },
+    {
+      "axis": 3,
+      "end": "6",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_5",
+      "start": "5"
+    },
+    {
+      "lhs": "qk_tile_lhs_5",
+      "op": "contract",
+      "out": "qk_tile_product_5",
+      "rhs": "qk_tile_rhs_5",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_5",
+        "qk_tile_product_5"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_6"
+    },
+    {
+      "axis": 3,
+      "end": "7",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_6",
+      "start": "6"
+    },
+    {
+      "axis": 3,
+      "end": "7",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_6",
+      "start": "6"
+    },
+    {
+      "lhs": "qk_tile_lhs_6",
+      "op": "contract",
+      "out": "qk_tile_product_6",
+      "rhs": "qk_tile_rhs_6",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_6",
+        "qk_tile_product_6"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_7"
+    },
+    {
+      "axis": 3,
+      "end": "8",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_7",
+      "start": "7"
+    },
+    {
+      "axis": 3,
+      "end": "8",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_7",
+      "start": "7"
+    },
+    {
+      "lhs": "qk_tile_lhs_7",
+      "op": "contract",
+      "out": "qk_tile_product_7",
+      "rhs": "qk_tile_rhs_7",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_7",
+        "qk_tile_product_7"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_8"
+    },
+    {
+      "axis": 3,
+      "end": "9",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_8",
+      "start": "8"
+    },
+    {
+      "axis": 3,
+      "end": "9",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_8",
+      "start": "8"
+    },
+    {
+      "lhs": "qk_tile_lhs_8",
+      "op": "contract",
+      "out": "qk_tile_product_8",
+      "rhs": "qk_tile_rhs_8",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_8",
+        "qk_tile_product_8"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_9"
+    },
+    {
+      "axis": 3,
+      "end": "10",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_9",
+      "start": "9"
+    },
+    {
+      "axis": 3,
+      "end": "10",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_9",
+      "start": "9"
+    },
+    {
+      "lhs": "qk_tile_lhs_9",
+      "op": "contract",
+      "out": "qk_tile_product_9",
+      "rhs": "qk_tile_rhs_9",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_9",
+        "qk_tile_product_9"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_10"
+    },
+    {
+      "axis": 3,
+      "end": "11",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_10",
+      "start": "10"
+    },
+    {
+      "axis": 3,
+      "end": "11",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_10",
+      "start": "10"
+    },
+    {
+      "lhs": "qk_tile_lhs_10",
+      "op": "contract",
+      "out": "qk_tile_product_10",
+      "rhs": "qk_tile_rhs_10",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_10",
+        "qk_tile_product_10"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_11"
+    },
+    {
+      "axis": 3,
+      "end": "12",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_11",
+      "start": "11"
+    },
+    {
+      "axis": 3,
+      "end": "12",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_11",
+      "start": "11"
+    },
+    {
+      "lhs": "qk_tile_lhs_11",
+      "op": "contract",
+      "out": "qk_tile_product_11",
+      "rhs": "qk_tile_rhs_11",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_11",
+        "qk_tile_product_11"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_12"
+    },
+    {
+      "axis": 3,
+      "end": "13",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_12",
+      "start": "12"
+    },
+    {
+      "axis": 3,
+      "end": "13",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_12",
+      "start": "12"
+    },
+    {
+      "lhs": "qk_tile_lhs_12",
+      "op": "contract",
+      "out": "qk_tile_product_12",
+      "rhs": "qk_tile_rhs_12",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_12",
+        "qk_tile_product_12"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_13"
+    },
+    {
+      "axis": 3,
+      "end": "14",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_13",
+      "start": "13"
+    },
+    {
+      "axis": 3,
+      "end": "14",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_13",
+      "start": "13"
+    },
+    {
+      "lhs": "qk_tile_lhs_13",
+      "op": "contract",
+      "out": "qk_tile_product_13",
+      "rhs": "qk_tile_rhs_13",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_13",
+        "qk_tile_product_13"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_14"
+    },
+    {
+      "axis": 3,
+      "end": "15",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_14",
+      "start": "14"
+    },
+    {
+      "axis": 3,
+      "end": "15",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_14",
+      "start": "14"
+    },
+    {
+      "lhs": "qk_tile_lhs_14",
+      "op": "contract",
+      "out": "qk_tile_product_14",
+      "rhs": "qk_tile_rhs_14",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_14",
+        "qk_tile_product_14"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_15"
+    },
+    {
+      "axis": 3,
+      "end": "16",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_15",
+      "start": "15"
+    },
+    {
+      "axis": 3,
+      "end": "16",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_15",
+      "start": "15"
+    },
+    {
+      "lhs": "qk_tile_lhs_15",
+      "op": "contract",
+      "out": "qk_tile_product_15",
+      "rhs": "qk_tile_rhs_15",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_15",
+        "qk_tile_product_15"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_16"
+    },
+    {
+      "axis": 3,
+      "end": "17",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_16",
+      "start": "16"
+    },
+    {
+      "axis": 3,
+      "end": "17",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_16",
+      "start": "16"
+    },
+    {
+      "lhs": "qk_tile_lhs_16",
+      "op": "contract",
+      "out": "qk_tile_product_16",
+      "rhs": "qk_tile_rhs_16",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_16",
+        "qk_tile_product_16"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_17"
+    },
+    {
+      "axis": 3,
+      "end": "18",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_17",
+      "start": "17"
+    },
+    {
+      "axis": 3,
+      "end": "18",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_17",
+      "start": "17"
+    },
+    {
+      "lhs": "qk_tile_lhs_17",
+      "op": "contract",
+      "out": "qk_tile_product_17",
+      "rhs": "qk_tile_rhs_17",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_17",
+        "qk_tile_product_17"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_18"
+    },
+    {
+      "axis": 3,
+      "end": "19",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_18",
+      "start": "18"
+    },
+    {
+      "axis": 3,
+      "end": "19",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_18",
+      "start": "18"
+    },
+    {
+      "lhs": "qk_tile_lhs_18",
+      "op": "contract",
+      "out": "qk_tile_product_18",
+      "rhs": "qk_tile_rhs_18",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_18",
+        "qk_tile_product_18"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_19"
+    },
+    {
+      "axis": 3,
+      "end": "20",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_19",
+      "start": "19"
+    },
+    {
+      "axis": 3,
+      "end": "20",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_19",
+      "start": "19"
+    },
+    {
+      "lhs": "qk_tile_lhs_19",
+      "op": "contract",
+      "out": "qk_tile_product_19",
+      "rhs": "qk_tile_rhs_19",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_19",
+        "qk_tile_product_19"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_20"
+    },
+    {
+      "axis": 3,
+      "end": "21",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_20",
+      "start": "20"
+    },
+    {
+      "axis": 3,
+      "end": "21",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_20",
+      "start": "20"
+    },
+    {
+      "lhs": "qk_tile_lhs_20",
+      "op": "contract",
+      "out": "qk_tile_product_20",
+      "rhs": "qk_tile_rhs_20",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_20",
+        "qk_tile_product_20"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_21"
+    },
+    {
+      "axis": 3,
+      "end": "22",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_21",
+      "start": "21"
+    },
+    {
+      "axis": 3,
+      "end": "22",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_21",
+      "start": "21"
+    },
+    {
+      "lhs": "qk_tile_lhs_21",
+      "op": "contract",
+      "out": "qk_tile_product_21",
+      "rhs": "qk_tile_rhs_21",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_21",
+        "qk_tile_product_21"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_22"
+    },
+    {
+      "axis": 3,
+      "end": "23",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_22",
+      "start": "22"
+    },
+    {
+      "axis": 3,
+      "end": "23",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_22",
+      "start": "22"
+    },
+    {
+      "lhs": "qk_tile_lhs_22",
+      "op": "contract",
+      "out": "qk_tile_product_22",
+      "rhs": "qk_tile_rhs_22",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_22",
+        "qk_tile_product_22"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_23"
+    },
+    {
+      "axis": 3,
+      "end": "24",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_23",
+      "start": "23"
+    },
+    {
+      "axis": 3,
+      "end": "24",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_23",
+      "start": "23"
+    },
+    {
+      "lhs": "qk_tile_lhs_23",
+      "op": "contract",
+      "out": "qk_tile_product_23",
+      "rhs": "qk_tile_rhs_23",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_23",
+        "qk_tile_product_23"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_24"
+    },
+    {
+      "axis": 3,
+      "end": "25",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_24",
+      "start": "24"
+    },
+    {
+      "axis": 3,
+      "end": "25",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_24",
+      "start": "24"
+    },
+    {
+      "lhs": "qk_tile_lhs_24",
+      "op": "contract",
+      "out": "qk_tile_product_24",
+      "rhs": "qk_tile_rhs_24",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_24",
+        "qk_tile_product_24"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_25"
+    },
+    {
+      "axis": 3,
+      "end": "26",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_25",
+      "start": "25"
+    },
+    {
+      "axis": 3,
+      "end": "26",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_25",
+      "start": "25"
+    },
+    {
+      "lhs": "qk_tile_lhs_25",
+      "op": "contract",
+      "out": "qk_tile_product_25",
+      "rhs": "qk_tile_rhs_25",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_25",
+        "qk_tile_product_25"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_26"
+    },
+    {
+      "axis": 3,
+      "end": "27",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_26",
+      "start": "26"
+    },
+    {
+      "axis": 3,
+      "end": "27",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_26",
+      "start": "26"
+    },
+    {
+      "lhs": "qk_tile_lhs_26",
+      "op": "contract",
+      "out": "qk_tile_product_26",
+      "rhs": "qk_tile_rhs_26",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_26",
+        "qk_tile_product_26"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_27"
+    },
+    {
+      "axis": 3,
+      "end": "28",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_27",
+      "start": "27"
+    },
+    {
+      "axis": 3,
+      "end": "28",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_27",
+      "start": "27"
+    },
+    {
+      "lhs": "qk_tile_lhs_27",
+      "op": "contract",
+      "out": "qk_tile_product_27",
+      "rhs": "qk_tile_rhs_27",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_27",
+        "qk_tile_product_27"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_28"
+    },
+    {
+      "axis": 3,
+      "end": "29",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_28",
+      "start": "28"
+    },
+    {
+      "axis": 3,
+      "end": "29",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_28",
+      "start": "28"
+    },
+    {
+      "lhs": "qk_tile_lhs_28",
+      "op": "contract",
+      "out": "qk_tile_product_28",
+      "rhs": "qk_tile_rhs_28",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_28",
+        "qk_tile_product_28"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_29"
+    },
+    {
+      "axis": 3,
+      "end": "30",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_29",
+      "start": "29"
+    },
+    {
+      "axis": 3,
+      "end": "30",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_29",
+      "start": "29"
+    },
+    {
+      "lhs": "qk_tile_lhs_29",
+      "op": "contract",
+      "out": "qk_tile_product_29",
+      "rhs": "qk_tile_rhs_29",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_29",
+        "qk_tile_product_29"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_30"
+    },
+    {
+      "axis": 3,
+      "end": "31",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_30",
+      "start": "30"
+    },
+    {
+      "axis": 3,
+      "end": "31",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_30",
+      "start": "30"
+    },
+    {
+      "lhs": "qk_tile_lhs_30",
+      "op": "contract",
+      "out": "qk_tile_product_30",
+      "rhs": "qk_tile_rhs_30",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_30",
+        "qk_tile_product_30"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_31"
+    },
+    {
+      "axis": 3,
+      "end": "32",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_31",
+      "start": "31"
+    },
+    {
+      "axis": 3,
+      "end": "32",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_31",
+      "start": "31"
+    },
+    {
+      "lhs": "qk_tile_lhs_31",
+      "op": "contract",
+      "out": "qk_tile_product_31",
+      "rhs": "qk_tile_rhs_31",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_31",
+        "qk_tile_product_31"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_32"
+    },
+    {
+      "axis": 3,
+      "end": "33",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_32",
+      "start": "32"
+    },
+    {
+      "axis": 3,
+      "end": "33",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_32",
+      "start": "32"
+    },
+    {
+      "lhs": "qk_tile_lhs_32",
+      "op": "contract",
+      "out": "qk_tile_product_32",
+      "rhs": "qk_tile_rhs_32",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_32",
+        "qk_tile_product_32"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_33"
+    },
+    {
+      "axis": 3,
+      "end": "34",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_33",
+      "start": "33"
+    },
+    {
+      "axis": 3,
+      "end": "34",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_33",
+      "start": "33"
+    },
+    {
+      "lhs": "qk_tile_lhs_33",
+      "op": "contract",
+      "out": "qk_tile_product_33",
+      "rhs": "qk_tile_rhs_33",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_33",
+        "qk_tile_product_33"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_34"
+    },
+    {
+      "axis": 3,
+      "end": "35",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_34",
+      "start": "34"
+    },
+    {
+      "axis": 3,
+      "end": "35",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_34",
+      "start": "34"
+    },
+    {
+      "lhs": "qk_tile_lhs_34",
+      "op": "contract",
+      "out": "qk_tile_product_34",
+      "rhs": "qk_tile_rhs_34",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_34",
+        "qk_tile_product_34"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_35"
+    },
+    {
+      "axis": 3,
+      "end": "36",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_35",
+      "start": "35"
+    },
+    {
+      "axis": 3,
+      "end": "36",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_35",
+      "start": "35"
+    },
+    {
+      "lhs": "qk_tile_lhs_35",
+      "op": "contract",
+      "out": "qk_tile_product_35",
+      "rhs": "qk_tile_rhs_35",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_35",
+        "qk_tile_product_35"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_36"
+    },
+    {
+      "axis": 3,
+      "end": "37",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_36",
+      "start": "36"
+    },
+    {
+      "axis": 3,
+      "end": "37",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_36",
+      "start": "36"
+    },
+    {
+      "lhs": "qk_tile_lhs_36",
+      "op": "contract",
+      "out": "qk_tile_product_36",
+      "rhs": "qk_tile_rhs_36",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_36",
+        "qk_tile_product_36"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_37"
+    },
+    {
+      "axis": 3,
+      "end": "38",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_37",
+      "start": "37"
+    },
+    {
+      "axis": 3,
+      "end": "38",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_37",
+      "start": "37"
+    },
+    {
+      "lhs": "qk_tile_lhs_37",
+      "op": "contract",
+      "out": "qk_tile_product_37",
+      "rhs": "qk_tile_rhs_37",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_37",
+        "qk_tile_product_37"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_38"
+    },
+    {
+      "axis": 3,
+      "end": "39",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_38",
+      "start": "38"
+    },
+    {
+      "axis": 3,
+      "end": "39",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_38",
+      "start": "38"
+    },
+    {
+      "lhs": "qk_tile_lhs_38",
+      "op": "contract",
+      "out": "qk_tile_product_38",
+      "rhs": "qk_tile_rhs_38",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_38",
+        "qk_tile_product_38"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_39"
+    },
+    {
+      "axis": 3,
+      "end": "40",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_39",
+      "start": "39"
+    },
+    {
+      "axis": 3,
+      "end": "40",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_39",
+      "start": "39"
+    },
+    {
+      "lhs": "qk_tile_lhs_39",
+      "op": "contract",
+      "out": "qk_tile_product_39",
+      "rhs": "qk_tile_rhs_39",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_39",
+        "qk_tile_product_39"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_40"
+    },
+    {
+      "axis": 3,
+      "end": "41",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_40",
+      "start": "40"
+    },
+    {
+      "axis": 3,
+      "end": "41",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_40",
+      "start": "40"
+    },
+    {
+      "lhs": "qk_tile_lhs_40",
+      "op": "contract",
+      "out": "qk_tile_product_40",
+      "rhs": "qk_tile_rhs_40",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_40",
+        "qk_tile_product_40"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_41"
+    },
+    {
+      "axis": 3,
+      "end": "42",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_41",
+      "start": "41"
+    },
+    {
+      "axis": 3,
+      "end": "42",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_41",
+      "start": "41"
+    },
+    {
+      "lhs": "qk_tile_lhs_41",
+      "op": "contract",
+      "out": "qk_tile_product_41",
+      "rhs": "qk_tile_rhs_41",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_41",
+        "qk_tile_product_41"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_42"
+    },
+    {
+      "axis": 3,
+      "end": "43",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_42",
+      "start": "42"
+    },
+    {
+      "axis": 3,
+      "end": "43",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_42",
+      "start": "42"
+    },
+    {
+      "lhs": "qk_tile_lhs_42",
+      "op": "contract",
+      "out": "qk_tile_product_42",
+      "rhs": "qk_tile_rhs_42",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_42",
+        "qk_tile_product_42"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_43"
+    },
+    {
+      "axis": 3,
+      "end": "44",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_43",
+      "start": "43"
+    },
+    {
+      "axis": 3,
+      "end": "44",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_43",
+      "start": "43"
+    },
+    {
+      "lhs": "qk_tile_lhs_43",
+      "op": "contract",
+      "out": "qk_tile_product_43",
+      "rhs": "qk_tile_rhs_43",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_43",
+        "qk_tile_product_43"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_44"
+    },
+    {
+      "axis": 3,
+      "end": "45",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_44",
+      "start": "44"
+    },
+    {
+      "axis": 3,
+      "end": "45",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_44",
+      "start": "44"
+    },
+    {
+      "lhs": "qk_tile_lhs_44",
+      "op": "contract",
+      "out": "qk_tile_product_44",
+      "rhs": "qk_tile_rhs_44",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_44",
+        "qk_tile_product_44"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_45"
+    },
+    {
+      "axis": 3,
+      "end": "46",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_45",
+      "start": "45"
+    },
+    {
+      "axis": 3,
+      "end": "46",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_45",
+      "start": "45"
+    },
+    {
+      "lhs": "qk_tile_lhs_45",
+      "op": "contract",
+      "out": "qk_tile_product_45",
+      "rhs": "qk_tile_rhs_45",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_45",
+        "qk_tile_product_45"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_46"
+    },
+    {
+      "axis": 3,
+      "end": "47",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_46",
+      "start": "46"
+    },
+    {
+      "axis": 3,
+      "end": "47",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_46",
+      "start": "46"
+    },
+    {
+      "lhs": "qk_tile_lhs_46",
+      "op": "contract",
+      "out": "qk_tile_product_46",
+      "rhs": "qk_tile_rhs_46",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_46",
+        "qk_tile_product_46"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_47"
+    },
+    {
+      "axis": 3,
+      "end": "48",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_47",
+      "start": "47"
+    },
+    {
+      "axis": 3,
+      "end": "48",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_47",
+      "start": "47"
+    },
+    {
+      "lhs": "qk_tile_lhs_47",
+      "op": "contract",
+      "out": "qk_tile_product_47",
+      "rhs": "qk_tile_rhs_47",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_47",
+        "qk_tile_product_47"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_48"
+    },
+    {
+      "axis": 3,
+      "end": "49",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_48",
+      "start": "48"
+    },
+    {
+      "axis": 3,
+      "end": "49",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_48",
+      "start": "48"
+    },
+    {
+      "lhs": "qk_tile_lhs_48",
+      "op": "contract",
+      "out": "qk_tile_product_48",
+      "rhs": "qk_tile_rhs_48",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_48",
+        "qk_tile_product_48"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_49"
+    },
+    {
+      "axis": 3,
+      "end": "50",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_49",
+      "start": "49"
+    },
+    {
+      "axis": 3,
+      "end": "50",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_49",
+      "start": "49"
+    },
+    {
+      "lhs": "qk_tile_lhs_49",
+      "op": "contract",
+      "out": "qk_tile_product_49",
+      "rhs": "qk_tile_rhs_49",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_49",
+        "qk_tile_product_49"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_50"
+    },
+    {
+      "axis": 3,
+      "end": "51",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_50",
+      "start": "50"
+    },
+    {
+      "axis": 3,
+      "end": "51",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_50",
+      "start": "50"
+    },
+    {
+      "lhs": "qk_tile_lhs_50",
+      "op": "contract",
+      "out": "qk_tile_product_50",
+      "rhs": "qk_tile_rhs_50",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_50",
+        "qk_tile_product_50"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_51"
+    },
+    {
+      "axis": 3,
+      "end": "52",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_51",
+      "start": "51"
+    },
+    {
+      "axis": 3,
+      "end": "52",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_51",
+      "start": "51"
+    },
+    {
+      "lhs": "qk_tile_lhs_51",
+      "op": "contract",
+      "out": "qk_tile_product_51",
+      "rhs": "qk_tile_rhs_51",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_51",
+        "qk_tile_product_51"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_52"
+    },
+    {
+      "axis": 3,
+      "end": "53",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_52",
+      "start": "52"
+    },
+    {
+      "axis": 3,
+      "end": "53",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_52",
+      "start": "52"
+    },
+    {
+      "lhs": "qk_tile_lhs_52",
+      "op": "contract",
+      "out": "qk_tile_product_52",
+      "rhs": "qk_tile_rhs_52",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_52",
+        "qk_tile_product_52"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_53"
+    },
+    {
+      "axis": 3,
+      "end": "54",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_53",
+      "start": "53"
+    },
+    {
+      "axis": 3,
+      "end": "54",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_53",
+      "start": "53"
+    },
+    {
+      "lhs": "qk_tile_lhs_53",
+      "op": "contract",
+      "out": "qk_tile_product_53",
+      "rhs": "qk_tile_rhs_53",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_53",
+        "qk_tile_product_53"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_54"
+    },
+    {
+      "axis": 3,
+      "end": "55",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_54",
+      "start": "54"
+    },
+    {
+      "axis": 3,
+      "end": "55",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_54",
+      "start": "54"
+    },
+    {
+      "lhs": "qk_tile_lhs_54",
+      "op": "contract",
+      "out": "qk_tile_product_54",
+      "rhs": "qk_tile_rhs_54",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_54",
+        "qk_tile_product_54"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_55"
+    },
+    {
+      "axis": 3,
+      "end": "56",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_55",
+      "start": "55"
+    },
+    {
+      "axis": 3,
+      "end": "56",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_55",
+      "start": "55"
+    },
+    {
+      "lhs": "qk_tile_lhs_55",
+      "op": "contract",
+      "out": "qk_tile_product_55",
+      "rhs": "qk_tile_rhs_55",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_55",
+        "qk_tile_product_55"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_56"
+    },
+    {
+      "axis": 3,
+      "end": "57",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_56",
+      "start": "56"
+    },
+    {
+      "axis": 3,
+      "end": "57",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_56",
+      "start": "56"
+    },
+    {
+      "lhs": "qk_tile_lhs_56",
+      "op": "contract",
+      "out": "qk_tile_product_56",
+      "rhs": "qk_tile_rhs_56",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_56",
+        "qk_tile_product_56"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_57"
+    },
+    {
+      "axis": 3,
+      "end": "58",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_57",
+      "start": "57"
+    },
+    {
+      "axis": 3,
+      "end": "58",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_57",
+      "start": "57"
+    },
+    {
+      "lhs": "qk_tile_lhs_57",
+      "op": "contract",
+      "out": "qk_tile_product_57",
+      "rhs": "qk_tile_rhs_57",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_57",
+        "qk_tile_product_57"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_58"
+    },
+    {
+      "axis": 3,
+      "end": "59",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_58",
+      "start": "58"
+    },
+    {
+      "axis": 3,
+      "end": "59",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_58",
+      "start": "58"
+    },
+    {
+      "lhs": "qk_tile_lhs_58",
+      "op": "contract",
+      "out": "qk_tile_product_58",
+      "rhs": "qk_tile_rhs_58",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_58",
+        "qk_tile_product_58"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_59"
+    },
+    {
+      "axis": 3,
+      "end": "60",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_59",
+      "start": "59"
+    },
+    {
+      "axis": 3,
+      "end": "60",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_59",
+      "start": "59"
+    },
+    {
+      "lhs": "qk_tile_lhs_59",
+      "op": "contract",
+      "out": "qk_tile_product_59",
+      "rhs": "qk_tile_rhs_59",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_59",
+        "qk_tile_product_59"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_60"
+    },
+    {
+      "axis": 3,
+      "end": "61",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_60",
+      "start": "60"
+    },
+    {
+      "axis": 3,
+      "end": "61",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_60",
+      "start": "60"
+    },
+    {
+      "lhs": "qk_tile_lhs_60",
+      "op": "contract",
+      "out": "qk_tile_product_60",
+      "rhs": "qk_tile_rhs_60",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_60",
+        "qk_tile_product_60"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_61"
+    },
+    {
+      "axis": 3,
+      "end": "62",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_61",
+      "start": "61"
+    },
+    {
+      "axis": 3,
+      "end": "62",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_61",
+      "start": "61"
+    },
+    {
+      "lhs": "qk_tile_lhs_61",
+      "op": "contract",
+      "out": "qk_tile_product_61",
+      "rhs": "qk_tile_rhs_61",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_61",
+        "qk_tile_product_61"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_62"
+    },
+    {
+      "axis": 3,
+      "end": "63",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_62",
+      "start": "62"
+    },
+    {
+      "axis": 3,
+      "end": "63",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_62",
+      "start": "62"
+    },
+    {
+      "lhs": "qk_tile_lhs_62",
+      "op": "contract",
+      "out": "qk_tile_product_62",
+      "rhs": "qk_tile_rhs_62",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_62",
+        "qk_tile_product_62"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_63"
+    },
+    {
+      "axis": 3,
+      "end": "64",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_63",
+      "start": "63"
+    },
+    {
+      "axis": 3,
+      "end": "64",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_63",
+      "start": "63"
+    },
+    {
+      "lhs": "qk_tile_lhs_63",
+      "op": "contract",
+      "out": "qk_tile_product_63",
+      "rhs": "qk_tile_rhs_63",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_63",
+        "qk_tile_product_63"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_64"
+    },
+    {
+      "axis": 3,
+      "end": "65",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_64",
+      "start": "64"
+    },
+    {
+      "axis": 3,
+      "end": "65",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_64",
+      "start": "64"
+    },
+    {
+      "lhs": "qk_tile_lhs_64",
+      "op": "contract",
+      "out": "qk_tile_product_64",
+      "rhs": "qk_tile_rhs_64",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_64",
+        "qk_tile_product_64"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_65"
+    },
+    {
+      "axis": 3,
+      "end": "66",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_65",
+      "start": "65"
+    },
+    {
+      "axis": 3,
+      "end": "66",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_65",
+      "start": "65"
+    },
+    {
+      "lhs": "qk_tile_lhs_65",
+      "op": "contract",
+      "out": "qk_tile_product_65",
+      "rhs": "qk_tile_rhs_65",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_65",
+        "qk_tile_product_65"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_66"
+    },
+    {
+      "axis": 3,
+      "end": "67",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_66",
+      "start": "66"
+    },
+    {
+      "axis": 3,
+      "end": "67",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_66",
+      "start": "66"
+    },
+    {
+      "lhs": "qk_tile_lhs_66",
+      "op": "contract",
+      "out": "qk_tile_product_66",
+      "rhs": "qk_tile_rhs_66",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_66",
+        "qk_tile_product_66"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_67"
+    },
+    {
+      "axis": 3,
+      "end": "68",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_67",
+      "start": "67"
+    },
+    {
+      "axis": 3,
+      "end": "68",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_67",
+      "start": "67"
+    },
+    {
+      "lhs": "qk_tile_lhs_67",
+      "op": "contract",
+      "out": "qk_tile_product_67",
+      "rhs": "qk_tile_rhs_67",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_67",
+        "qk_tile_product_67"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_68"
+    },
+    {
+      "axis": 3,
+      "end": "69",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_68",
+      "start": "68"
+    },
+    {
+      "axis": 3,
+      "end": "69",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_68",
+      "start": "68"
+    },
+    {
+      "lhs": "qk_tile_lhs_68",
+      "op": "contract",
+      "out": "qk_tile_product_68",
+      "rhs": "qk_tile_rhs_68",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_68",
+        "qk_tile_product_68"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_69"
+    },
+    {
+      "axis": 3,
+      "end": "70",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_69",
+      "start": "69"
+    },
+    {
+      "axis": 3,
+      "end": "70",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_69",
+      "start": "69"
+    },
+    {
+      "lhs": "qk_tile_lhs_69",
+      "op": "contract",
+      "out": "qk_tile_product_69",
+      "rhs": "qk_tile_rhs_69",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_69",
+        "qk_tile_product_69"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_70"
+    },
+    {
+      "axis": 3,
+      "end": "71",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_70",
+      "start": "70"
+    },
+    {
+      "axis": 3,
+      "end": "71",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_70",
+      "start": "70"
+    },
+    {
+      "lhs": "qk_tile_lhs_70",
+      "op": "contract",
+      "out": "qk_tile_product_70",
+      "rhs": "qk_tile_rhs_70",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_70",
+        "qk_tile_product_70"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_71"
+    },
+    {
+      "axis": 3,
+      "end": "72",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_71",
+      "start": "71"
+    },
+    {
+      "axis": 3,
+      "end": "72",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_71",
+      "start": "71"
+    },
+    {
+      "lhs": "qk_tile_lhs_71",
+      "op": "contract",
+      "out": "qk_tile_product_71",
+      "rhs": "qk_tile_rhs_71",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_71",
+        "qk_tile_product_71"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_72"
+    },
+    {
+      "axis": 3,
+      "end": "73",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_72",
+      "start": "72"
+    },
+    {
+      "axis": 3,
+      "end": "73",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_72",
+      "start": "72"
+    },
+    {
+      "lhs": "qk_tile_lhs_72",
+      "op": "contract",
+      "out": "qk_tile_product_72",
+      "rhs": "qk_tile_rhs_72",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_72",
+        "qk_tile_product_72"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_73"
+    },
+    {
+      "axis": 3,
+      "end": "74",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_73",
+      "start": "73"
+    },
+    {
+      "axis": 3,
+      "end": "74",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_73",
+      "start": "73"
+    },
+    {
+      "lhs": "qk_tile_lhs_73",
+      "op": "contract",
+      "out": "qk_tile_product_73",
+      "rhs": "qk_tile_rhs_73",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_73",
+        "qk_tile_product_73"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_74"
+    },
+    {
+      "axis": 3,
+      "end": "75",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_74",
+      "start": "74"
+    },
+    {
+      "axis": 3,
+      "end": "75",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_74",
+      "start": "74"
+    },
+    {
+      "lhs": "qk_tile_lhs_74",
+      "op": "contract",
+      "out": "qk_tile_product_74",
+      "rhs": "qk_tile_rhs_74",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_74",
+        "qk_tile_product_74"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_75"
+    },
+    {
+      "axis": 3,
+      "end": "76",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_75",
+      "start": "75"
+    },
+    {
+      "axis": 3,
+      "end": "76",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_75",
+      "start": "75"
+    },
+    {
+      "lhs": "qk_tile_lhs_75",
+      "op": "contract",
+      "out": "qk_tile_product_75",
+      "rhs": "qk_tile_rhs_75",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_75",
+        "qk_tile_product_75"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_76"
+    },
+    {
+      "axis": 3,
+      "end": "77",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_76",
+      "start": "76"
+    },
+    {
+      "axis": 3,
+      "end": "77",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_76",
+      "start": "76"
+    },
+    {
+      "lhs": "qk_tile_lhs_76",
+      "op": "contract",
+      "out": "qk_tile_product_76",
+      "rhs": "qk_tile_rhs_76",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_76",
+        "qk_tile_product_76"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_77"
+    },
+    {
+      "axis": 3,
+      "end": "78",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_77",
+      "start": "77"
+    },
+    {
+      "axis": 3,
+      "end": "78",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_77",
+      "start": "77"
+    },
+    {
+      "lhs": "qk_tile_lhs_77",
+      "op": "contract",
+      "out": "qk_tile_product_77",
+      "rhs": "qk_tile_rhs_77",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_77",
+        "qk_tile_product_77"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_78"
+    },
+    {
+      "axis": 3,
+      "end": "79",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_78",
+      "start": "78"
+    },
+    {
+      "axis": 3,
+      "end": "79",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_78",
+      "start": "78"
+    },
+    {
+      "lhs": "qk_tile_lhs_78",
+      "op": "contract",
+      "out": "qk_tile_product_78",
+      "rhs": "qk_tile_rhs_78",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_78",
+        "qk_tile_product_78"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_79"
+    },
+    {
+      "axis": 3,
+      "end": "80",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_79",
+      "start": "79"
+    },
+    {
+      "axis": 3,
+      "end": "80",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_79",
+      "start": "79"
+    },
+    {
+      "lhs": "qk_tile_lhs_79",
+      "op": "contract",
+      "out": "qk_tile_product_79",
+      "rhs": "qk_tile_rhs_79",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_79",
+        "qk_tile_product_79"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_80"
+    },
+    {
+      "axis": 3,
+      "end": "81",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_80",
+      "start": "80"
+    },
+    {
+      "axis": 3,
+      "end": "81",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_80",
+      "start": "80"
+    },
+    {
+      "lhs": "qk_tile_lhs_80",
+      "op": "contract",
+      "out": "qk_tile_product_80",
+      "rhs": "qk_tile_rhs_80",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_80",
+        "qk_tile_product_80"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_81"
+    },
+    {
+      "axis": 3,
+      "end": "82",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_81",
+      "start": "81"
+    },
+    {
+      "axis": 3,
+      "end": "82",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_81",
+      "start": "81"
+    },
+    {
+      "lhs": "qk_tile_lhs_81",
+      "op": "contract",
+      "out": "qk_tile_product_81",
+      "rhs": "qk_tile_rhs_81",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_81",
+        "qk_tile_product_81"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_82"
+    },
+    {
+      "axis": 3,
+      "end": "83",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_82",
+      "start": "82"
+    },
+    {
+      "axis": 3,
+      "end": "83",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_82",
+      "start": "82"
+    },
+    {
+      "lhs": "qk_tile_lhs_82",
+      "op": "contract",
+      "out": "qk_tile_product_82",
+      "rhs": "qk_tile_rhs_82",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_82",
+        "qk_tile_product_82"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_83"
+    },
+    {
+      "axis": 3,
+      "end": "84",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_83",
+      "start": "83"
+    },
+    {
+      "axis": 3,
+      "end": "84",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_83",
+      "start": "83"
+    },
+    {
+      "lhs": "qk_tile_lhs_83",
+      "op": "contract",
+      "out": "qk_tile_product_83",
+      "rhs": "qk_tile_rhs_83",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_83",
+        "qk_tile_product_83"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_84"
+    },
+    {
+      "axis": 3,
+      "end": "85",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_84",
+      "start": "84"
+    },
+    {
+      "axis": 3,
+      "end": "85",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_84",
+      "start": "84"
+    },
+    {
+      "lhs": "qk_tile_lhs_84",
+      "op": "contract",
+      "out": "qk_tile_product_84",
+      "rhs": "qk_tile_rhs_84",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_84",
+        "qk_tile_product_84"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_85"
+    },
+    {
+      "axis": 3,
+      "end": "86",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_85",
+      "start": "85"
+    },
+    {
+      "axis": 3,
+      "end": "86",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_85",
+      "start": "85"
+    },
+    {
+      "lhs": "qk_tile_lhs_85",
+      "op": "contract",
+      "out": "qk_tile_product_85",
+      "rhs": "qk_tile_rhs_85",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_85",
+        "qk_tile_product_85"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_86"
+    },
+    {
+      "axis": 3,
+      "end": "87",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_86",
+      "start": "86"
+    },
+    {
+      "axis": 3,
+      "end": "87",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_86",
+      "start": "86"
+    },
+    {
+      "lhs": "qk_tile_lhs_86",
+      "op": "contract",
+      "out": "qk_tile_product_86",
+      "rhs": "qk_tile_rhs_86",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_86",
+        "qk_tile_product_86"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_87"
+    },
+    {
+      "axis": 3,
+      "end": "88",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_87",
+      "start": "87"
+    },
+    {
+      "axis": 3,
+      "end": "88",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_87",
+      "start": "87"
+    },
+    {
+      "lhs": "qk_tile_lhs_87",
+      "op": "contract",
+      "out": "qk_tile_product_87",
+      "rhs": "qk_tile_rhs_87",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_87",
+        "qk_tile_product_87"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_88"
+    },
+    {
+      "axis": 3,
+      "end": "89",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_88",
+      "start": "88"
+    },
+    {
+      "axis": 3,
+      "end": "89",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_88",
+      "start": "88"
+    },
+    {
+      "lhs": "qk_tile_lhs_88",
+      "op": "contract",
+      "out": "qk_tile_product_88",
+      "rhs": "qk_tile_rhs_88",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_88",
+        "qk_tile_product_88"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_89"
+    },
+    {
+      "axis": 3,
+      "end": "90",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_89",
+      "start": "89"
+    },
+    {
+      "axis": 3,
+      "end": "90",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_89",
+      "start": "89"
+    },
+    {
+      "lhs": "qk_tile_lhs_89",
+      "op": "contract",
+      "out": "qk_tile_product_89",
+      "rhs": "qk_tile_rhs_89",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_89",
+        "qk_tile_product_89"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_90"
+    },
+    {
+      "axis": 3,
+      "end": "91",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_90",
+      "start": "90"
+    },
+    {
+      "axis": 3,
+      "end": "91",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_90",
+      "start": "90"
+    },
+    {
+      "lhs": "qk_tile_lhs_90",
+      "op": "contract",
+      "out": "qk_tile_product_90",
+      "rhs": "qk_tile_rhs_90",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_90",
+        "qk_tile_product_90"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_91"
+    },
+    {
+      "axis": 3,
+      "end": "92",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_91",
+      "start": "91"
+    },
+    {
+      "axis": 3,
+      "end": "92",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_91",
+      "start": "91"
+    },
+    {
+      "lhs": "qk_tile_lhs_91",
+      "op": "contract",
+      "out": "qk_tile_product_91",
+      "rhs": "qk_tile_rhs_91",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_91",
+        "qk_tile_product_91"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_92"
+    },
+    {
+      "axis": 3,
+      "end": "93",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_92",
+      "start": "92"
+    },
+    {
+      "axis": 3,
+      "end": "93",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_92",
+      "start": "92"
+    },
+    {
+      "lhs": "qk_tile_lhs_92",
+      "op": "contract",
+      "out": "qk_tile_product_92",
+      "rhs": "qk_tile_rhs_92",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_92",
+        "qk_tile_product_92"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_93"
+    },
+    {
+      "axis": 3,
+      "end": "94",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_93",
+      "start": "93"
+    },
+    {
+      "axis": 3,
+      "end": "94",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_93",
+      "start": "93"
+    },
+    {
+      "lhs": "qk_tile_lhs_93",
+      "op": "contract",
+      "out": "qk_tile_product_93",
+      "rhs": "qk_tile_rhs_93",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_93",
+        "qk_tile_product_93"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_94"
+    },
+    {
+      "axis": 3,
+      "end": "95",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_94",
+      "start": "94"
+    },
+    {
+      "axis": 3,
+      "end": "95",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_94",
+      "start": "94"
+    },
+    {
+      "lhs": "qk_tile_lhs_94",
+      "op": "contract",
+      "out": "qk_tile_product_94",
+      "rhs": "qk_tile_rhs_94",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_94",
+        "qk_tile_product_94"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_95"
+    },
+    {
+      "axis": 3,
+      "end": "96",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_95",
+      "start": "95"
+    },
+    {
+      "axis": 3,
+      "end": "96",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_95",
+      "start": "95"
+    },
+    {
+      "lhs": "qk_tile_lhs_95",
+      "op": "contract",
+      "out": "qk_tile_product_95",
+      "rhs": "qk_tile_rhs_95",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_95",
+        "qk_tile_product_95"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_96"
+    },
+    {
+      "axis": 3,
+      "end": "97",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_96",
+      "start": "96"
+    },
+    {
+      "axis": 3,
+      "end": "97",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_96",
+      "start": "96"
+    },
+    {
+      "lhs": "qk_tile_lhs_96",
+      "op": "contract",
+      "out": "qk_tile_product_96",
+      "rhs": "qk_tile_rhs_96",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_96",
+        "qk_tile_product_96"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_97"
+    },
+    {
+      "axis": 3,
+      "end": "98",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_97",
+      "start": "97"
+    },
+    {
+      "axis": 3,
+      "end": "98",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_97",
+      "start": "97"
+    },
+    {
+      "lhs": "qk_tile_lhs_97",
+      "op": "contract",
+      "out": "qk_tile_product_97",
+      "rhs": "qk_tile_rhs_97",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_97",
+        "qk_tile_product_97"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_98"
+    },
+    {
+      "axis": 3,
+      "end": "99",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_98",
+      "start": "98"
+    },
+    {
+      "axis": 3,
+      "end": "99",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_98",
+      "start": "98"
+    },
+    {
+      "lhs": "qk_tile_lhs_98",
+      "op": "contract",
+      "out": "qk_tile_product_98",
+      "rhs": "qk_tile_rhs_98",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_98",
+        "qk_tile_product_98"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_99"
+    },
+    {
+      "axis": 3,
+      "end": "100",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_99",
+      "start": "99"
+    },
+    {
+      "axis": 3,
+      "end": "100",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_99",
+      "start": "99"
+    },
+    {
+      "lhs": "qk_tile_lhs_99",
+      "op": "contract",
+      "out": "qk_tile_product_99",
+      "rhs": "qk_tile_rhs_99",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_99",
+        "qk_tile_product_99"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_100"
+    },
+    {
+      "axis": 3,
+      "end": "101",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_100",
+      "start": "100"
+    },
+    {
+      "axis": 3,
+      "end": "101",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_100",
+      "start": "100"
+    },
+    {
+      "lhs": "qk_tile_lhs_100",
+      "op": "contract",
+      "out": "qk_tile_product_100",
+      "rhs": "qk_tile_rhs_100",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_100",
+        "qk_tile_product_100"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_101"
+    },
+    {
+      "axis": 3,
+      "end": "102",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_101",
+      "start": "101"
+    },
+    {
+      "axis": 3,
+      "end": "102",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_101",
+      "start": "101"
+    },
+    {
+      "lhs": "qk_tile_lhs_101",
+      "op": "contract",
+      "out": "qk_tile_product_101",
+      "rhs": "qk_tile_rhs_101",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_101",
+        "qk_tile_product_101"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_102"
+    },
+    {
+      "axis": 3,
+      "end": "103",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_102",
+      "start": "102"
+    },
+    {
+      "axis": 3,
+      "end": "103",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_102",
+      "start": "102"
+    },
+    {
+      "lhs": "qk_tile_lhs_102",
+      "op": "contract",
+      "out": "qk_tile_product_102",
+      "rhs": "qk_tile_rhs_102",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_102",
+        "qk_tile_product_102"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_103"
+    },
+    {
+      "axis": 3,
+      "end": "104",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_103",
+      "start": "103"
+    },
+    {
+      "axis": 3,
+      "end": "104",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_103",
+      "start": "103"
+    },
+    {
+      "lhs": "qk_tile_lhs_103",
+      "op": "contract",
+      "out": "qk_tile_product_103",
+      "rhs": "qk_tile_rhs_103",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_103",
+        "qk_tile_product_103"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_104"
+    },
+    {
+      "axis": 3,
+      "end": "105",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_104",
+      "start": "104"
+    },
+    {
+      "axis": 3,
+      "end": "105",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_104",
+      "start": "104"
+    },
+    {
+      "lhs": "qk_tile_lhs_104",
+      "op": "contract",
+      "out": "qk_tile_product_104",
+      "rhs": "qk_tile_rhs_104",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_104",
+        "qk_tile_product_104"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_105"
+    },
+    {
+      "axis": 3,
+      "end": "106",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_105",
+      "start": "105"
+    },
+    {
+      "axis": 3,
+      "end": "106",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_105",
+      "start": "105"
+    },
+    {
+      "lhs": "qk_tile_lhs_105",
+      "op": "contract",
+      "out": "qk_tile_product_105",
+      "rhs": "qk_tile_rhs_105",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_105",
+        "qk_tile_product_105"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_106"
+    },
+    {
+      "axis": 3,
+      "end": "107",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_106",
+      "start": "106"
+    },
+    {
+      "axis": 3,
+      "end": "107",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_106",
+      "start": "106"
+    },
+    {
+      "lhs": "qk_tile_lhs_106",
+      "op": "contract",
+      "out": "qk_tile_product_106",
+      "rhs": "qk_tile_rhs_106",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_106",
+        "qk_tile_product_106"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_107"
+    },
+    {
+      "axis": 3,
+      "end": "108",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_107",
+      "start": "107"
+    },
+    {
+      "axis": 3,
+      "end": "108",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_107",
+      "start": "107"
+    },
+    {
+      "lhs": "qk_tile_lhs_107",
+      "op": "contract",
+      "out": "qk_tile_product_107",
+      "rhs": "qk_tile_rhs_107",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_107",
+        "qk_tile_product_107"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_108"
+    },
+    {
+      "axis": 3,
+      "end": "109",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_108",
+      "start": "108"
+    },
+    {
+      "axis": 3,
+      "end": "109",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_108",
+      "start": "108"
+    },
+    {
+      "lhs": "qk_tile_lhs_108",
+      "op": "contract",
+      "out": "qk_tile_product_108",
+      "rhs": "qk_tile_rhs_108",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_108",
+        "qk_tile_product_108"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_109"
+    },
+    {
+      "axis": 3,
+      "end": "110",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_109",
+      "start": "109"
+    },
+    {
+      "axis": 3,
+      "end": "110",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_109",
+      "start": "109"
+    },
+    {
+      "lhs": "qk_tile_lhs_109",
+      "op": "contract",
+      "out": "qk_tile_product_109",
+      "rhs": "qk_tile_rhs_109",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_109",
+        "qk_tile_product_109"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_110"
+    },
+    {
+      "axis": 3,
+      "end": "111",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_110",
+      "start": "110"
+    },
+    {
+      "axis": 3,
+      "end": "111",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_110",
+      "start": "110"
+    },
+    {
+      "lhs": "qk_tile_lhs_110",
+      "op": "contract",
+      "out": "qk_tile_product_110",
+      "rhs": "qk_tile_rhs_110",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_110",
+        "qk_tile_product_110"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_111"
+    },
+    {
+      "axis": 3,
+      "end": "112",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_111",
+      "start": "111"
+    },
+    {
+      "axis": 3,
+      "end": "112",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_111",
+      "start": "111"
+    },
+    {
+      "lhs": "qk_tile_lhs_111",
+      "op": "contract",
+      "out": "qk_tile_product_111",
+      "rhs": "qk_tile_rhs_111",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_111",
+        "qk_tile_product_111"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_112"
+    },
+    {
+      "axis": 3,
+      "end": "113",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_112",
+      "start": "112"
+    },
+    {
+      "axis": 3,
+      "end": "113",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_112",
+      "start": "112"
+    },
+    {
+      "lhs": "qk_tile_lhs_112",
+      "op": "contract",
+      "out": "qk_tile_product_112",
+      "rhs": "qk_tile_rhs_112",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_112",
+        "qk_tile_product_112"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_113"
+    },
+    {
+      "axis": 3,
+      "end": "114",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_113",
+      "start": "113"
+    },
+    {
+      "axis": 3,
+      "end": "114",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_113",
+      "start": "113"
+    },
+    {
+      "lhs": "qk_tile_lhs_113",
+      "op": "contract",
+      "out": "qk_tile_product_113",
+      "rhs": "qk_tile_rhs_113",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_113",
+        "qk_tile_product_113"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_114"
+    },
+    {
+      "axis": 3,
+      "end": "115",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_114",
+      "start": "114"
+    },
+    {
+      "axis": 3,
+      "end": "115",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_114",
+      "start": "114"
+    },
+    {
+      "lhs": "qk_tile_lhs_114",
+      "op": "contract",
+      "out": "qk_tile_product_114",
+      "rhs": "qk_tile_rhs_114",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_114",
+        "qk_tile_product_114"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_115"
+    },
+    {
+      "axis": 3,
+      "end": "116",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_115",
+      "start": "115"
+    },
+    {
+      "axis": 3,
+      "end": "116",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_115",
+      "start": "115"
+    },
+    {
+      "lhs": "qk_tile_lhs_115",
+      "op": "contract",
+      "out": "qk_tile_product_115",
+      "rhs": "qk_tile_rhs_115",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_115",
+        "qk_tile_product_115"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_116"
+    },
+    {
+      "axis": 3,
+      "end": "117",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_116",
+      "start": "116"
+    },
+    {
+      "axis": 3,
+      "end": "117",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_116",
+      "start": "116"
+    },
+    {
+      "lhs": "qk_tile_lhs_116",
+      "op": "contract",
+      "out": "qk_tile_product_116",
+      "rhs": "qk_tile_rhs_116",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_116",
+        "qk_tile_product_116"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_117"
+    },
+    {
+      "axis": 3,
+      "end": "118",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_117",
+      "start": "117"
+    },
+    {
+      "axis": 3,
+      "end": "118",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_117",
+      "start": "117"
+    },
+    {
+      "lhs": "qk_tile_lhs_117",
+      "op": "contract",
+      "out": "qk_tile_product_117",
+      "rhs": "qk_tile_rhs_117",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_117",
+        "qk_tile_product_117"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_118"
+    },
+    {
+      "axis": 3,
+      "end": "119",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_118",
+      "start": "118"
+    },
+    {
+      "axis": 3,
+      "end": "119",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_118",
+      "start": "118"
+    },
+    {
+      "lhs": "qk_tile_lhs_118",
+      "op": "contract",
+      "out": "qk_tile_product_118",
+      "rhs": "qk_tile_rhs_118",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_118",
+        "qk_tile_product_118"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_119"
+    },
+    {
+      "axis": 3,
+      "end": "120",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_119",
+      "start": "119"
+    },
+    {
+      "axis": 3,
+      "end": "120",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_119",
+      "start": "119"
+    },
+    {
+      "lhs": "qk_tile_lhs_119",
+      "op": "contract",
+      "out": "qk_tile_product_119",
+      "rhs": "qk_tile_rhs_119",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_119",
+        "qk_tile_product_119"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_120"
+    },
+    {
+      "axis": 3,
+      "end": "121",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_120",
+      "start": "120"
+    },
+    {
+      "axis": 3,
+      "end": "121",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_120",
+      "start": "120"
+    },
+    {
+      "lhs": "qk_tile_lhs_120",
+      "op": "contract",
+      "out": "qk_tile_product_120",
+      "rhs": "qk_tile_rhs_120",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_120",
+        "qk_tile_product_120"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_121"
+    },
+    {
+      "axis": 3,
+      "end": "122",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_121",
+      "start": "121"
+    },
+    {
+      "axis": 3,
+      "end": "122",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_121",
+      "start": "121"
+    },
+    {
+      "lhs": "qk_tile_lhs_121",
+      "op": "contract",
+      "out": "qk_tile_product_121",
+      "rhs": "qk_tile_rhs_121",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_121",
+        "qk_tile_product_121"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_122"
+    },
+    {
+      "axis": 3,
+      "end": "123",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_122",
+      "start": "122"
+    },
+    {
+      "axis": 3,
+      "end": "123",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_122",
+      "start": "122"
+    },
+    {
+      "lhs": "qk_tile_lhs_122",
+      "op": "contract",
+      "out": "qk_tile_product_122",
+      "rhs": "qk_tile_rhs_122",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_122",
+        "qk_tile_product_122"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_123"
+    },
+    {
+      "axis": 3,
+      "end": "124",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_123",
+      "start": "123"
+    },
+    {
+      "axis": 3,
+      "end": "124",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_123",
+      "start": "123"
+    },
+    {
+      "lhs": "qk_tile_lhs_123",
+      "op": "contract",
+      "out": "qk_tile_product_123",
+      "rhs": "qk_tile_rhs_123",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_123",
+        "qk_tile_product_123"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_124"
+    },
+    {
+      "axis": 3,
+      "end": "125",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_124",
+      "start": "124"
+    },
+    {
+      "axis": 3,
+      "end": "125",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_124",
+      "start": "124"
+    },
+    {
+      "lhs": "qk_tile_lhs_124",
+      "op": "contract",
+      "out": "qk_tile_product_124",
+      "rhs": "qk_tile_rhs_124",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_124",
+        "qk_tile_product_124"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_125"
+    },
+    {
+      "axis": 3,
+      "end": "126",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_125",
+      "start": "125"
+    },
+    {
+      "axis": 3,
+      "end": "126",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_125",
+      "start": "125"
+    },
+    {
+      "lhs": "qk_tile_lhs_125",
+      "op": "contract",
+      "out": "qk_tile_product_125",
+      "rhs": "qk_tile_rhs_125",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_125",
+        "qk_tile_product_125"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_126"
+    },
+    {
+      "axis": 3,
+      "end": "127",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_126",
+      "start": "126"
+    },
+    {
+      "axis": 3,
+      "end": "127",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_126",
+      "start": "126"
+    },
+    {
+      "lhs": "qk_tile_lhs_126",
+      "op": "contract",
+      "out": "qk_tile_product_126",
+      "rhs": "qk_tile_rhs_126",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_126",
+        "qk_tile_product_126"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile_sum_127"
+    },
+    {
+      "axis": 3,
+      "end": "128",
+      "input": "q_chunk",
+      "op": "slice",
+      "out": "qk_tile_lhs_127",
+      "start": "127"
+    },
+    {
+      "axis": 3,
+      "end": "128",
+      "input": "k_chunk",
+      "op": "slice",
+      "out": "qk_tile_rhs_127",
+      "start": "127"
+    },
+    {
+      "lhs": "qk_tile_lhs_127",
+      "op": "contract",
+      "out": "qk_tile_product_127",
+      "rhs": "qk_tile_rhs_127",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "qk_tile_sum_127",
+        "qk_tile_product_127"
+      ],
+      "op": "pointwise",
+      "out": "qk_tile"
+    },
+    {
+      "input": "qk_tile",
+      "op": "reshape",
+      "out": "qk",
+      "shape": [
+        "chunks",
+        "32",
+        "4096"
+      ]
     }
   ]
 }
