@@ -413,6 +413,7 @@ fn inventory(name: &str) -> &'static str {
         | "moe_route"
         | "qsa_index_score"
         | "qsa_topk_select" => "wave2b_manifest.json",
+        op if op.starts_with("qsa_topk_select_") => "wave2b_manifest.json",
         op if op.starts_with("gdn_") || op.starts_with("qsa_") => "wave2a_manifest.json",
         _ => "wave1_manifest.json",
     }
@@ -514,7 +515,6 @@ mod tests {
                         | "hc_mix"
                         | "hc_add"
                         | "ple_gate"
-                        | "moe_route"
                         | "swiglu"
                         | "moe_merge"
                         | "logits_argmax"
