@@ -513,11 +513,7 @@ fn decode_addresses_the_physical_gdn_planes_with_the_correct_row_offsets() {
 
 #[test]
 fn full_batch_workspace_and_state_fit_the_serving_budget() {
-    let opts = RuntimeOptions {
-        // Retain the original explicit-page budget as a nonzero state estimate.
-        kv_pool_pages: 49_152,
-        ..Default::default()
-    };
+    let opts = RuntimeOptions::default();
     let pkg = package(Qwen4Config::weightless(opts));
     let verified = verify(pkg.reference_graph()).unwrap();
     let graph = verified.graph();
@@ -595,13 +591,14 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
         .values()
         .map(|w| w.size_bytes)
         .sum();
-    let kv = graph.paged_frame_bytes().unwrap().unwrap() * u64::from(opts.kv_pool_pages);
+    // Budget the observed automatic allocation on RTX PRO 6000 without pinning the pool.
+    let kv = graph.paged_frame_bytes().unwrap().unwrap() * 28_045;
     let slots = graph.per_seq_frame_bytes().unwrap().unwrap() * u64::from(opts.per_seq_slots);
     let base = weights + kv + slots + arena;
     eprintln!(
         "workspace_arena_bytes={arena} weights_bytes={weights} kv_bytes={kv} seq_state_bytes={slots} base_bytes={base}"
     );
-    assert!(arena * 10 <= 18 * (1 << 30), "workspace: {arena} bytes");
+    assert!(arena < 1_829_155_840, "workspace: {arena} bytes");
     assert!(base <= 90 * (1 << 30), "base: {base} bytes");
 }
 
@@ -1025,7 +1022,9 @@ fn ple_and_gdn_chunk_boundaries_reset_and_advance_history() {
 
 #[test]
 fn invalid_batch_does_not_dispatch_or_advance_ple() {
-    let pkg = package(Qwen4Config::default());
+    let config = Qwen4Config::default();
+    let invalid_slot = config.runtime.per_seq_slots;
+    let pkg = package(config);
     let mut out = StepInputs::default();
     let mut bad = one_slot(0, &[23]);
     assert_eq!(pkg.plan_step(&bad, &mut out).program_name, "decode");
@@ -1043,7 +1042,7 @@ fn invalid_batch_does_not_dispatch_or_advance_ple() {
     let mut bad_pad = one_slot(0, &[0, 0]);
     bad_pad.slot_ids.get_mut(state::SEQUENCE).unwrap()[0] = 0;
     reject(&bad_pad);
-    bad.slot_ids.get_mut(state::SEQUENCE).unwrap()[0] = 32;
+    bad.slot_ids.get_mut(state::SEQUENCE).unwrap()[0] = invalid_slot;
     reject(&bad);
     bad.slot_ids.get_mut(state::SEQUENCE).unwrap()[0] = 1;
     bad.page_tables.get_mut(state::KV).unwrap()[0] = 262_144;
@@ -1069,10 +1068,12 @@ fn qsa_decode_buckets_only_the_score_stride() {
         (16384, 16384, 4096),
         (5999, 5999, 1500),
     ] {
-        let pkg = package(Qwen4Config::weightless(RuntimeOptions {
+        let opts = RuntimeOptions {
             max_model_len: context,
             ..Default::default()
-        }));
+        };
+        let slots = opts.per_seq_slots as usize;
+        let pkg = package(Qwen4Config::weightless(opts));
         let mut batch = one_slot(end - 1, &[42]);
         batch
             .page_tables
@@ -1088,12 +1089,12 @@ fn qsa_decode_buckets_only_the_score_stride() {
         let mut out = StepInputs::default();
         assert_eq!(pkg.plan_step(&batch, &mut out).program_name, "decode");
         assert_eq!(out.vars["max_groups"], width as u64);
-        assert_eq!(out.buffers["i_rows"].len(), 32 * width * 4);
+        assert_eq!(out.buffers["i_rows"].len(), slots * width * 4);
         assert_eq!(word(&out, "positions", 0), end - 1);
         assert_eq!(decode_len(&out, 0), 2048 + end % 4);
         let stride = width.next_power_of_two();
         assert_eq!(out.vars["group_stride"], stride as u64);
-        assert_eq!(out.buffers["group_rows"].len(), 32 * stride * 4);
+        assert_eq!(out.buffers["group_rows"].len(), slots * stride * 4);
         let n = end / 4;
         let last = n - 1;
         assert_eq!(
@@ -1291,17 +1292,23 @@ fn wy_full_batch_uses_exactly_sixty_four_depths() {
 
 #[test]
 fn padded_decode_and_all_pad_graph_warmup_isolate_mutable_state() {
-    let pkg = package(Qwen4Config::weightless(RuntimeOptions {
-        max_batch_seqs: 31,
-        ..Default::default()
-    }));
+    let defaults = RuntimeOptions::default();
     let mut out = StepInputs::default();
     let stride = default_page_stride();
-    for slots in [vec![1, 0, 0, 0], vec![0; 16], (1..=31).collect()] {
+    for (per_seq_slots, slots) in [
+        (defaults.per_seq_slots, vec![1, 0, 0, 0]),
+        (defaults.per_seq_slots, vec![0; 16]),
+        (defaults.per_seq_slots, (1..=31).collect()),
+        (32, (1..=31).collect()),
+    ] {
+        let pkg = package(Qwen4Config::weightless(RuntimeOptions {
+            per_seq_slots,
+            ..defaults
+        }));
         let seqs = slots.len();
         let mut pages = vec![0; seqs * stride];
         for (s, &slot) in slots.iter().enumerate() {
-            pages[s * stride] = if slot == 0 { 49151 } else { 4 + slot };
+            pages[s * stride] = if slot == 0 { 262_143 } else { 4 + slot };
         }
         let mut batch = StepBatch {
             tokens: vec![0; seqs],
@@ -1317,7 +1324,10 @@ fn padded_decode_and_all_pad_graph_warmup_isolate_mutable_state() {
         assert_eq!(out.vars["tokens"], seqs as u64);
         assert_eq!(out.vars["seqs"], seqs as u64);
         assert_eq!(out.vars["completed_groups"], 0);
-        assert_eq!(out.buffers["group_rows"].len(), 65536);
+        assert_eq!(
+            out.buffers["group_rows"].len(),
+            per_seq_slots as usize * 512 * 4
+        );
         assert_eq!(out.buffers.len(), 29);
         assert!(!out.vars.contains_key("gdn_chunks"));
         for name in [

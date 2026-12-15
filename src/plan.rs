@@ -881,6 +881,7 @@ mod tests {
         let history = Mutex::default();
         let mut out = StepInputs::default();
         for (pages, slots) in [
+            (0, RuntimeOptions::default().per_seq_slots),
             (0, 32),
             (1, 2),
             (16_384, 16),
@@ -930,6 +931,17 @@ mod tests {
                 assert_eq!(
                     out.buffers.contains_key("matrix_destinations"),
                     program != DECODE
+                );
+                // The final prefill chunk and final decode head end at the same byte.
+                let (codes, unit) = if program == DECODE {
+                    (GDN_DIRECT_DESTS, MATRIX_HEAD)
+                } else {
+                    ("matrix_destinations", 8192)
+                };
+                let last_code = out.buffers[codes].last_chunk::<4>().unwrap();
+                assert_eq!(
+                    u64::from(u32::from_le_bytes(*last_code) + 1) * unit,
+                    u64::from(slots - 1) * SEQUENCE_BYTES + crate::state::MATRIX_LAYER
                 );
             }
             batch.page_tables.get_mut(KV).unwrap()[0] = last + 1;

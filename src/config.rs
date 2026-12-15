@@ -208,7 +208,7 @@ impl Default for RuntimeOptions {
             max_batch_tokens: MAX_BATCH_TOKENS as usize,
             max_batch_seqs: MAX_BATCH_SEQS,
             kv_pool_pages: 0,
-            per_seq_slots: 32,
+            per_seq_slots: 128,
             dram_frames: None,
         }
     }
@@ -297,11 +297,14 @@ mod tests {
     fn automatic_pool_defaults_and_certified_limits() {
         let mut cfg = Qwen4Config::default();
         let r = cfg.runtime;
-        assert_eq!((r.kv_pool_pages, r.per_seq_slots), (0, 32));
+        assert_eq!((r.kv_pool_pages, r.per_seq_slots), (0, 128));
         assert_eq!(
             (r.max_batch_tokens, r.max_batch_seqs, r.max_model_len),
             (4096, 31, 16_384)
         );
+        cfg.validate().unwrap();
+        cfg.runtime.per_seq_slots = 32;
+        cfg.validate().unwrap();
         for (pages, slots, seqs) in [(262_145, 32, 31), (0, 1, 1), (0, 257, 31), (0, 256, 32)] {
             cfg.runtime.kv_pool_pages = pages;
             cfg.runtime.per_seq_slots = slots;

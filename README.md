@@ -73,7 +73,7 @@ The default `MAKOS_KV_POOL_PAGES=0` asks Makos to size paged KV from live free V
 
 The [current launch contract](KERNEL_ABI.md) supersedes the pool sizes, launch shapes and row codes in earlier kernel reports. **Restart with a cold state pool**: the sequence frame is now aligned to 64 KiB for direct matrix addressing. The graph accepts up to 262,144 pages and 256 physical slots without recompiling kernels. The compact WY workspace limits active batches to 31 sequences regardless of the physical slot count. No device probe runs in package construction.
 
-QSA rounds the score stride up to a power of two between 512 and the configured group capacity. The page gather uses a certified stride of 512, 1024, 2048, 4096 or 262144. With the default slot count its `group_rows` input costs 64 KiB at 2,048 positions and 512 KiB at 16,384 positions, instead of 32 MiB. A single request is limited to 1,048,576 positions and must also fit the available pool.
+QSA rounds the score stride up to a power of two between 512 and the configured group capacity. The page gather uses a certified stride of 512, 1024, 2048, 4096 or 262144. With the default 128 slots its `group_rows` input costs 256 KiB at 2,048 positions and 2 MiB at 16,384 positions, instead of 128 MiB. A single request is limited to 1,048,576 positions and must also fit the available pool.
 
 | Environment | Default | Meaning |
 |---|---|---|
@@ -83,7 +83,7 @@ QSA rounds the score stride up to a power of two between 512 and the configured 
 | `MAKOS_MAX_BATCH_TOKENS` | `4096` | Packed token limit, at most 4,096. |
 | `MAKOS_MAX_BATCH_SEQS` | `31` | At most 31, no more than the token limit and strictly less than the slot count. |
 | `MAKOS_KV_POOL_PAGES` | `0` | Automatic live sizing; set 1–262,144 to request an explicit count of KV and compressed indexer K frames. |
-| `MAKOS_PER_SEQ_SLOTS` | `32` | 2–256 physical slots, including reserved slot zero. |
+| `MAKOS_PER_SEQ_SLOTS` | `128` | 2–256 physical slots, including reserved slot zero. Set `32` for the smaller pool without changing the 31-sequence batch limit. |
 | `MAKOS_DRAM_FRAMES` | Makos default | `serve` host cache capacity. Explicit `--vericache-dram-frames` takes precedence. Size `--vericache-per-seq-dram-frames` separately for the larger recurrent frames. |
 
 In the package directory inside an **allocated** single-GPU container, after the deployment gate:
