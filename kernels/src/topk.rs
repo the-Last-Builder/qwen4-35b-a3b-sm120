@@ -424,6 +424,144 @@ fn score() -> Kernel {
     s.finish(k, "paged", ["max_groups", "tokens", "1"], 32)
 }
 
+fn rank_row(
+    k: &mut KernelBuilder,
+    tid: Reg32,
+    scores: Reg64,
+    row: Reg32,
+    width: u32,
+    threads: u32,
+) -> (Reg32, Reg32) {
+    let values = k.declare_shared("values", SmemAlign::B4, "f32", 4, width);
+    let indices = k.declare_shared("indices", SmemAlign::B4, "u32", 4, width);
+    let values = k.smem_base(&values);
+    let indices = k.smem_base(&indices);
+    for tile in 0..width / threads {
+        let col = k.add_u32_imm(tid, tile * threads);
+        let src = k.global_addr_2d(scores, row, width * 4, col, 4);
+        let score = k.ld_global_f32(src);
+        let v = k.mad_lo_u32_imm(col, 4, values);
+        let i = k.mad_lo_u32_imm(col, 4, indices);
+        k.st_shared_f32(v, score);
+        k.st_shared_u32(i, col);
+    }
+    bitonic_sort(k, tid, values, indices, width, threads);
+    if threads > 512 {
+        let k_const = k.const_u32(512);
+        let skip = k.setp_ge_u32(tid, k_const);
+        k.return_if(skip);
+    }
+    (values, indices)
+}
+
+pub fn longctx_kernels() -> Vec<Kernel> {
+    let mut kernels = vec![tile_4096()];
+    for width in [1024, 2048, 4096] {
+        kernels.extend([merge(width), gather_ids(width)]);
+    }
+    kernels
+}
+
+fn tile_4096() -> Kernel {
+    let (mut s, mut k) = OpSpec::new("qsa_topk_tile_4096");
+    let scores = s.buffer(
+        &mut k,
+        "scores",
+        "f32",
+        &["tokens", "tiles", "4096"],
+        "in",
+        Some((-1., 2.0e11)),
+    );
+    let bases = s.ids(&mut k, "tile_bases", &["tiles", "1"], 31 * 4096 + 1);
+    let out = ["tokens", "tiles", "512"];
+    let vals = s.buffer(&mut k, "tile_vals", "f32", &out, "out", None);
+    let ids = s.buffer(&mut k, "tile_ids", "u32", &out, "out", None);
+    s.tokens(&mut k);
+    let tiles = s.dim(&mut k, "tiles", 2, 32);
+    let tile = k.ctaid_x();
+    let token = k.ctaid_y();
+    let tid = k.tid_x();
+    // A packed score batch can exceed 4 GiB. Combine both CTA offsets in
+    // bytes with a wide multiply-add before adding the buffer address.
+    let stride = k.mul_lo_u32_imm(tiles, 4096 * 4);
+    let start = k.mul_wide_u32_imm(tile, 4096 * 4);
+    let offset = k.mad_wide_u32(token, stride, start);
+    let scores = k.add_u64(scores, offset);
+    let zero = k.const_u32(0);
+    let (values, indices) = rank_row(&mut k, tid, scores, zero, 4096, 1024);
+    let v = k.mad_lo_u32_imm(tid, 4, values);
+    let i = k.mad_lo_u32_imm(tid, 4, indices);
+    let value = k.ld_shared_f32(v);
+    let local = k.ld_shared_u32(i);
+    let base = id_at(&mut k, bases, tile);
+    let id = k.add_u32(base, local);
+    let row = k.mad_lo_u32(token, tiles, tile);
+    let dst = k.global_addr_2d(vals, row, BUDGET * 4, tid, 4);
+    k.st_global_f32(dst, value);
+    let dst = k.global_addr_2d(ids, row, BUDGET * 4, tid, 4);
+    k.st_global_u32(dst, id);
+    s.math = vec![
+        json!({"op":"top_k","out_values":"tile_vals","out_indices":"local","input":"scores","k":"512","axis":2,"largest":true}),
+        pw("tile_ids", "add", &["tile_bases", "local"]),
+    ];
+    s.finish(k, "hierarchical", ["tiles", "tokens", "1"], 1024)
+}
+
+// On equal scores, concatenating sorted runs from ascending, disjoint ID
+// ranges makes lower input position equivalent to lower original group ID.
+fn merge(width: u32) -> Kernel {
+    let (mut s, mut k) = OpSpec::new(&format!("qsa_topk_merge_{width}"));
+    let width_str = width.to_string();
+    let input = ["rows", &width_str];
+    let vals = s.buffer(
+        &mut k,
+        "tile_vals",
+        "f32",
+        &input,
+        "in",
+        Some((-1., 2.0e11)),
+    );
+    let out = ["rows", "512"];
+    let merged = s.buffer(&mut k, "merged_vals", "f32", &out, "out", None);
+    let ranked = s.buffer(&mut k, "ranked", "u32", &out, "out", None);
+    s.dim(&mut k, "rows", 1, MAX_TOKENS * 4);
+    let row = k.ctaid_x();
+    let tid = k.tid_x();
+    let threads = 1024.min(width / 2);
+    let (values, indices) = rank_row(&mut k, tid, vals, row, width, threads);
+    let v = k.mad_lo_u32_imm(tid, 4, values);
+    let i = k.mad_lo_u32_imm(tid, 4, indices);
+    let value = k.ld_shared_f32(v);
+    let index = k.ld_shared_u32(i);
+    let dst = k.global_addr_2d(merged, row, BUDGET * 4, tid, 4);
+    k.st_global_f32(dst, value);
+    let dst = k.global_addr_2d(ranked, row, BUDGET * 4, tid, 4);
+    k.st_global_u32(dst, index);
+    s.math.push(json!({"op":"top_k","out_values":"merged_vals","out_indices":"ranked","input":"tile_vals","k":"512","axis":1,"largest":true}));
+    s.finish(k, "hierarchical", ["rows", "1", "1"], threads)
+}
+
+// The gather certificate needs a bounded integer input, not a shared-memory
+// TopK expression. Materialize the positions at the merge launch boundary.
+fn gather_ids(width: u32) -> Kernel {
+    let (mut s, mut k) = OpSpec::new(&format!("qsa_topk_gather_{width}"));
+    let ids = s.ids(&mut k, "tile_ids", &["rows", &width.to_string()], 131_072);
+    let out = ["rows", "512"];
+    let ranked = s.ids(&mut k, "ranked", &out, width);
+    let groups = s.buffer(&mut k, "groups", "u32", &out, "out", None);
+    s.dim(&mut k, "rows", 1, MAX_TOKENS * 4);
+    let row = k.ctaid_x();
+    let tid = k.tid_x();
+    let slot = k.mad_lo_u32_imm(row, BUDGET, tid);
+    let index = id_at(&mut k, ranked, slot);
+    let src = k.global_addr_2d(ids, row, width * 4, index, 4);
+    let id = k.ld_global_u32(src);
+    let dst = k.global_addr_1d(groups, slot, 4);
+    k.st_global_u32(dst, id);
+    s.math.push(json!({"op":"gather","out":"groups","table":"tile_ids","indices":"ranked","axis":1,"batch_dims":1}));
+    s.finish(k, "hierarchical", ["rows", "1", "1"], BUDGET)
+}
+
 fn select(fixed_width: Option<u32>) -> Kernel {
     let name = match fixed_width {
         Some(width) => format!("qsa_topk_select_{width}"),
@@ -479,25 +617,7 @@ fn select(fixed_width: Option<u32>) -> Kernel {
             });
         });
         k.return_if(dense);
-        let values = k.declare_shared("values", SmemAlign::B4, "f32", 4, width);
-        let indices = k.declare_shared("indices", SmemAlign::B4, "u32", 4, width);
-        let values = k.smem_base(&values);
-        let indices = k.smem_base(&indices);
-        for tile in 0..width / threads {
-            let col = k.add_u32_imm(tid, tile * threads);
-            let src = k.global_addr_2d(scores, row, width * 4, col, 4);
-            let score = k.ld_global_f32(src);
-            let v = k.mad_lo_u32_imm(col, 4, values);
-            let i = k.mad_lo_u32_imm(col, 4, indices);
-            k.st_shared_f32(v, score);
-            k.st_shared_u32(i, col);
-        }
-        bitonic_sort(&mut k, tid, values, indices, width, threads);
-        if threads > 512 {
-            let k_const = k.const_u32(512);
-            let skip = k.setp_ge_u32(tid, k_const);
-            k.return_if(skip);
-        }
+        let (_, indices) = rank_row(&mut k, tid, scores, row, width, threads);
         for tile in 0..512 / threads.min(512) {
             let col = k.add_u32_imm(tid, tile * threads);
             let ptr = k.mad_lo_u32_imm(col, 4, indices);
@@ -580,6 +700,96 @@ fn select(fixed_width: Option<u32>) -> Kernel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // CPU bitonic network over local positions. Original IDs participate only
+    // in the gather, not in the comparison used to choose winning positions.
+    fn bitonic_positions(values: &[f32]) -> Vec<usize> {
+        assert!(matches!(values.len(), 1024 | 2048 | 4096));
+        let mut order: Vec<_> = (0..values.len()).collect();
+        let mut size = 2;
+        while size <= order.len() {
+            let mut stride = size / 2;
+            while stride > 0 {
+                for a in 0..order.len() {
+                    let b = a ^ stride;
+                    if a < b {
+                        let (i, j) = (order[a], order[b]);
+                        let better = values[i] > values[j] || (values[i] == values[j] && i < j);
+                        if better != (a & size == 0) {
+                            order.swap(a, b);
+                        }
+                    }
+                }
+                stride /= 2;
+            }
+            size *= 2;
+        }
+        order.truncate(BUDGET as usize);
+        order
+    }
+
+    fn check_hierarchy(scores: &[f32]) {
+        let mut values = Vec::new();
+        let mut ids = Vec::new();
+        let (tiles, tail) = scores.as_chunks::<4096>();
+        assert!(tail.is_empty());
+        for (tile, row) in tiles.iter().enumerate() {
+            for i in bitonic_positions(row) {
+                values.push(row[i]);
+                ids.push(tile * 4096 + i);
+            }
+        }
+        while values.len() > BUDGET as usize {
+            // Equal values need not be adjacent across runs. Treat +/-0 as
+            // one key, matching PTX setp.eq.f32 rather than f32::total_cmp.
+            let mut last = std::collections::BTreeMap::new();
+            for (&value, &id) in values.iter().zip(&ids) {
+                let key = if value == 0. { 0 } else { value.to_bits() };
+                assert!(last.insert(key, id).is_none_or(|prev| prev < id));
+            }
+            let width = values.len().min(4096);
+            let mut merged = Vec::new();
+            let mut groups = Vec::new();
+            for (row, table) in values.chunks_exact(width).zip(ids.chunks_exact(width)) {
+                for index in bitonic_positions(row) {
+                    merged.push(row[index]);
+                    groups.push(table[index]);
+                }
+            }
+            (values, ids) = (merged, groups);
+        }
+        let mut expected: Vec<_> = (0..scores.len()).collect();
+        expected
+            .sort_unstable_by(|&a, &b| scores[b].partial_cmp(&scores[a]).unwrap().then(a.cmp(&b)));
+        assert_eq!(ids, expected[..512], "groups={}", scores.len());
+        for (&value, &id) in values.iter().zip(&ids) {
+            assert_eq!(value.to_bits(), scores[id].to_bits());
+        }
+    }
+
+    #[test]
+    fn qsa_topk_tile_merge_and_gather_match_global_order_on_cutoff_ties() {
+        for groups in [8192, 16384, 32768, 65536, 131072] {
+            let zeros: Vec<_> = (0..groups)
+                .map(|i| if i % 2 == 0 { -0. } else { 0. })
+                .collect();
+            check_hierarchy(&zeros);
+            // An odd multiplier permutes the power-of-two domain. Scatter 383
+            // winners and 512 tied runners-up across the tile boundaries.
+            let mixed: Vec<_> = (0..groups)
+                .map(|i| match (i * 2053 + 17) % groups {
+                    0..383 => 2.0e11,
+                    383..895 => 1.,
+                    p if p % 67 == 0 => -1.,
+                    _ => 0.,
+                })
+                .collect();
+            check_hierarchy(&mixed);
+            let mut last_tile = vec![-1.; groups];
+            last_tile[groups - 4096..].fill(0.);
+            check_hierarchy(&last_tile);
+        }
+    }
 
     #[test]
     fn gather_tail_masked_adds_only_a_virtual_zero_row() {

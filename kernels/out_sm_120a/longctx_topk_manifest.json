@@ -1,0 +1,203 @@
+{
+  "target_sm": "sm_120a",
+  "kernels": [
+    {
+      "op_name": "qsa_topk_gather_1024",
+      "variant": "hierarchical",
+      "symbol": "vk_qsa_topk_gather_1024",
+      "cubin": "vk_qsa_topk_gather_1024.cubin",
+      "cubin_sha256": "27dfd3cdb254c8fd8029691bd3c9df312f2d23125d3863f7e94329b8e50cfda0",
+      "vkcert": "vk_qsa_topk_gather_1024.cubin.vkcert.json",
+      "vkcert_sha256": "b8e98d6eae8dbea868065312bc3be28aae6c7325b9aef2ac1e9ebda5df9c8187",
+      "candidate": "vk_qsa_topk_gather_1024.candidate.json",
+      "params": [
+        "tile_ids",
+        "ranked",
+        "groups",
+        "rows"
+      ],
+      "grid": [
+        "rows",
+        "1",
+        "1"
+      ],
+      "block": [
+        512,
+        1,
+        1
+      ],
+      "regs": 14,
+      "spills": 0
+    },
+    {
+      "op_name": "qsa_topk_gather_2048",
+      "variant": "hierarchical",
+      "symbol": "vk_qsa_topk_gather_2048",
+      "cubin": "vk_qsa_topk_gather_2048.cubin",
+      "cubin_sha256": "427476a4cf0bd45cbeddb96fd3815ee3120fc49779535b541979a52cb74211e5",
+      "vkcert": "vk_qsa_topk_gather_2048.cubin.vkcert.json",
+      "vkcert_sha256": "9b069315a2b7a914159ddb0188c9bfa8eff7390a12117881bffe43a8eb05156f",
+      "candidate": "vk_qsa_topk_gather_2048.candidate.json",
+      "params": [
+        "tile_ids",
+        "ranked",
+        "groups",
+        "rows"
+      ],
+      "grid": [
+        "rows",
+        "1",
+        "1"
+      ],
+      "block": [
+        512,
+        1,
+        1
+      ],
+      "regs": 14,
+      "spills": 0
+    },
+    {
+      "op_name": "qsa_topk_gather_4096",
+      "variant": "hierarchical",
+      "symbol": "vk_qsa_topk_gather_4096",
+      "cubin": "vk_qsa_topk_gather_4096.cubin",
+      "cubin_sha256": "128341c3b6288f7a11f87feef05566ad16939461567a8bc2f6704a1f29cd1edc",
+      "vkcert": "vk_qsa_topk_gather_4096.cubin.vkcert.json",
+      "vkcert_sha256": "e12221f0bcbca26f7fcfa526403066ce86979c90320328802504d871ea88fb98",
+      "candidate": "vk_qsa_topk_gather_4096.candidate.json",
+      "params": [
+        "tile_ids",
+        "ranked",
+        "groups",
+        "rows"
+      ],
+      "grid": [
+        "rows",
+        "1",
+        "1"
+      ],
+      "block": [
+        512,
+        1,
+        1
+      ],
+      "regs": 14,
+      "spills": 0
+    },
+    {
+      "op_name": "qsa_topk_merge_1024",
+      "variant": "hierarchical",
+      "symbol": "vk_qsa_topk_merge_1024",
+      "cubin": "vk_qsa_topk_merge_1024.cubin",
+      "cubin_sha256": "cc9eccd2c8ee0ec6f83f586bf944ced9424d94e1d478cbc359abe39e7cb15445",
+      "vkcert": "vk_qsa_topk_merge_1024.cubin.vkcert.json",
+      "vkcert_sha256": "df12825c0cdc5ce676bead3bea33648ad8aec07972524b927ba5db86b20f296f",
+      "candidate": "vk_qsa_topk_merge_1024.candidate.json",
+      "params": [
+        "tile_vals",
+        "merged_vals",
+        "ranked",
+        "rows"
+      ],
+      "grid": [
+        "rows",
+        "1",
+        "1"
+      ],
+      "block": [
+        512,
+        1,
+        1
+      ],
+      "regs": 28,
+      "spills": 0
+    },
+    {
+      "op_name": "qsa_topk_merge_2048",
+      "variant": "hierarchical",
+      "symbol": "vk_qsa_topk_merge_2048",
+      "cubin": "vk_qsa_topk_merge_2048.cubin",
+      "cubin_sha256": "f6061f5ec394541a352ea6e4a564d8a2ebd3640b637825ea0657f7e8970fb42f",
+      "vkcert": "vk_qsa_topk_merge_2048.cubin.vkcert.json",
+      "vkcert_sha256": "d147ebc8ee046fb1fb2f4cb1dbce5cb35a8e30e2f8ed906a9a2c9674b7f829a9",
+      "candidate": "vk_qsa_topk_merge_2048.candidate.json",
+      "params": [
+        "tile_vals",
+        "merged_vals",
+        "ranked",
+        "rows"
+      ],
+      "grid": [
+        "rows",
+        "1",
+        "1"
+      ],
+      "block": [
+        1024,
+        1,
+        1
+      ],
+      "regs": 40,
+      "spills": 0
+    },
+    {
+      "op_name": "qsa_topk_merge_4096",
+      "variant": "hierarchical",
+      "symbol": "vk_qsa_topk_merge_4096",
+      "cubin": "vk_qsa_topk_merge_4096.cubin",
+      "cubin_sha256": "c9727beb48a42c5c5a99c103a036e334046da26b1aece0c9fb3dc9465a558e16",
+      "vkcert": "vk_qsa_topk_merge_4096.cubin.vkcert.json",
+      "vkcert_sha256": "5c1c34b94dbd04b118b74b4c3429be33d31afad10e55b23487d3482b46dbfdc9",
+      "candidate": "vk_qsa_topk_merge_4096.candidate.json",
+      "params": [
+        "tile_vals",
+        "merged_vals",
+        "ranked",
+        "rows"
+      ],
+      "grid": [
+        "rows",
+        "1",
+        "1"
+      ],
+      "block": [
+        1024,
+        1,
+        1
+      ],
+      "regs": 40,
+      "spills": 0
+    },
+    {
+      "op_name": "qsa_topk_tile_4096",
+      "variant": "hierarchical",
+      "symbol": "vk_qsa_topk_tile_4096",
+      "cubin": "vk_qsa_topk_tile_4096.cubin",
+      "cubin_sha256": "4c769783134b6044659c521b6d30d4524527b45f1d5888083aa957b189832dd6",
+      "vkcert": "vk_qsa_topk_tile_4096.cubin.vkcert.json",
+      "vkcert_sha256": "8057a2eb1240b03213890b666604e3b05d0e041386c0ce339a899cb429ea0ee0",
+      "candidate": "vk_qsa_topk_tile_4096.candidate.json",
+      "params": [
+        "scores",
+        "tile_bases",
+        "tile_vals",
+        "tile_ids",
+        "tokens",
+        "tiles"
+      ],
+      "grid": [
+        "tiles",
+        "tokens",
+        "1"
+      ],
+      "block": [
+        1024,
+        1,
+        1
+      ],
+      "regs": 40,
+      "spills": 0
+    }
+  ]
+}

@@ -41,6 +41,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>
 const DOMAINS: [&str; 5] = ["contract", "memory", "sync", "functional", "numerics"];
 const GROUPED: &str = "grouped_moe_manifest.json";
 const QSA_VEC_SMEM: &str = "qsa_vec_smem_manifest.json";
+const LONGCTX: &str = "longctx_topk_manifest.json";
 const PREVIOUS: &str = "wave2c_manifest.json";
 const UNIFIED: &str = "wave2d_manifest.json";
 
@@ -326,6 +327,7 @@ fn kernels() -> Vec<Kernel> {
     kernels.extend(gdn_wy::kernels());
     kernels.extend(qsa::kernels());
     kernels.extend(topk::kernels());
+    kernels.extend(topk::longctx_kernels());
     kernels
 }
 
@@ -432,14 +434,18 @@ fn inventory(name: &str) -> &'static str {
         | "qsa_index_score"
         | "qsa_topk_select" => "wave2b_manifest.json",
         op if op.starts_with("qsa_topk_select_") => "wave2b_manifest.json",
+        "qsa_topk_tile_4096" => LONGCTX,
+        op if op.starts_with("qsa_topk_merge_") || op.starts_with("qsa_topk_gather_") => LONGCTX,
         op if op.starts_with("gdn_") || op.starts_with("qsa_") => "wave2a_manifest.json",
         _ => "wave1_manifest.json",
     }
 }
 
 fn included(name: &str, op: &str) -> bool {
-    if inventory(op) == GROUPED {
-        return matches!(name, GROUPED | "manifest.json");
+    match inventory(op) {
+        GROUPED => return matches!(name, GROUPED | "manifest.json"),
+        LONGCTX => return name == LONGCTX,
+        _ => (),
     }
     match name {
         QSA_VEC_SMEM => matches!(
@@ -491,6 +497,7 @@ fn main() -> Result<()> {
         }
         "candidates_manifest.json" => kernels.retain(|k| k.variant != "reference"),
         name @ (GROUPED
+        | LONGCTX
         | "wave1_manifest.json"
         | "wave2a_manifest.json"
         | "wave2b_manifest.json") => kernels.retain(|k| inventory(&k.spec.op_name) == name),
@@ -919,6 +926,17 @@ mod tests {
             assert_eq!(inventory(&k.launch.entry), "wave2b_manifest.json");
         }
         assert_inventory("wave2b_manifest.json");
+    }
+
+    #[test]
+    fn longctx_topk_manifest_binds_exact_generated_inputs_and_cubins() {
+        let kernels = topk::longctx_kernels();
+        assert_eq!(kernels.len(), 7);
+        for k in kernels {
+            assert_eq!(inventory(&k.launch.entry), LONGCTX);
+            assert!(!included("manifest.json", &k.spec.op_name));
+        }
+        assert_inventory(LONGCTX);
     }
 
     #[test]

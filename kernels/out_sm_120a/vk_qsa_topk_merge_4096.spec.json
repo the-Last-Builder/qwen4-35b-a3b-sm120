@@ -1,0 +1,68 @@
+{
+  "op_name": "qsa_topk_merge_4096",
+  "dims": {
+    "rows": {
+      "max": 131072,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "tile_vals",
+      "shape": [
+        "rows",
+        "4096"
+      ],
+      "value_range": {
+        "max": 200000000000.0,
+        "min": -1.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "merged_vals",
+      "shape": [
+        "rows",
+        "512"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "ranked",
+      "shape": [
+        "rows",
+        "512"
+      ]
+    },
+    {
+      "binds_dim": "rows",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "rows",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "axis": 1,
+      "input": "tile_vals",
+      "k": "512",
+      "largest": true,
+      "op": "top_k",
+      "out_indices": "ranked",
+      "out_values": "merged_vals"
+    }
+  ]
+}
