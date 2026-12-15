@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_qsa_attention",
-      "sha256": "f10682dfbf610b0ebc08c016a45e2554797c6e0267f5dc4a0c32edd2a8722ac2",
+      "sha256": "b1393fef3d5c2177631dc56da7031b9e695dcd8f024febdb7cbd4e87c04538af",
       "source": "vk_qsa_attention.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -107,6 +107,14 @@
               "Dim": {
                 "expr": {
                   "Param": 6
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 7
                 },
                 "dtype": "U32"
               }

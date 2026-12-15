@@ -1,34 +1,45 @@
 .version 8.7
 .target sm_120a
 .address_size 64
-.visible .entry vk_qsa_index_commit(.param .u64 sums, .param .u64 last, .param .u64 tail_rows, .param .u64 tail, .param .u32 seqs)
+.visible .entry vk_qsa_index_commit(.param .u64 sums, .param .u64 last, .param .u64 tail_rows, .param .u64 tail, .param .u32 seqs, .param .u32 seq_slots_m1, .param .u32 max_rows)
 {
-    .reg .pred %p<1>;
-    .reg .b32 %r<5>;
+    .reg .pred %p<3>;
+    .reg .b32 %r<9>;
     .reg .b64 %rd<14>;
-    .reg .f32 %f<1>;
+    .reg .f32 %f<2>;
     ld.param.u64 %rd0, [sums];
     ld.param.u64 %rd1, [last];
     ld.param.u64 %rd2, [tail_rows];
     ld.param.u64 %rd3, [tail];
     ld.param.u32 %r0, [seqs];
-    mov.u32 %r1, %ctaid.x;
-    mov.u32 %r2, %tid.x;
-    mul.wide.u32 %rd4, %r1, 4;
+    ld.param.u32 %r1, [seq_slots_m1];
+    mov.u32 %r2, 1;
+    mad.lo.u32 %r3, %r1, 126064, %r2;
+    ld.param.u32 %r4, [max_rows];
+    mov.u32 %r5, %ctaid.x;
+    mov.u32 %r6, %tid.x;
+    mul.wide.u32 %rd4, %r5, 4;
     add.u64 %rd5, %rd2, %rd4;
-    ld.global.u32 %r3, [%rd5];
-    setp.eq.u32 %p0, %r3, 0;
+    ld.global.u32 %r7, [%rd5];
+    setp.eq.u32 %p0, %r7, 0;
     @%p0 bra L_DONE;
-    mul.wide.u32 %rd6, %r1, 4;
+    mul.wide.u32 %rd6, %r5, 4;
     add.u64 %rd7, %rd1, %rd6;
-    ld.global.u32 %r4, [%rd7];
-    mul.wide.u32 %rd8, %r4, 512;
-    mad.wide.u32 %rd9, %r2, 4, %rd8;
+    ld.global.u32 %r8, [%rd7];
+    setp.ge.u32 %p1, %r7, %r3;
+    @%p1 bra L_DONE;
+    setp.lt.u32 %p2, %r8, %r4;
+    mul.wide.u32 %rd8, %r8, 512;
+    mad.wide.u32 %rd9, %r6, 4, %rd8;
     add.u64 %rd10, %rd0, %rd9;
-    mul.wide.u32 %rd11, %r3, 512;
-    mad.wide.u32 %rd12, %r2, 4, %rd11;
+    mul.wide.u32 %rd11, %r7, 512;
+    mad.wide.u32 %rd12, %r6, 4, %rd11;
     add.u64 %rd13, %rd3, %rd12;
-    ld.global.f32 %f0, [%rd10];
+    mov.f32 %f0, 0f00000000;
+    @!%p2 bra L_ENDIF_0;
+    ld.global.f32 %f1, [%rd10];
+    mov.f32 %f0, %f1;
+L_ENDIF_0:
     st.global.f32 [%rd13], %f0;
 L_DONE:
     ret;

@@ -79,9 +79,9 @@
       "variant": "paged",
       "symbol": "vk_qsa_index_score_fast",
       "cubin": "vk_qsa_index_score_fast.cubin",
-      "cubin_sha256": "ebbc0ea798cfcbbbd6ac1e1ce86b2c430ad22141853dacbf25a4ca0c0de69cd6",
+      "cubin_sha256": "f8877217343d1176f549067ef0aa5b2610983c344cd1ed4f2e7cf8dffb08f11c",
       "vkcert": "vk_qsa_index_score_fast.cubin.vkcert.json",
-      "vkcert_sha256": "7dcd12d9fad06f4bea688b8beaa35d5ae7cd25cc685924a5e82e2906ad8706fb",
+      "vkcert_sha256": "f522b4abdab30e5a4ddb93c2adbb38a3ab931f13fc51ea00e1243ba36c3d50b9",
       "candidate": "vk_qsa_index_score_fast.candidate.json",
       "params": [
         "iq",
@@ -92,7 +92,9 @@
         "ranks",
         "scores",
         "tokens",
-        "max_groups"
+        "max_groups",
+        "kv_pages_m1",
+        "seq_slots"
       ],
       "grid": [
         "cdiv(max_groups, 8)",

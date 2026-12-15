@@ -1,8 +1,16 @@
 {
   "op_name": "gdn_wy_state_update",
   "dims": {
+    "chunk_cap": {
+      "max": 768,
+      "min": 1
+    },
+    "seq_slots": {
+      "max": 256,
+      "min": 2
+    },
     "seqs": {
-      "max": 32,
+      "max": 256,
       "min": 1
     }
   },
@@ -13,7 +21,7 @@
       "kind": "buffer",
       "name": "k_scaled",
       "shape": [
-        "96",
+        "chunk_cap",
         "32",
         "64",
         "128"
@@ -29,7 +37,7 @@
       "kind": "buffer",
       "name": "chunk_decay",
       "shape": [
-        "96",
+        "chunk_cap",
         "32"
       ],
       "value_range": {
@@ -62,7 +70,7 @@
         "seqs"
       ],
       "value_range": {
-        "max": 95.0,
+        "max": 767.0,
         "min": 0.0
       }
     },
@@ -79,7 +87,7 @@
         "seqs"
       ],
       "value_range": {
-        "max": 31.0,
+        "max": 255.0,
         "min": 0.0
       }
     },
@@ -103,7 +111,7 @@
       "name": "matrix",
       "null_slot_protected": true,
       "shape": [
-        "32",
+        "seq_slots",
         "32",
         "16384"
       ],
@@ -117,6 +125,20 @@
       "dtype": "u32",
       "kind": "scalar",
       "name": "seqs",
+      "positive": true
+    },
+    {
+      "binds_dim": "seq_slots",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "seq_slots",
+      "positive": true
+    },
+    {
+      "binds_dim": "chunk_cap",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "chunk_cap",
       "positive": true
     }
   ],
@@ -150,7 +172,6 @@
       "out": "valid",
       "shape": [
         "seqs",
-        "1",
         "1",
         "1"
       ]
@@ -2273,17 +2294,97 @@
         "delta"
       ],
       "op": "pointwise",
-      "out": "sum"
+      "out": "result"
     },
     {
-      "input": "sum",
+      "axis": 1,
+      "end": "1",
+      "input": "k_scaled",
+      "op": "slice",
+      "out": "sum_flat_head",
+      "start": "0"
+    },
+    {
+      "axis": 2,
+      "end": "1",
+      "input": "sum_flat_head",
+      "op": "slice",
+      "out": "sum_flat_row",
+      "start": "0"
+    },
+    {
+      "axis": 3,
+      "end": "1",
+      "input": "sum_flat_row",
+      "op": "slice",
+      "out": "sum_flat_col",
+      "start": "0"
+    },
+    {
+      "input": "sum_flat_col",
+      "op": "transpose",
+      "out": "sum_flat_axis",
+      "perm": [
+        1,
+        0,
+        2,
+        3
+      ]
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "sum_flat_axis"
+      ],
+      "op": "pointwise",
+      "out": "sum_flat_zeros"
+    },
+    {
+      "input": "result",
       "op": "reshape",
-      "out": "sum_flat",
+      "out": "sum_flat_value",
       "shape": [
         "seqs",
+        "1",
         "32",
         "16384"
       ]
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sum_flat_value",
+        "sum_flat_zeros"
+      ],
+      "op": "pointwise",
+      "out": "sum_flat_broadcast"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "sum_flat_value"
+      ],
+      "op": "pointwise",
+      "out": "sum_flat_padding"
+    },
+    {
+      "axis": 1,
+      "inputs": [
+        "sum_flat_broadcast",
+        "sum_flat_padding"
+      ],
+      "op": "concat",
+      "out": "sum_flat_table"
+    },
+    {
+      "axis": 1,
+      "batch_dims": 1,
+      "indices": "chunk_ids",
+      "op": "gather",
+      "out": "sum_flat",
+      "table": "sum_flat_table"
     },
     {
       "base": "matrix",

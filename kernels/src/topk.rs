@@ -11,32 +11,22 @@ pub fn kernels() -> Vec<Kernel> {
     kernels
 }
 
-// Row MAX_BATCH_TOKENS is a virtual zero row, not an allocation or a readable address.
+// Row max_rows is a virtual zero row, not an allocation or a readable address.
 fn gather_tail() -> Kernel {
     let (mut s, mut k) = OpSpec::new("gather_tail_masked");
-    let x = s.bf16(&mut k, "x", &[&MAX_BATCH_TOKENS.to_string(), "2048"], "in");
-    let indices = s.ids(&mut k, "tail_indices", &["seqs"], MAX_BATCH_TOKENS + 1);
+    let x = s.bf16(&mut k, "x", &["max_rows", "2048"], "in");
+    let indices = s.ids(&mut k, "tail_indices", &["seqs"], MAX_TOKENS + 1);
     let tail = s.bf16(&mut k, "tail", &["seqs", "2048"], "out");
-    s.dim(&mut k, "seqs", 1, MAX_BATCH_TOKENS);
+    s.dim(&mut k, "seqs", 1, MAX_TOKENS);
+    let max_rows = s.dim(&mut k, "max_rows", 1, MAX_TOKENS);
     let seq = k.ctaid_x();
     let tid = k.tid_x();
     let index = id_at(&mut k, indices, seq);
-    let valid = k.setp_lt_u32_imm(index, MAX_BATCH_TOKENS);
-    let values = std::array::from_fn(|_| k.const_f32(0.));
-    k.if_then(valid, |k| {
-        let src = k.global_addr_2d(x, index, 4096, tid, 16);
-        for (dst, v) in values.into_iter().zip(load8(k, src, 0)) {
-            k.assign_f32(dst, v);
-        }
-    });
+    let values = guarded_load8(&mut k, x, index, max_rows, 4096, tid);
     let dst = k.global_addr_2d(tail, seq, 4096, tid, 16);
     store8(&mut k, dst, 0, values);
-    s.math = vec![
-        slice("first", "x", 0, 0, 1),
-        constant("zero", "scale", "first", 0.),
-        json!({"op":"concat","out":"padded","inputs":["x","zero"],"axis":0}),
-        gather("tail", "padded", "tail_indices"),
-    ];
+    s.math.extend(padded_table("padded", "x"));
+    s.math.push(gather("tail", "padded", "tail_indices"));
     s.finish(k, "indexed", ["seqs", "1", "1"], 256)
 }
 
@@ -317,9 +307,14 @@ pub(super) fn score(fast: bool) -> Kernel {
     });
     let iq = s.bf16(&mut k, "iq", &["tokens", "1", "4", "128"], "in");
     let positions = s.ids(&mut k, "positions", &["tokens", "1"], 4 * MAX_GROUPS);
-    let seqs = s.ids(&mut k, "token_seq_indices", &["tokens"], SLOT_COUNT);
-    let rows = s.ids(&mut k, "i_rows", &["32", "max_groups"], INDEX_ROWS);
-    let plane = s.bf16(&mut k, "plane", &[&INDEX_ROWS.to_string(), "128"], "in");
+    let seqs = s.ids(&mut k, "token_seq_indices", &["tokens"], MAX_SEQ_SLOTS);
+    let rows = s.ids(
+        &mut k,
+        "i_rows",
+        &["seq_slots", "max_groups"],
+        INDEX_ROWS.max(),
+    );
+    let plane = s.bf16(&mut k, "plane", &[&INDEX_ROWS.shape(), "128"], "in");
     let ranks = s.ids(&mut k, "ranks", &["max_groups"], MAX_GROUPS);
     let scores = s.buffer(
         &mut k,
@@ -331,6 +326,8 @@ pub(super) fn score(fast: bool) -> Kernel {
     );
     s.tokens(&mut k);
     let width = s.dim(&mut k, "max_groups", BUDGET, MAX_GROUPS);
+    let bound = INDEX_ROWS.bind(&mut s, &mut k);
+    let seq_slots = s.dim(&mut k, "seq_slots", 2, MAX_SEQ_SLOTS);
     let tile = k.ctaid_x();
     let t = k.ctaid_y();
     let lane = k.laneid();
@@ -362,7 +359,7 @@ pub(super) fn score(fast: bool) -> Kernel {
     let evaluate = |k: &mut KernelBuilder| {
         let seq = id_at(k, seqs, t);
         let sequence_rows = k.mad_wide_u32(seq, stride, rows);
-        let row = id_at(k, sequence_rows, g);
+        let in_table = k.setp_lt_u32(seq, seq_slots);
         let first = k.setp_lt_u32_imm(lane, 16);
         let first = if fast {
             let valid = k.setp_lt_u32(rank, n);
@@ -373,11 +370,20 @@ pub(super) fn score(fast: bool) -> Kernel {
         let dots: [_; 4] = std::array::from_fn(|_| k.const_f32(0.));
         let zero = k.const_f32(0.);
         k.if_then(first, |k| {
-            let key = k.global_addr_2d(plane, row, 256, lane, 16);
+            let xs = [(); 8].map(|_| k.const_f32(0.));
+            k.if_then(in_table, |k| {
+                let row = id_at(k, sequence_rows, g);
+                let in_plane = k.setp_lt_u32(row, bound);
+                k.if_then(in_plane, |k| {
+                    let key = k.global_addr_2d(plane, row, 256, lane, 16);
+                    for (dst, x) in xs.into_iter().zip(load8(k, key, 0)) {
+                        k.assign_f32(dst, x);
+                    }
+                });
+            });
             let query = shared
                 .is_empty()
                 .then(|| k.global_addr_2d(iq, t, 1024, lane, 16));
-            let xs = load8(k, key, 0);
             for (h, acc) in dots.into_iter().enumerate() {
                 let qs = if let Some(query) = query {
                     load8(k, query, h as i32 * 256)
@@ -427,12 +433,14 @@ pub(super) fn score(fast: bool) -> Kernel {
     k.if_then(leader, |k| k.st_global_f32(out, value));
     let mut mask = pw("scores", "where", &["valid", "scaled"]);
     mask["const_f64"] = json!(-1.);
-    s.math = vec![
+    s.math.extend(padded_table("padded_plane", "plane"));
+    s.math.extend([gather("table", "padded_plane", "i_rows")]);
+    s.math.extend(padded_table("padded_table", "table"));
+    s.math.extend([
         constant("length", "add", "positions", 1.),
         constant("n", "floor_div", "length", 4.),
         pw("valid", "cmp_lt", &["ranks", "n"]),
-        gather("table", "plane", "i_rows"),
-        gather("keys", "table", "token_seq_indices"),
+        gather("keys", "padded_table", "token_seq_indices"),
         reshape("key", "keys", &["tokens", "max_groups", "1", "128"]),
         pw("product", "mul", &["iq", "key"]),
         reshape(
@@ -441,7 +449,7 @@ pub(super) fn score(fast: bool) -> Kernel {
             &["tokens", "max_groups", "4", "16", "8"],
         ),
         slice("sum0", "vectors", 4, 0, 1),
-    ];
+    ]);
     for d in 1..8 {
         let lane = format!("element{d}");
         s.math.push(slice(&lane, "vectors", 4, d, d + 1));
@@ -847,14 +855,14 @@ mod tests {
         let k = gather_tail();
         let x = &k.spec.params[0];
         let indices = &k.spec.params[1];
-        assert_eq!(x["shape"], json!(["4096", "2048"]));
-        assert_eq!(indices["value_range"]["max"], f64::from(MAX_BATCH_TOKENS));
+        assert_eq!(x["shape"], json!(["max_rows", "2048"]));
+        assert_eq!(indices["value_range"]["max"], f64::from(MAX_TOKENS));
         assert!(
             k.spec
                 .math
-                .contains(&constant("zero", "scale", "first", 0.))
+                .contains(&constant("padded_zero", "scale", "padded_first", 0.))
         );
-        assert_eq!(k.spec.math[2]["inputs"], json!(["x", "zero"]));
+        assert_eq!(k.spec.math[2]["inputs"], json!(["x", "padded_zero"]));
         assert_eq!(k.spec.math[3], gather("tail", "padded", "tail_indices"));
     }
 
@@ -1008,7 +1016,9 @@ mod tests {
         assert_eq!(producer.ptx.matches("ld.global.v4.b32").count(), 5);
         assert_eq!(producer.ptx.matches("fma.rn.f32").count(), 32);
         assert_eq!(producer.ptx.matches("shfl.sync.bfly.b32").count(), 20);
-        assert_eq!(producer.spec.dims, consumer.spec.dims);
+        for (name, dim) in &consumer.spec.dims {
+            assert_eq!(producer.spec.dims[name], *dim);
+        }
         let out = producer
             .spec
             .params

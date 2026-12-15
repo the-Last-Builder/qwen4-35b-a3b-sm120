@@ -2,7 +2,9 @@ use crate::{common::*, gdn};
 use serde_json::{Value, json};
 
 const C: u32 = 64;
-const CHUNKS: u32 = MAX_BATCH_TOKENS / C + SLOT_COUNT;
+const COMPACT_SLOTS: u32 = 32;
+const CHUNKS: u32 = MAX_BATCH_TOKENS / C + COMPACT_SLOTS;
+const MAX_CHUNKS: u32 = MAX_TOKENS / C + MAX_SEQ_SLOTS;
 const HALVES: [u32; 6] = [1, 2, 4, 8, 16, 32];
 const FUSED_HALF: u32 = 8;
 
@@ -249,7 +251,7 @@ fn prefix() -> Kernel {
         &mut k,
         "g",
         "f32",
-        &[&(MAX_BATCH_TOKENS + 1).to_string(), "32"],
+        &["max_rows", "32"],
         "in",
         Some((-2e12, 0.)),
     );
@@ -257,23 +259,19 @@ fn prefix() -> Kernel {
         &mut k,
         "beta",
         "f32",
-        &[&(MAX_BATCH_TOKENS + 1).to_string(), "32"],
+        &["max_rows", "32"],
         "in",
         Some((0., 1.)),
     );
-    let rows = s.ids(
-        &mut k,
-        "chunk_rows",
-        &["chunks", "64"],
-        MAX_BATCH_TOKENS + 1,
-    );
+    let rows = s.ids(&mut k, "chunk_rows", &["chunks", "64"], MAX_TOKENS + 1);
     let tril = s.buffer(&mut k, "tril", "f32", &["64", "64"], "in", Some((0., 1.)));
     let logs = output(&mut s, &mut k, "prefix", &GATES);
     let b = output(&mut s, &mut k, "beta_chunk", &GATES);
-    let sentinel = s.ids(&mut k, "sentinel", &["1"], MAX_BATCH_TOKENS + 1);
+    let sentinel = s.ids(&mut k, "sentinel", &["1"], MAX_TOKENS + 1);
     let offset = k.const_u32(0);
     let tokens = id_at(&mut k, sentinel, offset);
-    s.dim(&mut k, "chunks", 1, CHUNKS);
+    s.dim(&mut k, "chunks", 1, MAX_CHUNKS);
+    let max_rows = s.dim(&mut k, "max_rows", 1, MAX_TOKENS);
     let c = k.ctaid_x();
     let t = k.ctaid_y();
     let h = k.tid_x();
@@ -282,7 +280,12 @@ fn prefix() -> Kernel {
     let zero = k.const_f32(0.);
     let valid = k.setp_lt_u32(row, tokens);
     let p = k.global_addr_2d(beta, row, 128, h, 4);
-    let x = k.ld_global_f32(p);
+    let x = k.const_f32(0.);
+    let read = k.setp_lt_u32(row, max_rows);
+    k.if_then(read, |k| {
+        let value = k.ld_global_f32(p);
+        k.assign_f32(x, value);
+    });
     let bv = k.selp_f32(x, zero, valid);
     let sum = k.const_f32(0.);
     let start = k.const_u32(0);
@@ -292,7 +295,12 @@ fn prefix() -> Kernel {
         let row = id_at(k, rows, i);
         let valid = k.setp_lt_u32(row, tokens);
         let p = k.global_addr_2d(g, row, 128, h, 4);
-        let x = k.ld_global_f32(p);
+        let x = k.const_f32(0.);
+        let read = k.setp_lt_u32(row, max_rows);
+        k.if_then(read, |k| {
+            let value = k.ld_global_f32(p);
+            k.assign_f32(x, value);
+        });
         let gv = k.selp_f32(x, zero, valid);
         let i = k.mad_lo_u32_imm(t, 64, r);
         let mask = load_f32(k, tril, i);
@@ -302,17 +310,19 @@ fn prefix() -> Kernel {
     let ix = k.mad_lo_u32_imm(bh, 64, t);
     store_f32(&mut k, logs, ix, sum);
     store_f32(&mut k, b, ix, bv);
-    s.math = vec![
+    s.math.extend(padded_table("g_padded", "g"));
+    s.math.extend(padded_table("beta_padded", "beta"));
+    s.math.extend([
         pw("valid", "cmp_lt", &["chunk_rows", "sentinel"]),
         reshape("mask", "valid", &["chunks", "64", "1"]),
-        gather("gs", "g", "chunk_rows"),
-        gather("bs", "beta", "chunk_rows"),
+        gather("gs", "g_padded", "chunk_rows"),
+        gather("bs", "beta_padded", "chunk_rows"),
         masked("padded", "mask", "gs"),
         masked("coeff", "mask", "bs"),
         contract("sums", "tril", "padded"),
         json!({"op":"transpose","input":"sums","out":"prefix","perm":[0,2,1]}),
         json!({"op":"transpose","input":"coeff","out":"beta_chunk","perm":[0,2,1]}),
-    ];
+    ]);
     s.finish(k, "prefill", ["chunks", "64", "1"], 32)
 }
 
@@ -871,7 +881,7 @@ pub(super) fn vnew_out() -> Kernel {
     let q = input(&mut s, &mut k, "q_scaled", &vectors, 1.01);
     let a = input(&mut s, &mut k, "a_qk", &gram, 2.);
     let chunks = s.ids(&mut k, "chunk_ids", &["seqs"], CHUNKS);
-    let slots = s.destinations(&mut k, "slot_ids", &["seqs"], SLOT_COUNT, true);
+    let slots = s.destinations(&mut k, "slot_ids", &["seqs"], COMPACT_SLOTS, true);
     let reset = s.ids(&mut k, "reset_mask", &["seqs"], 2);
     let matrix = input(
         &mut s,
@@ -1031,16 +1041,16 @@ pub(super) fn vnew_out() -> Kernel {
 // The state is flat per head so the scatter has a direct (CTA, thread) inverse.
 fn update_state(
     k: &mut KernelBuilder,
-    [x, y, v, state]: [Reg64; 4],
+    [x, y, v, entry]: [Reg64; 4],
     bh: Reg32,
     sh: Reg32,
     clear: Reg32,
     strip: Reg32,
+    result: Tile,
 ) {
     let tid = k.tid_x();
     let row = k.shr_u32_imm(tid, 5);
     let col = k.and_b32_imm(tid, 31);
-    let entry = k.global_addr_2d(state, strip, 16384, tid, 16);
     let prior = zero_tile(k);
     let carry = k.setp_eq_u32_imm(clear, 0);
     k.if_then(carry, |k| {
@@ -1093,10 +1103,14 @@ fn update_state(
         }
         k.bar_sync();
     });
-    for (a, b) in acc.into_iter().flatten().zip(prior.into_iter().flatten()) {
-        k.add_f32_into(a, b, a);
+    for ((a, b), dst) in acc
+        .into_iter()
+        .flatten()
+        .zip(prior.into_iter().flatten())
+        .zip(result.into_iter().flatten())
+    {
+        k.add_f32_into(dst, b, a);
     }
-    store_tile(k, entry, 4096, acc);
 }
 
 enum StateStage {
@@ -1110,12 +1124,12 @@ enum StateStage {
 fn state_step(stage: StateStage) -> Kernel {
     let update = matches!(stage, StateStage::Update);
     let vnew = matches!(stage, StateStage::VNew);
-    let capacity = CHUNKS.to_string();
-    let vectors = [capacity.as_str(), "32", "64", "128"];
-    let state = ["32", "32", "128", "128"];
+    let capacity = "chunk_cap";
+    let vectors = [capacity, "32", "64", "128"];
+    let state = ["seq_slots", "32", "128", "128"];
     let step = ["seqs", "32", "64", "128"];
-    let gram = [capacity.as_str(), "32", "64", "64"];
-    let decay = [capacity.as_str(), "32"];
+    let gram = [capacity, "32", "64", "64"];
+    let decay = [capacity, "32"];
     let (op, name, aux, shape) = match stage {
         StateStage::VNew => ("vnew", "w", "u", &vectors[..]),
         StateStage::Output => ("out", "q_scaled", "a_qk", &gram[..]),
@@ -1131,11 +1145,17 @@ fn state_step(stage: StateStage) -> Kernel {
     );
     let y = input(&mut s, &mut k, aux, shape, if vnew { 1e8 } else { 2. });
     let v = (!vnew).then(|| input(&mut s, &mut k, "v_new", &step, 1e10));
-    let chunks = s.ids(&mut k, "chunk_ids", &["seqs"], CHUNKS);
-    let slots = s.destinations(&mut k, "slot_ids", &["seqs"], SLOT_COUNT, true);
+    let chunks = s.ids(&mut k, "chunk_ids", &["seqs"], MAX_CHUNKS);
+    let slots = s.destinations(&mut k, "slot_ids", &["seqs"], MAX_SEQ_SLOTS, true);
     let reset = s.ids(&mut k, "reset_mask", &["seqs"], 2);
     let matrix = if update {
-        s.state(&mut k, "matrix", "f32", &["32", "32", "16384"], 65536.)
+        s.state(
+            &mut k,
+            "matrix",
+            "f32",
+            &["seq_slots", "32", "16384"],
+            65536.,
+        )
     } else {
         input(&mut s, &mut k, "matrix", &state, 65536.)
     };
@@ -1147,7 +1167,9 @@ fn state_step(stage: StateStage) -> Kernel {
             &["seqs", "32", "8192"],
         )
     });
-    s.dim(&mut k, "seqs", 1, 32);
+    s.dim(&mut k, "seqs", 1, MAX_SEQ_SLOTS);
+    let seq_slots = s.dim(&mut k, "seq_slots", 2, MAX_SEQ_SLOTS);
+    let chunk_cap = s.dim(&mut k, "chunk_cap", 1, MAX_CHUNKS);
     let seq = k.ctaid_x();
     let h = k.ctaid_y();
     let z = k.ctaid_z();
@@ -1157,54 +1179,67 @@ fn state_step(stage: StateStage) -> Kernel {
     let bh = k.mad_lo_u32_imm(cid, 32, h);
     let sh = k.mad_lo_u32_imm(seq, 32, h);
     let active = k.setp_ne_u32_imm(slot, 0);
+    let in_state = k.setp_lt_u32(slot, seq_slots);
+    let in_chunk = k.setp_lt_u32(cid, chunk_cap);
     if let (true, Some(v)) = (update, v) {
-        k.if_then(active, |k| {
+        let write = k.and_pred(active, in_state);
+        k.if_then(write, |k| {
             let state = k.global_addr_2d(matrix, slot, 2097152, h, 65536);
-            update_state(k, [x, y, v, state], bh, sh, clear, z);
+            let tid = k.tid_x();
+            let entry = k.global_addr_2d(state, z, 16384, tid, 16);
+            let result = zero_tile(k);
+            k.if_then(in_chunk, |k| {
+                update_state(k, [x, y, v, entry], bh, sh, clear, z, result);
+            });
+            store_tile(k, entry, 4096, result);
         });
     } else if let Some(out) = out {
         let tile = Projection::new(&mut k);
         let col = k.mad_lo_u32_imm(z, 16, tile.col);
         let result = zero_tile(&mut k);
         k.if_then(active, |k| {
-            let matrix = k.global_addr_2d(matrix, slot, 2097152, h, 65536);
-            let carry = k.setp_eq_u32_imm(clear, 0);
-            let prior = zero_tile(k);
-            let x = k.global_addr_1d(x, bh, 32768);
-            k.if_then(carry, |k| {
-                let m = k.global_addr_1d(matrix, z, 256);
-                tile.contract(k, x, m, 128, prior);
-            });
-            if let Some(v) = v {
-                let a = k.global_addr_1d(y, bh, 16384);
-                let vp = k.global_addr_2d(v, sh, 32768, z, 256);
-                let acc = zero_tile(k);
-                tile.contract(k, a, vp, 64, acc);
-                for ((dst, p), d) in result
-                    .into_iter()
-                    .flatten()
-                    .zip(prior.into_iter().flatten())
-                    .zip(acc.into_iter().flatten())
-                {
-                    k.add_f32_into(dst, p, d);
-                }
-            } else {
-                let row = k.mad_lo_u32_imm(bh, 64, tile.row);
-                let ptr = k.global_addr_2d(y, row, 512, col, 16);
-                for (i, (dst, p)) in result.into_iter().zip(prior).enumerate() {
-                    let u = k.ld_global_v4_f32(ptr, i as i32 * 16 * 512);
-                    for ((d, v), m) in dst.into_iter().zip(u).zip(p) {
-                        let val = k.sub_f32(v, m);
-                        k.assign_f32(d, val);
+            k.if_then(in_chunk, |k| {
+                k.if_then(in_state, |k| {
+                    let matrix = k.global_addr_2d(matrix, slot, 2097152, h, 65536);
+                    let carry = k.setp_eq_u32_imm(clear, 0);
+                    let prior = zero_tile(k);
+                    let x = k.global_addr_1d(x, bh, 32768);
+                    k.if_then(carry, |k| {
+                        let m = k.global_addr_1d(matrix, z, 256);
+                        tile.contract(k, x, m, 128, prior);
+                    });
+                    if let Some(v) = v {
+                        let a = k.global_addr_1d(y, bh, 16384);
+                        let vp = k.global_addr_2d(v, sh, 32768, z, 256);
+                        let acc = zero_tile(k);
+                        tile.contract(k, a, vp, 64, acc);
+                        for ((dst, p), d) in result
+                            .into_iter()
+                            .flatten()
+                            .zip(prior.into_iter().flatten())
+                            .zip(acc.into_iter().flatten())
+                        {
+                            k.add_f32_into(dst, p, d);
+                        }
+                    } else {
+                        let row = k.mad_lo_u32_imm(bh, 64, tile.row);
+                        let ptr = k.global_addr_2d(y, row, 512, col, 16);
+                        for (i, (dst, p)) in result.into_iter().zip(prior).enumerate() {
+                            let u = k.ld_global_v4_f32(ptr, i as i32 * 16 * 512);
+                            for ((d, v), m) in dst.into_iter().zip(u).zip(p) {
+                                let val = k.sub_f32(v, m);
+                                k.assign_f32(d, val);
+                            }
+                        }
                     }
-                }
-            }
+                });
+            });
         });
         let row = k.mad_lo_u32_imm(sh, 64, tile.row);
         let dst = k.global_addr_2d(out, row, 512, col, 16);
         store_tile(&mut k, dst, 16 * 512, result);
     }
-    s.math = vec![
+    s.math.extend([
         gather("x", name, "chunk_ids"),
         gather("y", aux, "chunk_ids"),
         gather(
@@ -1212,10 +1247,10 @@ fn state_step(stage: StateStage) -> Kernel {
             "matrix",
             "slot_ids",
         ),
-        reshape("valid", "slot_ids", &["seqs", "1", "1", "1"]),
+        reshape("valid", "slot_ids", &["seqs", "1", "1"]),
         reshape("reset", "reset_mask", &["seqs", "1", "1", "1"]),
         constant("carry", "cmp_eq", "reset", 0.),
-    ];
+    ]);
     if update {
         s.math.extend([
             reshape("prev", "prev_flat", &["seqs", "32", "128", "128"]),
@@ -1232,24 +1267,39 @@ fn state_step(stage: StateStage) -> Kernel {
     }
     s.math.push(masked("prior", "carry", "old"));
     if vnew {
-        s.math.extend([
-            pw("err", "sub", &["y", "prior"]),
-            masked("value", "valid", "err"),
-            reshape("v_new", "value", &["seqs", "32", "8192"]),
-        ]);
+        s.math.push(pw("result", "sub", &["y", "prior"]));
     } else {
-        s.math.push(pw("sum", "add", &["prior", "delta"]));
-        if update {
-            s.math.extend([
-                reshape("sum_flat", "sum", &["seqs", "32", "16384"]),
-                scatter("matrix", "slot_ids", "sum_flat", true),
-            ]);
-        } else {
-            s.math.extend([
-                masked("o_valid", "valid", "sum"),
-                reshape("o_chunk", "o_valid", &["seqs", "32", "8192"]),
-            ]);
-        }
+        s.math.push(pw("result", "add", &["prior", "delta"]));
+    }
+    if update {
+        checked_result(
+            &mut s,
+            "sum_flat",
+            "result",
+            name,
+            "chunk_ids",
+            "seqs",
+            "16384",
+        );
+        s.math.push(scatter("matrix", "slot_ids", "sum_flat", true));
+    } else {
+        checked_result(
+            &mut s, "in_state", "result", "matrix", "slot_ids", "seqs", "8192",
+        );
+        checked_result(
+            &mut s,
+            "in_chunk",
+            "in_state",
+            name,
+            "chunk_ids",
+            "seqs",
+            "8192",
+        );
+        s.math.push(masked(
+            if vnew { "v_new" } else { "o_chunk" },
+            "valid",
+            "in_chunk",
+        ));
     }
     s.finish(
         k,
@@ -1261,38 +1311,56 @@ fn state_step(stage: StateStage) -> Kernel {
 
 fn unpack() -> Kernel {
     let (mut s, mut k) = OpSpec::new("gdn_wy_unpack_out");
-    let o = input(&mut s, &mut k, "o_chunk", &["32", "32", "64", "128"], 1e12);
-    let src = s.ids(&mut k, "source_rows", &["valid"], 2048);
-    let dst = s.destinations(&mut k, "rows", &["valid"], MAX_BATCH_TOKENS, false);
+    let o = input(
+        &mut s,
+        &mut k,
+        "o_chunk",
+        &["seqs", "32", "64", "128"],
+        1e12,
+    );
+    let src = s.ids(&mut k, "source_rows", &["valid"], MAX_SEQ_SLOTS * C);
+    let dst = s.destinations(&mut k, "rows", &["valid"], MAX_TOKENS, false);
     let packed = s.buffer(
         &mut k,
         "o",
         "f32",
-        &[&MAX_BATCH_TOKENS.to_string(), "32", "128"],
+        &["max_rows", "32", "128"],
         "in_out",
         Some((-1e12, 1e12)),
     );
-    s.dim(&mut k, "valid", 1, 2048);
+    s.dim(&mut k, "valid", 1, MAX_SEQ_SLOTS * C);
+    let seqs = s.dim(&mut k, "seqs", 1, MAX_SEQ_SLOTS);
+    let max_rows = s.dim(&mut k, "max_rows", 1, MAX_TOKENS);
     let t = k.ctaid_x();
     let h = k.ctaid_y();
     let j = k.tid_x();
     let from = id_at(&mut k, src, t);
     let to = id_at(&mut k, dst, t);
+    let skip = k.setp_ge_u32(to, max_rows);
+    k.return_if(skip);
     let seq = k.shr_u32_imm(from, 6);
     let pos = k.and_b32_imm(from, 63);
     let head = k.mad_lo_u32_imm(seq, 32, h);
     let row = k.mad_lo_u32_imm(head, 64, pos);
     let p = k.global_addr_2d(o, row, 512, j, 4);
-    let x = k.ld_global_f32(p);
+    let x = k.const_f32(0.);
+    let read = k.setp_lt_u32(seq, seqs);
+    k.if_then(read, |k| {
+        let value = k.ld_global_f32(p);
+        k.assign_f32(x, value);
+    });
     let out = k.mad_lo_u32_imm(to, 32, h);
     let p = k.global_addr_2d(packed, out, 512, j, 4);
     k.st_global_f32(p, x);
     s.math = vec![
         json!({"op":"transpose","input":"o_chunk","out":"seq_rows","perm":[0,2,1,3]}),
-        reshape("table", "seq_rows", &["2048", "32", "128"]),
-        gather("values", "table", "source_rows"),
-        scatter("o", "rows", "values", false),
+        reshape("table", "seq_rows", &["64 * seqs", "32", "128"]),
     ];
+    s.math.extend(padded_table("padded", "table"));
+    s.math.extend([
+        gather("values", "padded", "source_rows"),
+        scatter("o", "rows", "values", false),
+    ]);
     s.finish(k, "prefill", ["valid", "32", "1"], 128)
 }
 
@@ -1573,16 +1641,24 @@ mod tests {
         assert_eq!(kernel.launch.block, [512, 1, 1]);
         let vnew = super::state_step(super::StateStage::VNew).spec;
         let out = super::state_step(super::StateStage::Output).spec;
-        // The fused views must retain the same indexed capacities and access modes.
-        assert_eq!(kernel.spec.dims, vnew.dims);
-        for input in &kernel.spec.params[..4] {
-            assert_eq!(input["shape"][0], "96");
-        }
+        // The fused projection specializes the indexed workspaces of both stages.
+        assert_eq!(kernel.spec.dims["seqs"]["max"], 32);
         assert_eq!(kernel.spec.params[4]["value_range"]["max"], 95.);
-        assert_eq!(kernel.spec.params[..2], vnew.params[..2]);
-        assert_eq!(kernel.spec.params[2..4], out.params[..2]);
-        assert_eq!(kernel.spec.params[4..9], vnew.params[2..7]);
-        assert_eq!(kernel.spec.params[9..], out.params[7..]);
+        assert_eq!(kernel.spec.params[5]["value_range"]["max"], 31.);
+        for (input, reference) in kernel.spec.params[..4]
+            .iter()
+            .zip(vnew.params[..2].iter().chain(&out.params[..2]))
+        {
+            let mut specialized = reference.clone();
+            specialized["shape"][0] = "96".into();
+            assert_eq!(*input, specialized);
+        }
+        let mut matrix = vnew.params[5].clone();
+        matrix["shape"][0] = "32".into();
+        assert_eq!(kernel.spec.params[7], matrix);
+        assert_eq!(kernel.spec.params[6], vnew.params[4]);
+        assert_eq!(kernel.spec.params[8], vnew.params[6]);
+        assert_eq!(kernel.spec.params[9..], out.params[7..9]);
         assert_eq!(kernel.ptx.matches("ld.global.v4.f32").count(), 14);
         assert_eq!(kernel.ptx.matches("st.global.v4.f32").count(), 4);
         assert!(!kernel.ptx.contains("mma.sync"));

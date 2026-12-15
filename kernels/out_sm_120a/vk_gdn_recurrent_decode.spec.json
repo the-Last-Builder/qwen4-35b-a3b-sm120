@@ -1,6 +1,10 @@
 {
   "op_name": "gdn_recurrent_decode",
   "dims": {
+    "seq_slots": {
+      "max": 256,
+      "min": 2
+    },
     "tokens": {
       "max": 32768,
       "min": 1
@@ -78,7 +82,7 @@
         "tokens"
       ],
       "value_range": {
-        "max": 31.0,
+        "max": 255.0,
         "min": 0.0
       }
     },
@@ -102,7 +106,7 @@
       "name": "matrix",
       "null_slot_protected": true,
       "shape": [
-        "32",
+        "seq_slots",
         "32",
         "128",
         "128"
@@ -128,6 +132,13 @@
       "dtype": "u32",
       "kind": "scalar",
       "name": "tokens",
+      "positive": true
+    },
+    {
+      "binds_dim": "seq_slots",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "seq_slots",
       "positive": true
     }
   ],
@@ -354,15 +365,6 @@
       "out": "next"
     },
     {
-      "base": "matrix",
-      "indices": "slot_ids",
-      "mode": "write",
-      "null_index": 0,
-      "op": "scatter",
-      "out": "matrix",
-      "values": "next"
-    },
-    {
       "func": "mul",
       "inputs": [
         "query",
@@ -380,6 +382,96 @@
       "out": "readout"
     },
     {
+      "axis": 1,
+      "end": "1",
+      "input": "matrix",
+      "op": "slice",
+      "out": "checked_row_head",
+      "start": "0"
+    },
+    {
+      "axis": 2,
+      "end": "1",
+      "input": "checked_row_head",
+      "op": "slice",
+      "out": "checked_row_row",
+      "start": "0"
+    },
+    {
+      "axis": 3,
+      "end": "1",
+      "input": "checked_row_row",
+      "op": "slice",
+      "out": "checked_row_col",
+      "start": "0"
+    },
+    {
+      "input": "checked_row_col",
+      "op": "transpose",
+      "out": "checked_row_axis",
+      "perm": [
+        1,
+        0,
+        2,
+        3
+      ]
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "checked_row_axis"
+      ],
+      "op": "pointwise",
+      "out": "checked_row_zeros"
+    },
+    {
+      "input": "readout",
+      "op": "reshape",
+      "out": "checked_row_value",
+      "shape": [
+        "tokens",
+        "1",
+        "32",
+        "128"
+      ]
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "checked_row_value",
+        "checked_row_zeros"
+      ],
+      "op": "pointwise",
+      "out": "checked_row_broadcast"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "checked_row_value"
+      ],
+      "op": "pointwise",
+      "out": "checked_row_padding"
+    },
+    {
+      "axis": 1,
+      "inputs": [
+        "checked_row_broadcast",
+        "checked_row_padding"
+      ],
+      "op": "concat",
+      "out": "checked_row_table"
+    },
+    {
+      "axis": 1,
+      "batch_dims": 1,
+      "indices": "slot_ids",
+      "op": "gather",
+      "out": "checked_row",
+      "table": "checked_row_table"
+    },
+    {
       "input": "slot_ids",
       "op": "reshape",
       "out": "valid",
@@ -394,10 +486,19 @@
       "func": "where",
       "inputs": [
         "valid",
-        "readout"
+        "checked_row"
       ],
       "op": "pointwise",
       "out": "o"
+    },
+    {
+      "base": "matrix",
+      "indices": "slot_ids",
+      "mode": "write",
+      "null_index": 0,
+      "op": "scatter",
+      "out": "matrix",
+      "values": "next"
     }
   ]
 }

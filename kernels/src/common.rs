@@ -10,10 +10,58 @@ pub const MAX_TOKENS: u32 = 32768;
 // Only fixed indexed views require the serving batch cap. Independent dynamic
 // launches (including grouped activation quantization) can have more rows.
 pub const MAX_BATCH_TOKENS: u32 = 4096;
-pub const CONV_ROWS: u32 = 8192;
 pub const SLOT_STRIDE_BYTES: u32 = 64_544_768;
-pub const SLOT_COUNT: u32 = 32;
 pub const EPSILON: f32 = 1e-6;
+
+pub const MAX_SEQ_SLOTS: u32 = 256;
+pub const MAX_KV_PAGES: u32 = 262_144;
+
+// The base pointer already includes the layer offset. Count only this
+// plane in the last frame, not another whole slot or page.
+#[derive(Clone, Copy)]
+pub struct StridedRows {
+    dim: &'static str,
+    min: u32,
+    max: u32,
+    stride: u32,
+    tail: u32,
+}
+
+impl StridedRows {
+    pub const fn per_seq(bytes: u32, tail: u32) -> Self {
+        Self {
+            dim: "seq_slots_m1",
+            min: 1,
+            max: MAX_SEQ_SLOTS - 1,
+            stride: SLOT_STRIDE_BYTES / bytes,
+            tail,
+        }
+    }
+
+    pub const fn paged(bytes: u32, tail: u32) -> Self {
+        Self {
+            dim: "kv_pages_m1",
+            min: 0,
+            max: MAX_KV_PAGES - 1,
+            stride: 675_840 / bytes,
+            tail,
+        }
+    }
+
+    pub fn shape(self) -> String {
+        format!("{} * {} + {}", self.stride, self.dim, self.tail)
+    }
+
+    pub const fn max(self) -> u32 {
+        self.stride * self.max + self.tail
+    }
+
+    pub fn bind(self, s: &mut OpSpec, k: &mut KernelBuilder) -> Reg32 {
+        let frames = s.dim(k, self.dim, self.min, self.max);
+        let tail = k.const_u32(self.tail);
+        k.mad_lo_u32_imm(frames, self.stride, tail)
+    }
+}
 
 #[derive(Serialize)]
 pub struct OpSpec {
@@ -404,4 +452,72 @@ pub fn masked(out: &str, valid: &str, input: &str) -> Value {
     let mut node = pw(out, "where", &[valid, input]);
     node["const_f64"] = json!(0.0);
     node
+}
+
+// An extra, virtual zero row describes the guarded load without extending
+// the physical buffer. Valid callers keep all real indices below capacity.
+pub fn padded_table(name: &str, table: &str) -> [Value; 3] {
+    let first = format!("{name}_first");
+    let zero = format!("{name}_zero");
+    [
+        slice(&first, table, 0, 0, 1),
+        constant(&zero, "scale", &first, 0.),
+        json!({"op":"concat","out":name,"inputs":[table,zero],"axis":0}),
+    ]
+}
+
+pub fn guarded_load8(
+    k: &mut KernelBuilder,
+    base: Reg64,
+    row: Reg32,
+    bound: Reg32,
+    stride: u32,
+    vector: Reg32,
+) -> [RegF32; 8] {
+    let valid = k.setp_lt_u32(row, bound);
+    let values = [(); 8].map(|_| k.const_f32(0.));
+    k.if_then(valid, |k| {
+        let src = k.global_addr_2d(base, row, stride, vector, 16);
+        for (dst, x) in values.into_iter().zip(load8(k, src, 0)) {
+            k.assign_f32(dst, x);
+        }
+    });
+    values
+}
+
+// Mask a whole CTA result when an indirect row is outside a symbolic
+// table. The broadcast and its single zero suffix are mathematical views,
+// not kernel buffers. Selecting the lane's row preserves the inner product
+// as one expression (a guard per term would change the reduction proof).
+pub fn checked_result(
+    s: &mut OpSpec,
+    out: &str,
+    result: &str,
+    table: &str,
+    indices: &str,
+    batch: &str,
+    width: &str,
+) {
+    let name = |suffix: &str| format!("{out}_{suffix}");
+    let head = name("head");
+    let row = name("row");
+    let col = name("col");
+    let axis = name("axis");
+    let zeros = name("zeros");
+    let value = name("value");
+    let broadcast = name("broadcast");
+    let padding = name("padding");
+    let checked = name("table");
+    s.math.extend([
+        slice(&head, table, 1, 0, 1),
+        slice(&row, &head, 2, 0, 1),
+        slice(&col, &row, 3, 0, 1),
+        json!({"op":"transpose", "input":col, "out":axis, "perm":[1,0,2,3]}),
+        constant(&zeros, "scale", &axis, 0.),
+        reshape(&value, result, &[batch, "1", "32", width]),
+        pw(&broadcast, "add", &[&value, &zeros]),
+        constant(&padding, "scale", &value, 0.),
+        json!({"op":"concat", "out":checked, "inputs":[broadcast, padding], "axis":1}),
+        json!({"op":"gather", "out":out, "table":checked, "indices":indices, "axis":1,"batch_dims":1}),
+    ]);
 }

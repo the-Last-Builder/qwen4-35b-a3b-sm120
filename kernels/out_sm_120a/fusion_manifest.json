@@ -96,9 +96,9 @@
       "variant": "decode",
       "symbol": "vk_gdn_conv_decode_direct",
       "cubin": "vk_gdn_conv_decode_direct.cubin",
-      "cubin_sha256": "973a10b05cc3027f5a4c623c1397fdfea74eab70c8f27170448cc3e2d76b86a6",
+      "cubin_sha256": "784704fca8ce8773b2cbcbdef687cfbc81afca118c6b4993fa1ef66d3ec752a7",
       "vkcert": "vk_gdn_conv_decode_direct.cubin.vkcert.json",
-      "vkcert_sha256": "c10c5a62ae8c7ca6a39ebec21de9ae36083bdc73a21c79a2e4a98297d8a2ae8f",
+      "vkcert_sha256": "46d4dd144b8192ac7d4fbf0284f7407969dc934a637d4bfc27006fb8bd7247d6",
       "candidate": "vk_gdn_conv_decode_direct.candidate.json",
       "params": [
         "raw",
@@ -107,7 +107,8 @@
         "positions",
         "history",
         "conv",
-        "tokens"
+        "tokens",
+        "seq_slots_m1"
       ],
       "grid": [
         "tokens",
@@ -127,9 +128,9 @@
       "variant": "decode",
       "symbol": "vk_gdn_recurrent_decode_direct",
       "cubin": "vk_gdn_recurrent_decode_direct.cubin",
-      "cubin_sha256": "72bc16164dd26020c46d9df02ee05187779a5cdec42bb65c9112e65e34295a16",
+      "cubin_sha256": "332b3983d70f80ba4a7c9c2af7b771cc40bab9456c06f84121443750ffdccd6e",
       "vkcert": "vk_gdn_recurrent_decode_direct.cubin.vkcert.json",
-      "vkcert_sha256": "fdb6c9095cd760bce6bb7ad5bd0abfc9a6ac3abbf1259ab7f5c0a09b5c9c6675",
+      "vkcert_sha256": "b99cfd4d9914f3b713986d624a63b553215b9861edab9a429a34f339a18db145",
       "candidate": "vk_gdn_recurrent_decode_direct.candidate.json",
       "params": [
         "qk",
@@ -140,7 +141,8 @@
         "positions",
         "matrix",
         "o",
-        "tokens"
+        "tokens",
+        "seq_slots_m1"
       ],
       "grid": [
         "32",
@@ -152,7 +154,7 @@
         1,
         1
       ],
-      "regs": 40,
+      "regs": 28,
       "spills": 0
     },
     {

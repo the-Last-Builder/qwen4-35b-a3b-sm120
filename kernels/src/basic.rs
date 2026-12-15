@@ -213,7 +213,7 @@ pub fn add_gated() -> Kernel {
 
 fn gather_tail() -> Kernel {
     let (mut s, mut k) = OpSpec::new("gather_tail_rows");
-    let x = s.bf16(&mut k, "x", &["32768", "2048"], "in");
+    let x = s.bf16(&mut k, "x", &["max_rows", "2048"], "in");
     let indices = s.buffer(
         &mut k,
         "tail_indices",
@@ -224,15 +224,16 @@ fn gather_tail() -> Kernel {
     );
     let tail = s.bf16(&mut k, "tail", &["seqs", "2048"], "out");
     s.dim(&mut k, "seqs", 1, MAX_TOKENS);
+    let max_rows = s.dim(&mut k, "max_rows", 1, MAX_TOKENS);
     let seq = k.ctaid_x();
     let tid = k.tid_x();
     let p = k.global_addr_1d(indices, seq, 4);
     let index = k.ld_global_u32(p);
-    let src = k.global_addr_2d(x, index, 4096, tid, 16);
+    let values = guarded_load8(&mut k, x, index, max_rows, 4096, tid);
     let dst = k.global_addr_2d(tail, seq, 4096, tid, 16);
-    let values = k.ld_global_v4_b32(src, 0);
-    k.st_global_v4_b32(dst, 0, values);
-    s.math = vec![json!({"op":"gather","out":"tail","table":"x","indices":"tail_indices"})];
+    store8(&mut k, dst, 0, values);
+    s.math.extend(padded_table("padded", "x"));
+    s.math.push(gather("tail", "padded", "tail_indices"));
     s.finish(k, "indexed", ["seqs", "1", "1"], 256)
 }
 

@@ -1,42 +1,52 @@
 .version 8.7
 .target sm_120a
 .address_size 64
-.visible .entry vk_qsa_kv_scatter(.param .u64 k, .param .u64 v, .param .u64 rows, .param .u64 kv, .param .u32 tokens)
+.visible .entry vk_qsa_kv_scatter(.param .u64 k, .param .u64 v, .param .u64 rows, .param .u64 kv, .param .u32 tokens, .param .u32 kv_pages_m1)
 {
-    .reg .b32 %r<17>;
+    .reg .pred %p<2>;
+    .reg .b32 %r<20>;
     .reg .b64 %rd<20>;
     ld.param.u64 %rd0, [k];
     ld.param.u64 %rd1, [v];
     ld.param.u64 %rd2, [rows];
     ld.param.u64 %rd3, [kv];
     ld.param.u32 %r0, [tokens];
-    mov.u32 %r1, %ctaid.x;
-    mov.u32 %r2, %tid.x;
-    mov.u32 %r3, 0;
-    mad.lo.u32 %r4, %r1, 2, %r3;
-    mul.wide.u32 %rd4, %r4, 4;
+    ld.param.u32 %r1, [kv_pages_m1];
+    mov.u32 %r2, 64;
+    mad.lo.u32 %r3, %r1, 660, %r2;
+    mov.u32 %r4, %ctaid.x;
+    mov.u32 %r5, %tid.x;
+    mov.u32 %r6, 0;
+    mad.lo.u32 %r7, %r4, 2, %r6;
+    mul.wide.u32 %rd4, %r7, 4;
     add.u64 %rd5, %rd2, %rd4;
-    ld.global.u32 %r5, [%rd5];
-    mul.wide.u32 %rd6, %r1, 1024;
-    mad.wide.u32 %rd7, %r2, 16, %rd6;
+    ld.global.u32 %r8, [%rd5];
+    setp.lt.u32 %p0, %r8, %r3;
+    @!%p0 bra L_ENDIF_0;
+    mul.wide.u32 %rd6, %r4, 1024;
+    mad.wide.u32 %rd7, %r5, 16, %rd6;
     add.u64 %rd8, %rd0, %rd7;
-    mul.wide.u32 %rd9, %r5, 1024;
-    mad.wide.u32 %rd10, %r2, 16, %rd9;
+    mul.wide.u32 %rd9, %r8, 1024;
+    mad.wide.u32 %rd10, %r5, 16, %rd9;
     add.u64 %rd11, %rd3, %rd10;
-    ld.global.v4.b32 {%r6, %r7, %r8, %r9}, [%rd8];
-    st.global.v4.b32 [%rd11], {%r6, %r7, %r8, %r9};
-    mov.u32 %r10, 1;
-    mad.lo.u32 %r11, %r1, 2, %r10;
-    mul.wide.u32 %rd12, %r11, 4;
+    ld.global.v4.b32 {%r9, %r10, %r11, %r12}, [%rd8];
+    st.global.v4.b32 [%rd11], {%r9, %r10, %r11, %r12};
+L_ENDIF_0:
+    mov.u32 %r13, 1;
+    mad.lo.u32 %r14, %r4, 2, %r13;
+    mul.wide.u32 %rd12, %r14, 4;
     add.u64 %rd13, %rd2, %rd12;
-    ld.global.u32 %r12, [%rd13];
-    mul.wide.u32 %rd14, %r1, 1024;
-    mad.wide.u32 %rd15, %r2, 16, %rd14;
+    ld.global.u32 %r15, [%rd13];
+    setp.lt.u32 %p1, %r15, %r3;
+    @!%p1 bra L_ENDIF_1;
+    mul.wide.u32 %rd14, %r4, 1024;
+    mad.wide.u32 %rd15, %r5, 16, %rd14;
     add.u64 %rd16, %rd1, %rd15;
-    mul.wide.u32 %rd17, %r12, 1024;
-    mad.wide.u32 %rd18, %r2, 16, %rd17;
+    mul.wide.u32 %rd17, %r15, 1024;
+    mad.wide.u32 %rd18, %r5, 16, %rd17;
     add.u64 %rd19, %rd3, %rd18;
-    ld.global.v4.b32 {%r13, %r14, %r15, %r16}, [%rd16];
-    st.global.v4.b32 [%rd19], {%r13, %r14, %r15, %r16};
+    ld.global.v4.b32 {%r16, %r17, %r18, %r19}, [%rd16];
+    st.global.v4.b32 [%rd19], {%r16, %r17, %r18, %r19};
+L_ENDIF_1:
     ret;
 }

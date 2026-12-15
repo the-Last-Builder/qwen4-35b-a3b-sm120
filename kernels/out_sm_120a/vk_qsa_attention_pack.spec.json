@@ -2,7 +2,7 @@
   "op_name": "qsa_attention_pack",
   "dims": {
     "tokens": {
-      "max": 32,
+      "max": 256,
       "min": 1
     }
   },
@@ -32,7 +32,7 @@
         "513"
       ],
       "value_range": {
-        "max": 8109922.0,
+        "max": 43253602.0,
         "min": 0.0
       }
     },

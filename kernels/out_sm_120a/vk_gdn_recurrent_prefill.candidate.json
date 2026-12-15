@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_recurrent_prefill",
-      "sha256": "98b5ea43014626acf7dce5f26fb307283846fd4efef916f18ea6d5a8ee24a811",
+      "sha256": "277ee3241c837dadaffacf9f34b686f11a8ed497140e8f945a8e603196b66442",
       "source": "vk_gdn_recurrent_prefill.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -137,6 +137,22 @@
               "Dim": {
                 "expr": {
                   "Param": 9
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 10
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 11
                 },
                 "dtype": "U32"
               }

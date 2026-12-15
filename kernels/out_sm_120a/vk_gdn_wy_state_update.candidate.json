@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_wy_state_update",
-      "sha256": "4e98a1329d6bd36521d67a0e608c612b89081d377a640dbf8ff3f51bf741dd2a",
+      "sha256": "baadb387d3564e7fe4677e21091e7f86e48930941c1f6b9ee24561291585d5a0",
       "source": "vk_gdn_wy_state_update.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -117,6 +117,22 @@
               "Dim": {
                 "expr": {
                   "Param": 7
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 8
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 9
                 },
                 "dtype": "U32"
               }

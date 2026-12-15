@@ -4,6 +4,14 @@
     "chunks": {
       "max": 196608,
       "min": 1
+    },
+    "row_cap": {
+      "max": 65536,
+      "min": 1
+    },
+    "seq_slots_m1": {
+      "max": 255,
+      "min": 1
     }
   },
   "params": [
@@ -13,7 +21,7 @@
       "kind": "buffer",
       "name": "rows",
       "shape": [
-        "16384",
+        "2 * row_cap",
         "4096"
       ],
       "value_range": {
@@ -30,7 +38,7 @@
         "chunks"
       ],
       "value_range": {
-        "max": 16383.0,
+        "max": 131071.0,
         "min": 0.0
       }
     },
@@ -47,7 +55,7 @@
         "chunks"
       ],
       "value_range": {
-        "max": 244266.0,
+        "max": 2009162.0,
         "min": 0.0
       }
     },
@@ -58,7 +66,7 @@
       "name": "history",
       "null_slot_protected": true,
       "shape": [
-        "244267",
+        "7879 * seq_slots_m1 + 18",
         "4096"
       ],
       "value_range": {
@@ -72,6 +80,20 @@
       "kind": "scalar",
       "name": "chunks",
       "positive": true
+    },
+    {
+      "binds_dim": "seq_slots_m1",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "seq_slots_m1",
+      "positive": true
+    },
+    {
+      "binds_dim": "row_cap",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "row_cap",
+      "positive": true
     }
   ],
   "numerics": {
@@ -81,10 +103,36 @@
   },
   "math": [
     {
+      "axis": 0,
+      "end": "1",
+      "input": "rows",
+      "op": "slice",
+      "out": "padded_first",
+      "start": "0"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "padded_first"
+      ],
+      "op": "pointwise",
+      "out": "padded_zero"
+    },
+    {
+      "axis": 0,
+      "inputs": [
+        "rows",
+        "padded_zero"
+      ],
+      "op": "concat",
+      "out": "padded"
+    },
+    {
       "indices": "tail",
       "op": "gather",
       "out": "last",
-      "table": "rows"
+      "table": "padded"
     },
     {
       "base": "history",

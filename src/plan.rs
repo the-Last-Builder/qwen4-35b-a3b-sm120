@@ -1,7 +1,10 @@
 //! Checked sequence-major packing and the row codes consumed by the certified stages.
 use crate::{
     Qwen4Config,
-    config::{CONTEXT, HIDDEN, MAX_BATCH_TOKENS, RuntimeOptions, VOCAB},
+    config::{
+        CONTEXT, HIDDEN, MAX_BATCH_SEQS, MAX_BATCH_TOKENS, MAX_KV_PAGES, MAX_SEQ_SLOTS,
+        RuntimeOptions, VOCAB,
+    },
     ple::SlotHistory,
     state::{KV, SEQUENCE, TOKENS_PER_PAGE},
 };
@@ -19,6 +22,10 @@ pub const QSA_SPLITS: u64 = 16;
 pub const QSA_SPLIT_GROUPS: u64 = 513u64.div_ceil(QSA_SPLITS);
 const TOKENS: &str = "tokens";
 const SEQS: &str = "seqs";
+const KV_POOL_PAGES_M1: &str = "kv_pool_pages_m1";
+const PER_SEQ_SLOTS: &str = "per_seq_slots";
+const PER_SEQ_SLOTS_M1: &str = "per_seq_slots_m1";
+const GDN_DIRECT_DESTS: &str = "gdn_direct_dests";
 const GROUPS: &str = "groups";
 const MAX_GROUPS: &str = "max_groups";
 const GROUP_STRIDE: &str = "group_stride";
@@ -39,11 +46,12 @@ const LOGITS: &str = "logits";
 const SAMPLED: &str = "sampled_tokens";
 const GROUP_CAPACITY: usize = CONTEXT / 4;
 const CHUNK_STRIDE: u32 = 7879;
+const ROW_STRIDE: u32 = CHUNK_STRIDE * (8192 / 512);
 const ZERO_ROW: u32 = MAX_BATCH_TOKENS as u32;
 const CHUNKS: &str = "gdn_chunks";
 const DEPTHS: &str = "gdn_num_chunks";
 pub const CHUNK: usize = 64;
-pub const DEPTH_SLOTS: usize = 32;
+pub const DEPTH_SLOTS: usize = MAX_BATCH_SEQS + 1;
 pub const DEPTH_ROWS: usize = DEPTH_SLOTS * CHUNK;
 
 pub struct WyInputs {
@@ -130,6 +138,9 @@ impl ConvInputs {
 pub struct Batch {
     pub tokens: VarId,
     pub seqs: VarId,
+    pub kv_pool_pages_m1: VarId,
+    pub per_seq_slots: VarId,
+    pub per_seq_slots_m1: VarId,
     pub groups: VarId,
     pub max_groups: VarId,
     pub completed_groups: VarId,
@@ -148,11 +159,11 @@ pub struct Batch {
     pub active: BufId,
     pub matrix_sources: BufId,
     pub matrix_destinations: BufId,
+    pub gdn_direct_dests: BufId,
     pub rope_angles: BufId,
     pub ik_rope_angles: BufId,
     pub kv_rows: BufId,
     pub tail_rows: BufId,
-    pub zero_row: BufId,
     pub index_rows: BufId,
     pub index_sources: BufId,
     pub last: BufId,
@@ -179,6 +190,9 @@ impl Batch {
         let limit = options.max_batch_tokens as u64;
         let tokens = b.var(TOKENS, limit);
         let seqs = b.var(SEQS, options.max_batch_seqs as u64);
+        // The builder offers minima of zero or one. Configuration and the
+        // native OpSpecs require at least two slots, including slot zero.
+        let per_seq_slots = b.var(PER_SEQ_SLOTS, u64::from(MAX_SEQ_SLOTS));
         let groups = b.var(GROUPS, limit);
         let completed_groups = b.var_from_zero(COMPLETED, limit);
         let capacity = score_capacity(options.max_model_len);
@@ -191,6 +205,9 @@ impl Batch {
         Self {
             tokens,
             seqs,
+            kv_pool_pages_m1: b.var_from_zero(KV_POOL_PAGES_M1, u64::from(MAX_KV_PAGES - 1)),
+            per_seq_slots,
+            per_seq_slots_m1: b.var(PER_SEQ_SLOTS_M1, u64::from(MAX_SEQ_SLOTS - 1)),
             groups,
             max_groups,
             completed_groups,
@@ -209,19 +226,20 @@ impl Batch {
             active: b.input("active", F32, [tokens]),
             matrix_sources: b.input("matrix_sources", U32, [(seqs + 1) * 256]),
             matrix_destinations: b.input("matrix_destinations", U32, [(seqs + 1) * 256]),
+            // Decode has exactly one token per sequence, unlike packed prefill.
+            gdn_direct_dests: b.input(GDN_DIRECT_DESTS, U32, [s.clone(), 32.into(), 128.into()]),
             rope_angles: b.input("in_rope_angles", F32, [t.clone(), 32.into()]),
             ik_rope_angles: b.input("in_ik_rope_angles", F32, [g.clone(), 32.into()]),
             kv_rows: b.input("kv_rows", U32, [t, 2.into()]),
             tail_rows: b.input("tail_rows", U32, [seqs]),
-            zero_row: b.input("zero_row", U32, [1u64]),
             index_rows: b.input("index_rows", U32, [g, 4.into()]),
             index_sources: b.input("index_sources", U32, [groups]),
             last: b.input("index_last", U32, [seqs]),
             completed: b.input("completed", U32, [groups]),
             ik_rows: b.input("ik_rows", U32, [groups]),
-            i_rows: b.input("i_rows", U32, [DimExpr::Const(32), max_groups.into()]),
+            i_rows: b.input("i_rows", U32, [per_seq_slots, max_groups]),
             ranks: b.input("ranks", U32, [max_groups]),
-            group_rows: b.input("group_rows", U32, [DimExpr::Const(32), stride.into()]),
+            group_rows: b.input("group_rows", U32, [per_seq_slots, stride]),
             counts: b.input("counts", U32, [tokens]),
             tails: b.input("tails", U32, [tokens]),
             kv_lens: b.input("kv_lens", U32, [tokens]),
@@ -276,11 +294,11 @@ pub fn bindings() -> ServingBindings {
         "active",
         "matrix_sources",
         "matrix_destinations",
+        GDN_DIRECT_DESTS,
         "in_rope_angles",
         "in_ik_rope_angles",
         "kv_rows",
         "tail_rows",
-        "zero_row",
         "index_rows",
         "index_sources",
         "index_last",
@@ -335,6 +353,7 @@ fn segments<'a>(batch: &'a StepBatch, options: RuntimeOptions) -> Option<Vec<Seg
     {
         return None;
     }
+    let page_bound = options.page_bound();
     let mut result = Vec::with_capacity(s);
     let mut start = 0;
     let mut active = BTreeSet::new();
@@ -375,7 +394,7 @@ fn segments<'a>(batch: &'a StepBatch, options: RuntimeOptions) -> Option<Vec<Seg
         };
         let mut pad_offset = 0;
         for (j, &page) in row[..used].iter().enumerate() {
-            if page >= options.kv_pool_pages {
+            if page >= page_bound {
                 return None;
             }
             if slot == 0 {
@@ -471,27 +490,50 @@ fn convolution(
     out.set_u32_slice(format!("{prefix}_taps"), &taps);
 }
 
+// Direct decode indexes 512-byte FP32 rows, not the 8 KiB transfer chunks.
+// Emit one contiguous head at a time into the recycled upload buffer.
+fn direct_destinations(out: &mut StepInputs, segments: &[Segment<'_>]) {
+    out.set_u32_slice(GDN_DIRECT_DESTS, &[]);
+    let bytes = out.buffers.entry(GDN_DIRECT_DESTS.into()).or_default();
+    bytes.reserve(segments.len() * 32 * 128 * 4);
+    for seg in segments {
+        if seg.slot == 0 {
+            bytes.resize(bytes.len() + 32 * 128 * 4, 0);
+            continue;
+        }
+        for h in 0..32 {
+            let base = ROW_STRIDE * seg.slot + 128 * h;
+            let rows = std::array::from_fn::<_, 128, _>(|i| (base + i as u32).to_le_bytes());
+            bytes.extend_from_slice(rows.as_flattened());
+        }
+    }
+}
+
 fn recurrent(out: &mut StepInputs, segments: &[Segment<'_>], t: u32, decode: bool) {
-    let mut destinations = vec![0; (segments.len() + 1) * 256];
     let mut active = Vec::with_capacity(t as usize);
-    for (i, seg) in segments.iter().enumerate() {
+    for seg in segments {
         active.extend(std::iter::repeat_n(
             f32::from(seg.slot != 0),
             seg.len as usize,
         ));
-        if seg.slot != 0 {
-            let start = (i + 1) * 256;
-            for (c, dst) in destinations[start..start + 256].iter_mut().enumerate() {
-                *dst = seg.slot * CHUNK_STRIDE + c as u32;
-            }
-        }
     }
-    if !decode {
-        let mut sources = destinations.clone();
+    out.set_f32_slice("active", &active);
+    if decode {
+        direct_destinations(out, segments);
+    } else {
+        let mut destinations = vec![0; (segments.len() + 1) * 256];
+        let mut sources = vec![0; destinations.len()];
         let mut indices = Vec::with_capacity(segments.len());
-        for (seg, row) in segments.iter().zip(sources[256..].as_chunks_mut::<256>().0) {
-            if seg.base == 0 {
-                row.fill(0);
+        for (i, seg) in segments.iter().enumerate() {
+            if seg.slot != 0 {
+                let start = (i + 1) * 256;
+                let row = &mut destinations[start..start + 256];
+                for (c, dst) in row.iter_mut().enumerate() {
+                    *dst = seg.slot * CHUNK_STRIDE + c as u32;
+                }
+                if seg.base != 0 {
+                    sources[start..start + 256].copy_from_slice(row);
+                }
             }
             indices.push(if seg.len == 0 {
                 ZERO_ROW
@@ -501,9 +543,8 @@ fn recurrent(out: &mut StepInputs, segments: &[Segment<'_>], t: u32, decode: boo
         }
         out.set_u32_slice("tail_indices", &indices);
         out.set_u32_slice("matrix_sources", &sources);
+        out.set_u32_slice("matrix_destinations", &destinations);
     }
-    out.set_u32_slice("matrix_destinations", &destinations);
-    out.set_f32_slice("active", &active);
     convolution(out, segments, t, "ple", 3, false);
     convolution(out, segments, t, "gdn", 1, decode);
 }
@@ -637,12 +678,13 @@ fn group_table(
     out: &mut StepInputs,
     name: &str,
     segments: &[Segment<'_>],
+    slots: u32,
     stride: usize,
     scale: u32,
 ) {
     out.set_u32_slice(name, &[]);
     let rows = out.buffers.entry(name.to_owned()).or_default();
-    rows.resize(32 * stride * 4, 0);
+    rows.resize(slots as usize * stride * 4, 0);
     for (s, seg) in segments.iter().enumerate() {
         if seg.len == 0 {
             continue;
@@ -660,7 +702,7 @@ fn attention(
     out: &mut StepInputs,
     segments: &[Segment<'_>],
     positions: &[u32],
-    context: usize,
+    options: RuntimeOptions,
     decode: bool,
 ) {
     // Bound captured decode shapes without changing the position-based -1 score mask.
@@ -671,10 +713,17 @@ fn attention(
         .unwrap_or(0)
         .max(512)
         .next_power_of_two()
-        .min(score_capacity(context));
+        .min(score_capacity(options.max_model_len));
     let stride = group_stride(width);
-    group_table(out, "i_rows", segments, width, 2640);
-    group_table(out, "group_rows", segments, stride, 165);
+    group_table(out, "i_rows", segments, options.per_seq_slots, width, 2640);
+    group_table(
+        out,
+        "group_rows",
+        segments,
+        options.per_seq_slots,
+        stride,
+        165,
+    );
     let tokens = positions.len();
     let seqs = segments.len();
     let mut kv_rows = Vec::with_capacity(tokens * 2);
@@ -689,7 +738,7 @@ fn attention(
     let mut tails = Vec::with_capacity(tokens);
     let mut kv_lens = Vec::with_capacity(tokens);
     for seg in segments {
-        let tail = 126064 * seg.slot;
+        let tail = ROW_STRIDE * seg.slot;
         tail_rows.push(tail);
         if seg.len == 0 {
             last.push(0);
@@ -740,7 +789,6 @@ fn attention(
     if decode {
         split_attention(out, &kv_lens);
     } else {
-        out.set_u32_slice("zero_row", &[ZERO_ROW]);
         out.set_u32_slice("index_rows", &index_rows);
         out.set_u32_slice("index_sources", &sources);
         out.set_u32_slice("index_last", &last);
@@ -788,6 +836,12 @@ pub fn plan_step(
     let decode = batch.query_lens.iter().all(|&q| q == 1);
     out.set_var(TOKENS, batch.tokens.len() as u64);
     out.set_var(SEQS, segments.len() as u64);
+    out.set_var(KV_POOL_PAGES_M1, u64::from(config.runtime.page_bound() - 1));
+    out.set_var(PER_SEQ_SLOTS, u64::from(config.runtime.per_seq_slots));
+    out.set_var(
+        PER_SEQ_SLOTS_M1,
+        u64::from(config.runtime.per_seq_slots - 1),
+    );
     out.set_u32_slice(PAGES, &batch.page_tables[KV]);
     out.set_u32_slice(SLOTS, slots);
     out.set_u32_slice(IDS, &batch.tokens);
@@ -813,13 +867,115 @@ pub fn plan_step(
             PREFILL
         }
     };
-    attention(
-        out,
-        &segments,
-        &batch.positions,
-        config.runtime.max_model_len,
-        decode,
-    );
+    attention(out, &segments, &batch.positions, config.runtime, decode);
     *current = next;
     StepDispatch::program(program)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_step_binds_auto_and_explicit_physical_capacities() {
+        let history = Mutex::default();
+        let mut out = StepInputs::default();
+        for (pages, slots) in [
+            (0, 32),
+            (1, 2),
+            (16_384, 16),
+            (36_864, 32),
+            (49_152, 64),
+            (262_144, 256),
+        ] {
+            let config = Qwen4Config::weightless(RuntimeOptions {
+                kv_pool_pages: pages,
+                per_seq_slots: slots,
+                max_batch_seqs: 1,
+                max_model_len: 32,
+                ..Default::default()
+            });
+            config.validate().unwrap();
+            let last = if pages == 0 { 262_143 } else { pages - 1 };
+            let mut batch = StepBatch {
+                tokens: vec![42],
+                positions: vec![0],
+                token_seq_indices: vec![0],
+                seq_lens: vec![1],
+                query_lens: vec![1],
+                page_tables: BTreeMap::from([(KV.into(), vec![last])]),
+                slot_ids: BTreeMap::from([(SEQUENCE.into(), vec![slots - 1])]),
+                ..Default::default()
+            };
+            for (len, program) in [(1, DECODE), (2, PREFILL), (16, PREFILL_GROUPED)] {
+                batch.tokens.resize(len, 42);
+                batch.positions = (0..len as u32).collect();
+                batch.token_seq_indices.resize(len, 0);
+                batch.seq_lens[0] = len as u32;
+                batch.query_lens[0] = len as u32;
+                assert_eq!(
+                    plan_step(&config, &history, &batch, &mut out).program_name,
+                    program
+                );
+                assert_eq!(out.vars["kv_pool_pages_m1"], u64::from(last));
+                assert_eq!(out.vars["per_seq_slots"], u64::from(slots));
+                assert_eq!(out.vars["per_seq_slots_m1"], u64::from(slots - 1));
+                assert_eq!(out.buffers["i_rows"].len(), slots as usize * 512 * 4);
+                assert_eq!(out.buffers["group_rows"].len(), slots as usize * 512 * 4);
+                assert_eq!(&out.buffers["kv_rows"][..4], &(660 * last).to_le_bytes());
+                assert_eq!(
+                    out.buffers.contains_key("gdn_direct_dests"),
+                    program == DECODE
+                );
+                assert_eq!(
+                    out.buffers.contains_key("matrix_destinations"),
+                    program != DECODE
+                );
+            }
+            batch.page_tables.get_mut(KV).unwrap()[0] = last + 1;
+            assert_eq!(
+                plan_step(&config, &history, &batch, &mut out).program_name,
+                "invalid_batch"
+            );
+            assert!(out.vars.is_empty() && out.buffers.is_empty());
+        }
+    }
+
+    #[test]
+    fn direct_destinations_are_512_byte_matrix_rows_with_no_reserved_prefix() {
+        let slots = [255, 0, 1, 93, 0];
+        let segments: Vec<_> = slots
+            .iter()
+            .map(|&slot| Segment {
+                start: 0,
+                base: 0,
+                len: 1,
+                slot,
+                pages: &[],
+                pad_offset: 0,
+            })
+            .collect();
+        let mut out = StepInputs::default();
+        direct_destinations(&mut out, &segments);
+        let bytes = &out.buffers["gdn_direct_dests"];
+        assert_eq!(bytes.len(), slots.len() * 32 * 128 * 4);
+        for (t, &slot) in slots.iter().enumerate() {
+            for h in 0..32 {
+                for i in 0..128 {
+                    let at = ((t * 32 + h) * 128 + i) * 4;
+                    let id = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+                    if slot == 0 {
+                        assert_eq!(id, 0);
+                    } else {
+                        let row = (128 * h + i) as u32;
+                        assert_eq!(id, 126_064 * slot + row);
+                        assert_eq!(
+                            512 * u64::from(id),
+                            64_544_768 * u64::from(slot) + 512 * u64::from(row)
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

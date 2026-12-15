@@ -4,6 +4,10 @@
     "chunks": {
       "max": 196608,
       "min": 1
+    },
+    "seq_slots_m1": {
+      "max": 255,
+      "min": 1
     }
   },
   "params": [
@@ -13,7 +17,7 @@
       "kind": "buffer",
       "name": "history",
       "shape": [
-        "244255",
+        "7879 * seq_slots_m1 + 6",
         "4096"
       ],
       "value_range": {
@@ -30,7 +34,7 @@
         "chunks"
       ],
       "value_range": {
-        "max": 244254.0,
+        "max": 2009150.0,
         "min": 0.0
       }
     },
@@ -50,6 +54,13 @@
       "kind": "scalar",
       "name": "chunks",
       "positive": true
+    },
+    {
+      "binds_dim": "seq_slots_m1",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "seq_slots_m1",
+      "positive": true
     }
   ],
   "numerics": {
@@ -59,10 +70,36 @@
   },
   "math": [
     {
+      "axis": 0,
+      "end": "1",
+      "input": "history",
+      "op": "slice",
+      "out": "padded_first",
+      "start": "0"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "padded_first"
+      ],
+      "op": "pointwise",
+      "out": "padded_zero"
+    },
+    {
+      "axis": 0,
+      "inputs": [
+        "history",
+        "padded_zero"
+      ],
+      "op": "concat",
+      "out": "padded"
+    },
+    {
       "indices": "sources",
       "op": "gather",
       "out": "prev",
-      "table": "history"
+      "table": "padded"
     },
     {
       "input": "sources",

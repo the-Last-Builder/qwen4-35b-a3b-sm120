@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_qsa_index_commit",
-      "sha256": "082772b0f0a2ec9e719c8d8b209d0b88ece940a862f0ef77edc925ead168c034",
+      "sha256": "4ce642f3f7b76fce1e2a2a0994005f8d3358d997a9ae108385ed9ca4495fa8d8",
       "source": "vk_qsa_index_commit.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -87,6 +87,22 @@
               "Dim": {
                 "expr": {
                   "Param": 4
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 5
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 6
                 },
                 "dtype": "U32"
               }

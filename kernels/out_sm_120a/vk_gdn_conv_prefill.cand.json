@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_conv_prefill",
-      "sha256": "24fe5af1d3400fc5bac31a6beffcae6ac168eb26bac5c9da8abbd59b859fa3ca",
+      "sha256": "9b05da35639d84ec5b0ef06de02c58a8002b65accf396be43d546d95b48487ed",
       "source": "vk_gdn_conv_prefill.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -87,6 +87,14 @@
               "Dim": {
                 "expr": {
                   "Param": 4
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 5
                 },
                 "dtype": "U32"
               }

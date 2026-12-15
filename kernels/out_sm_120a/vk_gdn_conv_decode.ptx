@@ -1,7 +1,7 @@
 .version 8.7
 .target sm_120a
 .address_size 64
-.visible .entry vk_gdn_conv_decode(.param .u64 raw, .param .u64 weight, .param .u64 slot_ids, .param .u64 positions, .param .u64 history, .param .u64 conv, .param .u32 tokens, .param .u32 slots)
+.visible .entry vk_gdn_conv_decode(.param .u64 raw, .param .u64 weight, .param .u64 slot_ids, .param .u64 positions, .param .u64 history, .param .u64 conv, .param .u32 tokens, .param .u32 seq_slots)
 {
     .reg .pred %p<5>;
     .reg .b16 %h<11>;
@@ -15,7 +15,7 @@
     ld.param.u64 %rd4, [history];
     ld.param.u64 %rd5, [conv];
     ld.param.u32 %r0, [tokens];
-    ld.param.u32 %r1, [slots];
+    ld.param.u32 %r1, [seq_slots];
     mov.u32 %r2, %ctaid.x;
     mov.u32 %r3, %ctaid.y;
     mov.u32 %r4, %tid.x;

@@ -1,8 +1,8 @@
 {
   "op_name": "gdn_conv_decode",
   "dims": {
-    "slots": {
-      "max": 32768,
+    "seq_slots": {
+      "max": 256,
       "min": 2
     },
     "tokens": {
@@ -52,7 +52,7 @@
         "tokens"
       ],
       "value_range": {
-        "max": 32767.0,
+        "max": 255.0,
         "min": 0.0
       }
     },
@@ -76,7 +76,7 @@
       "name": "history",
       "null_slot_protected": true,
       "shape": [
-        "slots",
+        "seq_slots",
         "3",
         "8192"
       ],
@@ -103,10 +103,10 @@
       "positive": true
     },
     {
-      "binds_dim": "slots",
+      "binds_dim": "seq_slots",
       "dtype": "u32",
       "kind": "scalar",
-      "name": "slots",
+      "name": "seq_slots",
       "positive": true
     }
   ],

@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_recurrent_decode",
-      "sha256": "3fb5d37bd572ba87529875287dad11c6ebc2203eec32a99f5dc1a6029ac8dcfe",
+      "sha256": "cd6ced8d3dc50dd63b5ce13f6d9964e1d80f8c0dbd62bebb55fa63cf9994a6ba",
       "source": "vk_gdn_recurrent_decode.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -127,6 +127,14 @@
               "Dim": {
                 "expr": {
                   "Param": 8
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 9
                 },
                 "dtype": "U32"
               }

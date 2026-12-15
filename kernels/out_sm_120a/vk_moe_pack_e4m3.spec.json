@@ -1,8 +1,12 @@
 {
   "op_name": "moe_pack_e4m3",
   "dims": {
+    "padded_rows": {
+      "max": 270336,
+      "min": 1
+    },
     "tokens": {
-      "max": 4096,
+      "max": 32768,
       "min": 1
     }
   },
@@ -46,7 +50,7 @@
         "8"
       ],
       "value_range": {
-        "max": 40959.0,
+        "max": 270335.0,
         "min": 0.0
       }
     },
@@ -56,7 +60,7 @@
       "kind": "buffer",
       "name": "sorted",
       "shape": [
-        "40960",
+        "padded_rows",
         "2048"
       ]
     },
@@ -66,7 +70,7 @@
       "kind": "buffer",
       "name": "scales",
       "shape": [
-        "40960",
+        "padded_rows",
         "16"
       ],
       "value_range": {
@@ -79,6 +83,13 @@
       "dtype": "u32",
       "kind": "scalar",
       "name": "tokens",
+      "positive": true
+    },
+    {
+      "binds_dim": "padded_rows",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "padded_rows",
       "positive": true
     }
   ],

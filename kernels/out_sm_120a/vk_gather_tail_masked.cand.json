@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gather_tail_masked",
-      "sha256": "fb8ff7d64564e30a060aa797df4ea035a12947f48c73f4ffb1b835565f4d8bb3",
+      "sha256": "ede3b9bf275bd3b60171ff23cf2c725a073b8b9eb840ea5a8be5a2bf307822e4",
       "source": "vk_gather_tail_masked.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -77,6 +77,14 @@
               "Dim": {
                 "expr": {
                   "Param": 3
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 4
                 },
                 "dtype": "U32"
               }

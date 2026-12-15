@@ -1,6 +1,10 @@
 {
   "op_name": "qsa_attention",
   "dims": {
+    "kv_pages_m1": {
+      "max": 262143,
+      "min": 0
+    },
     "tokens": {
       "max": 32768,
       "min": 1
@@ -29,7 +33,7 @@
       "kind": "buffer",
       "name": "k",
       "shape": [
-        "8109923",
+        "165 * kv_pages_m1 + 8",
         "4",
         "2",
         "256"
@@ -45,7 +49,7 @@
       "kind": "buffer",
       "name": "v",
       "shape": [
-        "8109923",
+        "165 * kv_pages_m1 + 8",
         "4",
         "2",
         "256"
@@ -65,7 +69,7 @@
         "513"
       ],
       "value_range": {
-        "max": 8109922.0,
+        "max": 43253602.0,
         "min": 0.0
       }
     },
@@ -100,6 +104,13 @@
       "kind": "scalar",
       "name": "tokens",
       "positive": true
+    },
+    {
+      "binds_dim": "kv_pages_m1",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "kv_pages_m1",
+      "positive": false
     }
   ],
   "numerics": {

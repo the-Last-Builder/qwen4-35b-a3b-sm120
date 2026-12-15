@@ -1,10 +1,10 @@
 .version 8.7
 .target sm_120a
 .address_size 64
-.visible .entry vk_qsa_attn_score_gather_4096(.param .u64 group_rows, .param .u64 token_seq_indices, .param .u64 groups, .param .u64 ranks, .param .u64 counts, .param .u64 tails, .param .u64 selected, .param .u32 tokens)
+.visible .entry vk_qsa_attn_score_gather_4096(.param .u64 group_rows, .param .u64 token_seq_indices, .param .u64 groups, .param .u64 ranks, .param .u64 counts, .param .u64 tails, .param .u64 selected, .param .u32 tokens, .param .u32 seq_slots)
 {
-    .reg .pred %p<2>;
-    .reg .b32 %r<11>;
+    .reg .pred %p<3>;
+    .reg .b32 %r<13>;
     .reg .b64 %rd<24>;
     ld.param.u64 %rd0, [group_rows];
     ld.param.u64 %rd1, [token_seq_indices];
@@ -14,38 +14,44 @@
     ld.param.u64 %rd5, [tails];
     ld.param.u64 %rd6, [selected];
     ld.param.u32 %r0, [tokens];
-    mov.u32 %r1, %ctaid.x;
-    mov.u32 %r2, %tid.x;
-    mad.lo.u32 %r3, %r1, 512, %r2;
-    mul.wide.u32 %rd7, %r3, 4;
+    ld.param.u32 %r1, [seq_slots];
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %tid.x;
+    mad.lo.u32 %r4, %r2, 512, %r3;
+    mul.wide.u32 %rd7, %r4, 4;
     add.u64 %rd8, %rd2, %rd7;
-    ld.global.u32 %r4, [%rd8];
-    mul.wide.u32 %rd9, %r1, 4;
+    ld.global.u32 %r5, [%rd8];
+    mul.wide.u32 %rd9, %r2, 4;
     add.u64 %rd10, %rd1, %rd9;
-    ld.global.u32 %r5, [%rd10];
-    mul.wide.u32 %rd11, %r5, 16384;
-    mad.wide.u32 %rd12, %r4, 4, %rd11;
+    ld.global.u32 %r6, [%rd10];
+    mul.wide.u32 %rd11, %r6, 16384;
+    mad.wide.u32 %rd12, %r5, 4, %rd11;
     add.u64 %rd13, %rd0, %rd12;
-    ld.global.u32 %r6, [%rd13];
-    mul.wide.u32 %rd14, %r2, 4;
-    add.u64 %rd15, %rd3, %rd14;
-    ld.global.u32 %r7, [%rd15];
-    mul.wide.u32 %rd16, %r1, 4;
-    add.u64 %rd17, %rd4, %rd16;
-    ld.global.u32 %r8, [%rd17];
-    mul.wide.u32 %rd18, %r1, 4;
-    add.u64 %rd19, %rd5, %rd18;
-    ld.global.u32 %r9, [%rd19];
-    setp.eq.u32 %p0, %r7, %r8;
-    selp.u32 %r10, %r9, %r6, %p0;
-    mul.wide.u32 %rd20, %r1, 2052;
-    mad.wide.u32 %rd21, %r2, 4, %rd20;
-    add.u64 %rd22, %rd6, %rd21;
-    st.global.u32 [%rd22], %r10;
-    setp.eq.u32 %p1, %r2, 0;
-    @!%p1 bra L_ENDIF_0;
-    add.u64 %rd23, %rd22, 2048;
-    st.global.u32 [%rd23], %r9;
+    setp.lt.u32 %p0, %r6, %r1;
+    mov.u32 %r7, 0;
+    @!%p0 bra L_ENDIF_0;
+    ld.global.u32 %r8, [%rd13];
+    mov.u32 %r7, %r8;
 L_ENDIF_0:
+    mul.wide.u32 %rd14, %r3, 4;
+    add.u64 %rd15, %rd3, %rd14;
+    ld.global.u32 %r9, [%rd15];
+    mul.wide.u32 %rd16, %r2, 4;
+    add.u64 %rd17, %rd4, %rd16;
+    ld.global.u32 %r10, [%rd17];
+    mul.wide.u32 %rd18, %r2, 4;
+    add.u64 %rd19, %rd5, %rd18;
+    ld.global.u32 %r11, [%rd19];
+    setp.eq.u32 %p1, %r9, %r10;
+    selp.u32 %r12, %r11, %r7, %p1;
+    mul.wide.u32 %rd20, %r2, 2052;
+    mad.wide.u32 %rd21, %r3, 4, %rd20;
+    add.u64 %rd22, %rd6, %rd21;
+    st.global.u32 [%rd22], %r12;
+    setp.eq.u32 %p2, %r3, 0;
+    @!%p2 bra L_ENDIF_1;
+    add.u64 %rd23, %rd22, 2048;
+    st.global.u32 [%rd23], %r11;
+L_ENDIF_1:
     ret;
 }

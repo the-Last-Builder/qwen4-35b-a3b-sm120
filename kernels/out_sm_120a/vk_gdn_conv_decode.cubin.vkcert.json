@@ -4,8 +4,8 @@
   "format_version": 1,
   "launch_sha256": "3e344a8092b779862aa46de39439252c39a1114f3717a6cba5aa8f47757dc718",
   "multicast_verified": false,
-  "ptx_sha256": "c9dc047973ae59049a349887e1052be1a598c328691e1fedea2ece4fce110591",
+  "ptx_sha256": "2e76b1abc38a5e85b19cd43afb8bf974e947cdb184835275ebb69ab1871c07eb",
   "solver": "dual",
-  "spec_sha256": "75968cee48faeb896cbdf1256d1ba95ddba0f68422d72bd979a0ee1147ce1fa4",
+  "spec_sha256": "a37db579f523d2703e0e576c844e863a8305a1e58f8d149021c037bd1dd9b536",
   "target_sm": "sm_120a"
 }

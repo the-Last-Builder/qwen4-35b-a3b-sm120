@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_qsa_attention_split",
-      "sha256": "9236179eed12a28431758afe94f99ff40f0e423d4fb2fdd5560068faf0ee8191",
+      "sha256": "2e8448daad96b2018d0ee48fe7aabcf914cbb409c29b6be9d6def5dfd5e7cf14",
       "source": "vk_qsa_attention_split.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -117,6 +117,14 @@
               "Dim": {
                 "expr": {
                   "Param": 7
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 8
                 },
                 "dtype": "U32"
               }

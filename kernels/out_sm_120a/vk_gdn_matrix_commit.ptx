@@ -1,28 +1,33 @@
 .version 8.7
 .target sm_120a
 .address_size 64
-.visible .entry vk_gdn_matrix_commit(.param .u64 matrix, .param .u64 destinations, .param .u64 state, .param .u32 chunks)
+.visible .entry vk_gdn_matrix_commit(.param .u64 matrix, .param .u64 destinations, .param .u64 state, .param .u32 chunks, .param .u32 seq_slots_m1)
 {
-    .reg .pred %p<1>;
-    .reg .b32 %r<4>;
+    .reg .pred %p<2>;
+    .reg .b32 %r<7>;
     .reg .b64 %rd<11>;
     .reg .f32 %f<4>;
     ld.param.u64 %rd0, [matrix];
     ld.param.u64 %rd1, [destinations];
     ld.param.u64 %rd2, [state];
     ld.param.u32 %r0, [chunks];
-    mov.u32 %r1, %ctaid.x;
-    mov.u32 %r2, %tid.x;
-    mul.wide.u32 %rd3, %r1, 4;
+    ld.param.u32 %r1, [seq_slots_m1];
+    mov.u32 %r2, 256;
+    mad.lo.u32 %r3, %r1, 7879, %r2;
+    mov.u32 %r4, %ctaid.x;
+    mov.u32 %r5, %tid.x;
+    mul.wide.u32 %rd3, %r4, 4;
     add.u64 %rd4, %rd1, %rd3;
-    ld.global.u32 %r3, [%rd4];
-    setp.eq.u32 %p0, %r3, 0;
+    ld.global.u32 %r6, [%rd4];
+    setp.eq.u32 %p0, %r6, 0;
     @%p0 bra L_DONE;
-    mul.wide.u32 %rd5, %r1, 8192;
-    mad.wide.u32 %rd6, %r2, 16, %rd5;
+    setp.ge.u32 %p1, %r6, %r3;
+    @%p1 bra L_DONE;
+    mul.wide.u32 %rd5, %r4, 8192;
+    mad.wide.u32 %rd6, %r5, 16, %rd5;
     add.u64 %rd7, %rd0, %rd6;
-    mul.wide.u32 %rd8, %r3, 8192;
-    mad.wide.u32 %rd9, %r2, 16, %rd8;
+    mul.wide.u32 %rd8, %r6, 8192;
+    mad.wide.u32 %rd9, %r5, 16, %rd8;
     add.u64 %rd10, %rd2, %rd9;
     ld.global.v4.f32 {%f0, %f1, %f2, %f3}, [%rd7];
     st.global.v4.f32 [%rd10], {%f0, %f1, %f2, %f3};

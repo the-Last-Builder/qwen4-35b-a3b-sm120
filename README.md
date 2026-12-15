@@ -25,10 +25,10 @@ The graph declares 50 inputs, two outputs and two state arenas. Each program sta
 | Program | Dispatch | Active inputs | Calls at 2,048 / 4,096 token limits |
 |---|---|---:|---:|
 | `decode` | Every query has length one; graph capture, direct GDN and split QSA | 29 | 1,501 / 1,501 |
-| `prefill_grouped` | Otherwise, 16–4,096 tokens; eager WY and sentinel-padded grouped FP8 MMA | 47 | 5,465 / 8,345 |
-| `prefill` | Other packed or mixed queries below 16 tokens; eager WY and the same direct FP8 projections as decode | 45 | 4,985 / 7,865 |
+| `prefill_grouped` | Otherwise, 16–4,096 tokens; eager WY and sentinel-padded grouped FP8 MMA | 46 | 5,455 / 8,335 |
+| `prefill` | Other packed or mixed queries below 16 tokens; eager WY and the same direct FP8 projections as decode | 44 | 4,975 / 7,855 |
 
-`plan_step` checks token IDs, positions, sequence packing, slots and writable page ownership before computing PLE rows, convolution taps, matrix chunk codes, compressed-key group and tail indices, causal attention lengths and ranks. Invalid batches return an unbound `invalid_batch` dispatch with empty inputs. Text uses zero RoPE deltas: the CPU reduces angles in FP64, then two `vk_rope_trig_eval` launches generate per-step FP32 trig tables shared across QSA layers. PLE reuses the certified four-tap convolution with dilation-three indices instead of copying nine history rows per token.
+`plan_step` checks token IDs, positions, sequence packing, slots and writable page ownership before computing PLE rows, convolution taps, matrix transfer codes or direct 512-byte row IDs, compressed-key group and tail indices, causal attention lengths and ranks. Invalid batches return an unbound `invalid_batch` dispatch with empty inputs. Text uses zero RoPE deltas: the CPU reduces angles in FP64, then two `vk_rope_trig_eval` launches generate per-step FP32 trig tables shared across QSA layers. PLE reuses the certified four-tap convolution with dilation-three indices instead of copying nine history rows per token.
 
 Use one package instance per ordered stream of slot updates. Position zero resets real-slot PLE history. A continuation uses matching history or `seq_custom_inputs[s]["prefix_tail_tokens_u32"]` from VeriCache (two little-endian u32 IDs, oldest first; `u32::MAX` denotes the sentinel). The legacy `ple_prev_ids` override is also accepted. Planning advances history; after a failed enqueue the caller must restore it or restart at zero. CUDA Graph padding uses slot zero, isolated KV pages and sentinel PLE IDs without advancing any slot history.
 
@@ -69,19 +69,21 @@ The native compiler issues a sidecar only after all five domains pass. Its schem
 
 ## Capacity and serving
 
-The checkpoint headers account for **54.34 GiB** of text weights (19.07 GiB n-gram table, 35.27 GiB other tensors). The required 49,152 pages of 32 tokens occupy 30.94 GiB; 32 recurrent slots occupy 1.92 GiB. With workspace reuse enabled, layer-local convolution, WY, QSA and expert buffers share an arena. The CPU planner reports **2,907,229,184 bytes** at defaults and **1,829,159,936 bytes** (1.704 GiB) at 4,096 tokens, 31 sequences and 16,384 positions, down from 6,416,606,208 bytes at the latter limits. At those serving limits, weights + state + workspace total **95,464,762,626 bytes** (88.908 GiB), leaving **6.692 GiB** out of a nominal 95.6 GiB for I/O, CUDA libraries, graph capture and allocator overhead. This is a capacity estimate, not a measured GPU peak or a guarantee that all 24 graphs fit. Recheck the `verify` workspace report for other limits; the score workspace scales as `4*tokens*max_groups` bytes.
+The default `MAKOS_KV_POOL_PAGES=0` asks Makos to size paged KV from live free VRAM at GPU startup. Makos samples after allocating weights, workspace and recurrent state, leaving utilization headroom and a CUDA Graph reserve. The checkpoint headers account for **54.34 GiB** of text weights (19.07 GiB n-gram table, 35.27 GiB other tensors). Each 32-token page occupies **675,840 bytes**. Each sequence slot occupies **64,544,768 bytes**, including the reserved zero slot in the count. At 4,096 tokens, 31 sequences and 16,384 positions the CPU planner reports **1,829,155,840 bytes** (1.704 GiB) of workspace. This is not a measured GPU peak. Recheck the `verify` workspace report for other limits; the score workspace scales as `4*tokens*max_groups` bytes.
 
-QSA rounds the score stride up to a power of two between 512 and the configured group capacity. The page gather uses a certified stride of 512, 1024, 2048, 4096 or 262144. Its `group_rows` input costs 64 KiB at 2,048 positions and 512 KiB at 16,384 positions, instead of 32 MiB. A single request is limited to 1,048,576 positions and must also fit the available pool. Changing physical state capacities requires new certified views, not just an environment override. No device probe runs in package construction.
+The [current launch contract](KERNEL_ABI.md) supersedes the fixed pool sizes and row codes in earlier kernel reports. The graph accepts up to 262,144 pages and 256 physical slots without recompiling kernels. The compact WY workspace limits active batches to 31 sequences regardless of the physical slot count. No device probe runs in package construction.
+
+QSA rounds the score stride up to a power of two between 512 and the configured group capacity. The page gather uses a certified stride of 512, 1024, 2048, 4096 or 262144. With the default slot count its `group_rows` input costs 64 KiB at 2,048 positions and 512 KiB at 16,384 positions, instead of 32 MiB. A single request is limited to 1,048,576 positions and must also fit the available pool.
 
 | Environment | Default | Meaning |
 |---|---|---|
 | `MAKOS_MODEL_DIR` | `/models/Qwen4-35B-A3B-FP8` | HF checkpoint; use its `tokenizer.json` or `tokenizer-compat/` automatically. |
 | `QWEN4_PLE_ON_HOST` | `false` | `true` or `1` maps the table through pinned host memory instead of keeping it on GPU. This saves VRAM at the cost of PCIe traffic. |
-| `MAKOS_MAX_MODEL_LEN` | `1048576` | Serving context limit. Caps the page-table stride and score workspace, not the physical state arenas. |
-| `MAKOS_MAX_BATCH_TOKENS` | `2048` | Packed token limit, at most 4,096. |
-| `MAKOS_MAX_BATCH_SEQS` | `16` | Active sequence limit, at most 31 and no more than the token limit. |
-| `MAKOS_KV_POOL_PAGES` | `49152` | Fixed certified count of paged KV and compressed indexer K frames. |
-| `MAKOS_PER_SEQ_SLOTS` | `32` | Fixed certified slot count, including reserved slot zero. |
+| `MAKOS_MAX_MODEL_LEN` | `16384` | Serving context limit. Caps the page-table stride and score workspace, not the physical state arenas. |
+| `MAKOS_MAX_BATCH_TOKENS` | `4096` | Packed token limit, at most 4,096. |
+| `MAKOS_MAX_BATCH_SEQS` | `31` | At most 31, no more than the token limit and strictly less than the slot count. |
+| `MAKOS_KV_POOL_PAGES` | `0` | Automatic live sizing; set 1–262,144 to request an explicit count of KV and compressed indexer K frames. |
+| `MAKOS_PER_SEQ_SLOTS` | `32` | 2–256 physical slots, including reserved slot zero. |
 | `MAKOS_DRAM_FRAMES` | Makos default | `serve` host cache capacity. Explicit `--vericache-dram-frames` takes precedence. Size `--vericache-per-seq-dram-frames` separately for the larger recurrent frames. |
 
 In the package directory inside an **allocated** single-GPU container, after the deployment gate:

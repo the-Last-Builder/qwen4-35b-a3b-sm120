@@ -2,12 +2,13 @@
 //! All *_ids inputs other than routing data are immutable zero-based iotas.
 //! Counts and row offsets are exact integers in FP32 (at most 40960).
 use crate::common::*;
-use crate::moe_mma::{MAX_ROWS, MAX_TILES};
+use crate::moe_mma::MAX_TILES;
 use serde_json::json;
 
 const MAX_CHUNKS: u32 = MAX_BATCH_TOKENS / 16;
 const MAX_SLOTS: u32 = MAX_BATCH_TOKENS * 8;
 const PAD_EXPERT: u32 = 256;
+const MAX_PADDED_ROWS: u32 = MAX_TOKENS * 8 + 256 * 32;
 
 pub fn kernels() -> Vec<Kernel> {
     vec![
@@ -443,12 +444,18 @@ fn pack() -> Kernel {
         "in",
         Some((0., 147.)),
     );
-    let ids = s.destinations(&mut k, "destinations", &["tokens", "8"], MAX_ROWS, false);
+    let ids = s.destinations(
+        &mut k,
+        "destinations",
+        &["tokens", "8"],
+        MAX_PADDED_ROWS,
+        false,
+    );
     let sorted = s.buffer(
         &mut k,
         "sorted",
         "e4m3",
-        &[&MAX_ROWS.to_string(), "2048"],
+        &["padded_rows", "2048"],
         "in_out",
         None,
     );
@@ -456,16 +463,19 @@ fn pack() -> Kernel {
         &mut k,
         "scales",
         "f32",
-        &[&MAX_ROWS.to_string(), "16"],
+        &["padded_rows", "16"],
         "in_out",
         Some((0., 147.)),
     );
-    s.dim(&mut k, "tokens", 1, MAX_BATCH_TOKENS);
+    s.tokens(&mut k);
+    let padded_rows = s.dim(&mut k, "padded_rows", 1, MAX_PADDED_ROWS);
     let t = k.ctaid_x();
     let rank = k.ctaid_y();
     let tid = k.tid_x();
     let slot = k.mad_lo_u32_imm(t, 8, rank);
     let dst = id_at(&mut k, ids, slot);
+    let skip = k.setp_ge_u32(dst, padded_rows);
+    k.return_if(skip);
     for offset in [0, 256, 512, 768] {
         let col = k.add_u32_imm(tid, offset);
         let p = k.global_addr_2d(x, t, 2048, col, 2);
@@ -512,20 +522,21 @@ fn swiglu() -> Kernel {
 
 fn unpack() -> Kernel {
     let (mut s, mut k) = OpSpec::new("moe_unpack_bf16");
-    let sorted = s.bf16(&mut k, "sorted", &[&MAX_ROWS.to_string(), "2048"], "in");
-    let ids = s.ids(&mut k, "destinations", &["tokens", "8"], MAX_ROWS);
+    let sorted = s.bf16(&mut k, "sorted", &["padded_rows", "2048"], "in");
+    let ids = s.ids(&mut k, "destinations", &["tokens", "8"], MAX_PADDED_ROWS);
     let routed = s.bf16(&mut k, "routed", &["tokens", "8", "2048"], "out");
-    s.dim(&mut k, "tokens", 1, MAX_BATCH_TOKENS);
+    s.tokens(&mut k);
+    let padded_rows = s.dim(&mut k, "padded_rows", 1, MAX_PADDED_ROWS);
     let t = k.ctaid_x();
     let rank = k.ctaid_y();
     let tid = k.tid_x();
     let slot = k.mad_lo_u32_imm(t, 8, rank);
     let src = id_at(&mut k, ids, slot);
-    let p = k.global_addr_2d(sorted, src, 4096, tid, 16);
+    let values = guarded_load8(&mut k, sorted, src, padded_rows, 4096, tid);
     let q = k.global_addr_2d(routed, slot, 4096, tid, 16);
-    let words = k.ld_global_v4_b32(p, 0);
-    k.st_global_v4_b32(q, 0, words);
-    s.math = vec![gather("routed", "sorted", "destinations")];
+    store8(&mut k, q, 0, values);
+    s.math.extend(padded_table("padded", "sorted"));
+    s.math.push(gather("routed", "padded", "destinations"));
     s.finish(k, "stage", ["tokens", "8", "1"], 256)
 }
 
@@ -697,6 +708,6 @@ mod tests {
         assert_eq!(q.spec.params[1]["dtype"], "e4m3");
         assert_eq!(q.ptx.matches("st.global.b16").count(), 2);
         assert_eq!(q.ptx.matches("shfl.sync.bfly.b32").count(), 5);
-        assert_eq!(q.spec.dims["tokens"]["max"], MAX_ROWS / 4);
+        assert_eq!(q.spec.dims["tokens"]["max"], crate::moe_mma::MAX_ROWS / 4);
     }
 }

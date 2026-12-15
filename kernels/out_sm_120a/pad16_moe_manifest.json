@@ -350,9 +350,9 @@
       "variant": "stage",
       "symbol": "vk_moe_pack_e4m3",
       "cubin": "vk_moe_pack_e4m3.cubin",
-      "cubin_sha256": "4444541637454883acd9b80ac6ed64ab74465e539dd70f0c0b07fa29a664e387",
+      "cubin_sha256": "60c93318f612b04c7c064a80d6df1b3a5cb8eb0810aba388ed58c4328e1d899a",
       "vkcert": "vk_moe_pack_e4m3.cubin.vkcert.json",
-      "vkcert_sha256": "eea4aaa55fd82c974b571a49b1fe03ef321f4435261cc267a78ad5c095cb22a5",
+      "vkcert_sha256": "caa669a2bd01e8610ae56bb0deb27f07e1cb027201e7e00e820343c127600ff1",
       "candidate": "vk_moe_pack_e4m3.candidate.json",
       "params": [
         "x",
@@ -360,7 +360,8 @@
         "destinations",
         "sorted",
         "scales",
-        "tokens"
+        "tokens",
+        "padded_rows"
       ],
       "grid": [
         "tokens",
@@ -372,7 +373,7 @@
         1,
         1
       ],
-      "regs": 21,
+      "regs": 20,
       "spills": 0
     },
     {
@@ -408,15 +409,16 @@
       "variant": "stage",
       "symbol": "vk_moe_unpack_bf16",
       "cubin": "vk_moe_unpack_bf16.cubin",
-      "cubin_sha256": "508670f1f7a27694540333888d60c3fa896ae530043e6ddf6edd52fa85202e77",
+      "cubin_sha256": "49349eef4bf6fb8621d37cc8268b4d1a84471ab0e5dc0b98b6eefd08bb4a5ed2",
       "vkcert": "vk_moe_unpack_bf16.cubin.vkcert.json",
-      "vkcert_sha256": "5fac72b2d1762b327a1e37e0e523e6bd2bd12bfc6972c44042df917fd2a7673f",
+      "vkcert_sha256": "8c9dc51e68f7d7771cacf7312e16b4e32cac3a27524346b8973d3b83bb94c602",
       "candidate": "vk_moe_unpack_bf16.candidate.json",
       "params": [
         "sorted",
         "destinations",
         "routed",
-        "tokens"
+        "tokens",
+        "padded_rows"
       ],
       "grid": [
         "tokens",

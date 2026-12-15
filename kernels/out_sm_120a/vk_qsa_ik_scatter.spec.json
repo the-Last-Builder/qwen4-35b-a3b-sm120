@@ -2,7 +2,15 @@
   "op_name": "qsa_ik_scatter",
   "dims": {
     "groups": {
-      "max": 4096,
+      "max": 32768,
+      "min": 1
+    },
+    "kv_pages_m1": {
+      "max": 262143,
+      "min": 0
+    },
+    "max_rows": {
+      "max": 32768,
       "min": 1
     }
   },
@@ -13,7 +21,7 @@
       "kind": "buffer",
       "name": "ik",
       "shape": [
-        "4096",
+        "max_rows",
         "128"
       ],
       "value_range": {
@@ -30,7 +38,7 @@
         "groups"
       ],
       "value_range": {
-        "max": 4095.0,
+        "max": 32767.0,
         "min": 0.0
       }
     },
@@ -46,7 +54,7 @@
         "groups"
       ],
       "value_range": {
-        "max": 129758647.0,
+        "max": 692057527.0,
         "min": 0.0
       }
     },
@@ -56,7 +64,7 @@
       "kind": "buffer",
       "name": "plane",
       "shape": [
-        "129758648",
+        "2640 * kv_pages_m1 + 8",
         "128"
       ],
       "value_range": {
@@ -70,6 +78,20 @@
       "kind": "scalar",
       "name": "groups",
       "positive": true
+    },
+    {
+      "binds_dim": "kv_pages_m1",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "kv_pages_m1",
+      "positive": false
+    },
+    {
+      "binds_dim": "max_rows",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "max_rows",
+      "positive": true
     }
   ],
   "numerics": {
@@ -79,10 +101,36 @@
   },
   "math": [
     {
+      "axis": 0,
+      "end": "1",
+      "input": "ik",
+      "op": "slice",
+      "out": "padded_first",
+      "start": "0"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "padded_first"
+      ],
+      "op": "pointwise",
+      "out": "padded_zero"
+    },
+    {
+      "axis": 0,
+      "inputs": [
+        "ik",
+        "padded_zero"
+      ],
+      "op": "concat",
+      "out": "padded"
+    },
+    {
       "indices": "completed",
       "op": "gather",
       "out": "committed",
-      "table": "ik"
+      "table": "padded"
     },
     {
       "base": "plane",

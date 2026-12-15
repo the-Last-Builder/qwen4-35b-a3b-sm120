@@ -1,8 +1,12 @@
 {
   "op_name": "gather_tail_masked",
   "dims": {
+    "max_rows": {
+      "max": 32768,
+      "min": 1
+    },
     "seqs": {
-      "max": 4096,
+      "max": 32768,
       "min": 1
     }
   },
@@ -13,7 +17,7 @@
       "kind": "buffer",
       "name": "x",
       "shape": [
-        "4096",
+        "max_rows",
         "2048"
       ],
       "value_range": {
@@ -30,7 +34,7 @@
         "seqs"
       ],
       "value_range": {
-        "max": 4096.0,
+        "max": 32768.0,
         "min": 0.0
       }
     },
@@ -50,6 +54,13 @@
       "kind": "scalar",
       "name": "seqs",
       "positive": true
+    },
+    {
+      "binds_dim": "max_rows",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "max_rows",
+      "positive": true
     }
   ],
   "numerics": {
@@ -63,23 +74,23 @@
       "end": "1",
       "input": "x",
       "op": "slice",
-      "out": "first",
+      "out": "padded_first",
       "start": "0"
     },
     {
       "const_f64": 0.0,
       "func": "scale",
       "inputs": [
-        "first"
+        "padded_first"
       ],
       "op": "pointwise",
-      "out": "zero"
+      "out": "padded_zero"
     },
     {
       "axis": 0,
       "inputs": [
         "x",
-        "zero"
+        "padded_zero"
       ],
       "op": "concat",
       "out": "padded"

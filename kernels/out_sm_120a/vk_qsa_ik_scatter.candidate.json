@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_qsa_ik_scatter",
-      "sha256": "5dc77b5ae6fbec9d166f867584bd993ace7294d9d13bb6ab0c0bab506e9b6b4e",
+      "sha256": "f5a6b096fd35d4dfe83e835b9dac0586c15f8c4aac7b4bb203daebcb6519b40f",
       "source": "vk_qsa_ik_scatter.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -87,6 +87,22 @@
               "Dim": {
                 "expr": {
                   "Param": 4
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 5
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 6
                 },
                 "dtype": "U32"
               }

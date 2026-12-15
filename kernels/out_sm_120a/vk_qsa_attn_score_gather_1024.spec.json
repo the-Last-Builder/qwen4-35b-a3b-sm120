@@ -1,6 +1,10 @@
 {
   "op_name": "qsa_attn_score_gather_1024",
   "dims": {
+    "seq_slots": {
+      "max": 256,
+      "min": 2
+    },
     "tokens": {
       "max": 32768,
       "min": 1
@@ -13,11 +17,11 @@
       "kind": "buffer",
       "name": "group_rows",
       "shape": [
-        "32",
+        "seq_slots",
         "1024"
       ],
       "value_range": {
-        "max": 8109922.0,
+        "max": 43253602.0,
         "min": 0.0
       }
     },
@@ -30,7 +34,7 @@
         "tokens"
       ],
       "value_range": {
-        "max": 31.0,
+        "max": 255.0,
         "min": 0.0
       }
     },
@@ -85,7 +89,7 @@
         "1"
       ],
       "value_range": {
-        "max": 8109922.0,
+        "max": 43253602.0,
         "min": 0.0
       }
     },
@@ -105,6 +109,13 @@
       "kind": "scalar",
       "name": "tokens",
       "positive": true
+    },
+    {
+      "binds_dim": "seq_slots",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "seq_slots",
+      "positive": true
     }
   ],
   "numerics": {
@@ -114,10 +125,36 @@
   },
   "math": [
     {
+      "axis": 0,
+      "end": "1",
+      "input": "group_rows",
+      "op": "slice",
+      "out": "padded_first",
+      "start": "0"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "padded_first"
+      ],
+      "op": "pointwise",
+      "out": "padded_zero"
+    },
+    {
+      "axis": 0,
+      "inputs": [
+        "group_rows",
+        "padded_zero"
+      ],
+      "op": "concat",
+      "out": "padded"
+    },
+    {
       "indices": "token_seq_indices",
       "op": "gather",
       "out": "table",
-      "table": "group_rows"
+      "table": "padded"
     },
     {
       "axis": 1,

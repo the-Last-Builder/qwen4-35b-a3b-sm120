@@ -1,6 +1,10 @@
 {
   "op_name": "gdn_recurrent_decode_direct",
   "dims": {
+    "seq_slots_m1": {
+      "max": 255,
+      "min": 1
+    },
     "tokens": {
       "max": 32768,
       "min": 1
@@ -77,10 +81,10 @@
       "shape": [
         "tokens",
         "32",
-        "8"
+        "128"
       ],
       "value_range": {
-        "max": 244504.0,
+        "max": 32150415.0,
         "min": 0.0
       }
     },
@@ -104,8 +108,7 @@
       "name": "matrix",
       "null_slot_protected": true,
       "shape": [
-        "244505",
-        "16",
+        "126064 * seq_slots_m1 + 4096",
         "128"
       ],
       "value_range": {
@@ -130,6 +133,13 @@
       "kind": "scalar",
       "name": "tokens",
       "positive": true
+    },
+    {
+      "binds_dim": "seq_slots_m1",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "seq_slots_m1",
+      "positive": true
     }
   ],
   "numerics": {
@@ -139,21 +149,36 @@
   },
   "math": [
     {
-      "indices": "destinations",
-      "op": "gather",
-      "out": "blocks",
-      "table": "matrix"
+      "axis": 0,
+      "end": "1",
+      "input": "matrix",
+      "op": "slice",
+      "out": "padded_first",
+      "start": "0"
     },
     {
-      "input": "blocks",
-      "op": "reshape",
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "padded_first"
+      ],
+      "op": "pointwise",
+      "out": "padded_zero"
+    },
+    {
+      "axis": 0,
+      "inputs": [
+        "matrix",
+        "padded_zero"
+      ],
+      "op": "concat",
+      "out": "padded"
+    },
+    {
+      "indices": "destinations",
+      "op": "gather",
       "out": "state",
-      "shape": [
-        "tokens",
-        "32",
-        "128",
-        "128"
-      ]
+      "table": "padded"
     },
     {
       "input": "positions",
@@ -301,294 +326,8 @@
       "out": "products"
     },
     {
-      "input": "products",
-      "op": "reshape",
-      "out": "products_blocks",
-      "shape": [
-        "tokens",
-        "32",
-        "8",
-        "16",
-        "128"
-      ]
-    },
-    {
-      "axis": 3,
-      "end": "1",
-      "input": "products_blocks",
-      "op": "slice",
-      "out": "products_0",
-      "start": "0"
-    },
-    {
-      "axis": 3,
-      "end": "2",
-      "input": "products_blocks",
-      "op": "slice",
-      "out": "products_1",
-      "start": "1"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "products_0",
-        "products_1"
-      ],
-      "op": "pointwise",
-      "out": "products_sum_1"
-    },
-    {
-      "axis": 3,
-      "end": "3",
-      "input": "products_blocks",
-      "op": "slice",
-      "out": "products_2",
-      "start": "2"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "products_sum_1",
-        "products_2"
-      ],
-      "op": "pointwise",
-      "out": "products_sum_2"
-    },
-    {
-      "axis": 3,
-      "end": "4",
-      "input": "products_blocks",
-      "op": "slice",
-      "out": "products_3",
-      "start": "3"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "products_sum_2",
-        "products_3"
-      ],
-      "op": "pointwise",
-      "out": "products_sum_3"
-    },
-    {
-      "axis": 3,
-      "end": "5",
-      "input": "products_blocks",
-      "op": "slice",
-      "out": "products_4",
-      "start": "4"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "products_sum_3",
-        "products_4"
-      ],
-      "op": "pointwise",
-      "out": "products_sum_4"
-    },
-    {
-      "axis": 3,
-      "end": "6",
-      "input": "products_blocks",
-      "op": "slice",
-      "out": "products_5",
-      "start": "5"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "products_sum_4",
-        "products_5"
-      ],
-      "op": "pointwise",
-      "out": "products_sum_5"
-    },
-    {
-      "axis": 3,
-      "end": "7",
-      "input": "products_blocks",
-      "op": "slice",
-      "out": "products_6",
-      "start": "6"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "products_sum_5",
-        "products_6"
-      ],
-      "op": "pointwise",
-      "out": "products_sum_6"
-    },
-    {
-      "axis": 3,
-      "end": "8",
-      "input": "products_blocks",
-      "op": "slice",
-      "out": "products_7",
-      "start": "7"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "products_sum_6",
-        "products_7"
-      ],
-      "op": "pointwise",
-      "out": "products_sum_7"
-    },
-    {
-      "axis": 3,
-      "end": "9",
-      "input": "products_blocks",
-      "op": "slice",
-      "out": "products_8",
-      "start": "8"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "products_sum_7",
-        "products_8"
-      ],
-      "op": "pointwise",
-      "out": "products_sum_8"
-    },
-    {
-      "axis": 3,
-      "end": "10",
-      "input": "products_blocks",
-      "op": "slice",
-      "out": "products_9",
-      "start": "9"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "products_sum_8",
-        "products_9"
-      ],
-      "op": "pointwise",
-      "out": "products_sum_9"
-    },
-    {
-      "axis": 3,
-      "end": "11",
-      "input": "products_blocks",
-      "op": "slice",
-      "out": "products_10",
-      "start": "10"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "products_sum_9",
-        "products_10"
-      ],
-      "op": "pointwise",
-      "out": "products_sum_10"
-    },
-    {
-      "axis": 3,
-      "end": "12",
-      "input": "products_blocks",
-      "op": "slice",
-      "out": "products_11",
-      "start": "11"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "products_sum_10",
-        "products_11"
-      ],
-      "op": "pointwise",
-      "out": "products_sum_11"
-    },
-    {
-      "axis": 3,
-      "end": "13",
-      "input": "products_blocks",
-      "op": "slice",
-      "out": "products_12",
-      "start": "12"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "products_sum_11",
-        "products_12"
-      ],
-      "op": "pointwise",
-      "out": "products_sum_12"
-    },
-    {
-      "axis": 3,
-      "end": "14",
-      "input": "products_blocks",
-      "op": "slice",
-      "out": "products_13",
-      "start": "13"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "products_sum_12",
-        "products_13"
-      ],
-      "op": "pointwise",
-      "out": "products_sum_13"
-    },
-    {
-      "axis": 3,
-      "end": "15",
-      "input": "products_blocks",
-      "op": "slice",
-      "out": "products_14",
-      "start": "14"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "products_sum_13",
-        "products_14"
-      ],
-      "op": "pointwise",
-      "out": "products_sum_14"
-    },
-    {
-      "axis": 3,
-      "end": "16",
-      "input": "products_blocks",
-      "op": "slice",
-      "out": "products_15",
-      "start": "15"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "products_sum_14",
-        "products_15"
-      ],
-      "op": "pointwise",
-      "out": "products_sum_15"
-    },
-    {
-      "input": "products_sum_15",
-      "op": "reshape",
-      "out": "products_sums",
-      "shape": [
-        "tokens",
-        "32",
-        "8",
-        "128"
-      ]
-    },
-    {
       "axis": 2,
-      "input": "products_sums",
+      "input": "products",
       "keepdims": false,
       "kind": "sum",
       "op": "reduce",
@@ -652,16 +391,28 @@
       "out": "next"
     },
     {
-      "input": "next",
-      "op": "reshape",
-      "out": "updates",
-      "shape": [
-        "tokens",
-        "32",
-        "8",
-        "16",
-        "128"
-      ]
+      "indices": "destinations",
+      "op": "gather",
+      "out": "stored_state",
+      "table": "matrix"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "d",
+        "stored_state"
+      ],
+      "op": "pointwise",
+      "out": "stored_decayed"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "stored_decayed",
+        "update"
+      ],
+      "op": "pointwise",
+      "out": "stored_next"
     },
     {
       "base": "matrix",
@@ -670,7 +421,7 @@
       "null_index": 0,
       "op": "scatter",
       "out": "matrix",
-      "values": "updates"
+      "values": "stored_next"
     },
     {
       "func": "mul",
@@ -682,294 +433,8 @@
       "out": "oprod"
     },
     {
-      "input": "oprod",
-      "op": "reshape",
-      "out": "oprod_blocks",
-      "shape": [
-        "tokens",
-        "32",
-        "8",
-        "16",
-        "128"
-      ]
-    },
-    {
-      "axis": 3,
-      "end": "1",
-      "input": "oprod_blocks",
-      "op": "slice",
-      "out": "oprod_0",
-      "start": "0"
-    },
-    {
-      "axis": 3,
-      "end": "2",
-      "input": "oprod_blocks",
-      "op": "slice",
-      "out": "oprod_1",
-      "start": "1"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "oprod_0",
-        "oprod_1"
-      ],
-      "op": "pointwise",
-      "out": "oprod_sum_1"
-    },
-    {
-      "axis": 3,
-      "end": "3",
-      "input": "oprod_blocks",
-      "op": "slice",
-      "out": "oprod_2",
-      "start": "2"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "oprod_sum_1",
-        "oprod_2"
-      ],
-      "op": "pointwise",
-      "out": "oprod_sum_2"
-    },
-    {
-      "axis": 3,
-      "end": "4",
-      "input": "oprod_blocks",
-      "op": "slice",
-      "out": "oprod_3",
-      "start": "3"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "oprod_sum_2",
-        "oprod_3"
-      ],
-      "op": "pointwise",
-      "out": "oprod_sum_3"
-    },
-    {
-      "axis": 3,
-      "end": "5",
-      "input": "oprod_blocks",
-      "op": "slice",
-      "out": "oprod_4",
-      "start": "4"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "oprod_sum_3",
-        "oprod_4"
-      ],
-      "op": "pointwise",
-      "out": "oprod_sum_4"
-    },
-    {
-      "axis": 3,
-      "end": "6",
-      "input": "oprod_blocks",
-      "op": "slice",
-      "out": "oprod_5",
-      "start": "5"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "oprod_sum_4",
-        "oprod_5"
-      ],
-      "op": "pointwise",
-      "out": "oprod_sum_5"
-    },
-    {
-      "axis": 3,
-      "end": "7",
-      "input": "oprod_blocks",
-      "op": "slice",
-      "out": "oprod_6",
-      "start": "6"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "oprod_sum_5",
-        "oprod_6"
-      ],
-      "op": "pointwise",
-      "out": "oprod_sum_6"
-    },
-    {
-      "axis": 3,
-      "end": "8",
-      "input": "oprod_blocks",
-      "op": "slice",
-      "out": "oprod_7",
-      "start": "7"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "oprod_sum_6",
-        "oprod_7"
-      ],
-      "op": "pointwise",
-      "out": "oprod_sum_7"
-    },
-    {
-      "axis": 3,
-      "end": "9",
-      "input": "oprod_blocks",
-      "op": "slice",
-      "out": "oprod_8",
-      "start": "8"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "oprod_sum_7",
-        "oprod_8"
-      ],
-      "op": "pointwise",
-      "out": "oprod_sum_8"
-    },
-    {
-      "axis": 3,
-      "end": "10",
-      "input": "oprod_blocks",
-      "op": "slice",
-      "out": "oprod_9",
-      "start": "9"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "oprod_sum_8",
-        "oprod_9"
-      ],
-      "op": "pointwise",
-      "out": "oprod_sum_9"
-    },
-    {
-      "axis": 3,
-      "end": "11",
-      "input": "oprod_blocks",
-      "op": "slice",
-      "out": "oprod_10",
-      "start": "10"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "oprod_sum_9",
-        "oprod_10"
-      ],
-      "op": "pointwise",
-      "out": "oprod_sum_10"
-    },
-    {
-      "axis": 3,
-      "end": "12",
-      "input": "oprod_blocks",
-      "op": "slice",
-      "out": "oprod_11",
-      "start": "11"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "oprod_sum_10",
-        "oprod_11"
-      ],
-      "op": "pointwise",
-      "out": "oprod_sum_11"
-    },
-    {
-      "axis": 3,
-      "end": "13",
-      "input": "oprod_blocks",
-      "op": "slice",
-      "out": "oprod_12",
-      "start": "12"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "oprod_sum_11",
-        "oprod_12"
-      ],
-      "op": "pointwise",
-      "out": "oprod_sum_12"
-    },
-    {
-      "axis": 3,
-      "end": "14",
-      "input": "oprod_blocks",
-      "op": "slice",
-      "out": "oprod_13",
-      "start": "13"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "oprod_sum_12",
-        "oprod_13"
-      ],
-      "op": "pointwise",
-      "out": "oprod_sum_13"
-    },
-    {
-      "axis": 3,
-      "end": "15",
-      "input": "oprod_blocks",
-      "op": "slice",
-      "out": "oprod_14",
-      "start": "14"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "oprod_sum_13",
-        "oprod_14"
-      ],
-      "op": "pointwise",
-      "out": "oprod_sum_14"
-    },
-    {
-      "axis": 3,
-      "end": "16",
-      "input": "oprod_blocks",
-      "op": "slice",
-      "out": "oprod_15",
-      "start": "15"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "oprod_sum_14",
-        "oprod_15"
-      ],
-      "op": "pointwise",
-      "out": "oprod_sum_15"
-    },
-    {
-      "input": "oprod_sum_15",
-      "op": "reshape",
-      "out": "oprod_sums",
-      "shape": [
-        "tokens",
-        "32",
-        "8",
-        "128"
-      ]
-    },
-    {
       "axis": 2,
-      "input": "oprod_sums",
+      "input": "oprod",
       "keepdims": false,
       "kind": "sum",
       "op": "reduce",

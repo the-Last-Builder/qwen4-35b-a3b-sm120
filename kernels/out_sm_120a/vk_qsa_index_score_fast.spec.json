@@ -1,9 +1,17 @@
 {
   "op_name": "qsa_index_score_fast",
   "dims": {
+    "kv_pages_m1": {
+      "max": 262143,
+      "min": 0
+    },
     "max_groups": {
       "max": 262144,
       "min": 512
+    },
+    "seq_slots": {
+      "max": 256,
+      "min": 2
     },
     "tokens": {
       "max": 32768,
@@ -50,7 +58,7 @@
         "tokens"
       ],
       "value_range": {
-        "max": 31.0,
+        "max": 255.0,
         "min": 0.0
       }
     },
@@ -60,11 +68,11 @@
       "kind": "buffer",
       "name": "i_rows",
       "shape": [
-        "32",
+        "seq_slots",
         "max_groups"
       ],
       "value_range": {
-        "max": 129758647.0,
+        "max": 692057527.0,
         "min": 0.0
       }
     },
@@ -74,7 +82,7 @@
       "kind": "buffer",
       "name": "plane",
       "shape": [
-        "129758648",
+        "2640 * kv_pages_m1 + 8",
         "128"
       ],
       "value_range": {
@@ -118,6 +126,20 @@
       "kind": "scalar",
       "name": "max_groups",
       "positive": true
+    },
+    {
+      "binds_dim": "kv_pages_m1",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "kv_pages_m1",
+      "positive": false
+    },
+    {
+      "binds_dim": "seq_slots",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "seq_slots",
+      "positive": true
     }
   ],
   "numerics": {
@@ -126,6 +148,64 @@
     "require_finite": true
   },
   "math": [
+    {
+      "axis": 0,
+      "end": "1",
+      "input": "plane",
+      "op": "slice",
+      "out": "padded_plane_first",
+      "start": "0"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "padded_plane_first"
+      ],
+      "op": "pointwise",
+      "out": "padded_plane_zero"
+    },
+    {
+      "axis": 0,
+      "inputs": [
+        "plane",
+        "padded_plane_zero"
+      ],
+      "op": "concat",
+      "out": "padded_plane"
+    },
+    {
+      "indices": "i_rows",
+      "op": "gather",
+      "out": "table",
+      "table": "padded_plane"
+    },
+    {
+      "axis": 0,
+      "end": "1",
+      "input": "table",
+      "op": "slice",
+      "out": "padded_table_first",
+      "start": "0"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "padded_table_first"
+      ],
+      "op": "pointwise",
+      "out": "padded_table_zero"
+    },
+    {
+      "axis": 0,
+      "inputs": [
+        "table",
+        "padded_table_zero"
+      ],
+      "op": "concat",
+      "out": "padded_table"
+    },
     {
       "const_f64": 1.0,
       "func": "add",
@@ -154,16 +234,10 @@
       "out": "valid"
     },
     {
-      "indices": "i_rows",
-      "op": "gather",
-      "out": "table",
-      "table": "plane"
-    },
-    {
       "indices": "token_seq_indices",
       "op": "gather",
       "out": "keys",
-      "table": "table"
+      "table": "padded_table"
     },
     {
       "input": "keys",

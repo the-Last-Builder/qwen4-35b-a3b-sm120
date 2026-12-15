@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_matrix_commit",
-      "sha256": "f234375c7d0e5bea7f462200baf8a5e47781e138b49924f795052c7acd6e0751",
+      "sha256": "f296c3f259f4faccf5f4962cde1d35a3621685b7501a2cb4d39b05b7d0377dfc",
       "source": "vk_gdn_matrix_commit.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -77,6 +77,14 @@
               "Dim": {
                 "expr": {
                   "Param": 3
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 4
                 },
                 "dtype": "U32"
               }

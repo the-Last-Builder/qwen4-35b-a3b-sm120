@@ -1,34 +1,47 @@
 .version 8.7
 .target sm_120a
 .address_size 64
-.visible .entry vk_qsa_ik_scatter(.param .u64 ik, .param .u64 completed, .param .u64 rows, .param .u64 plane, .param .u32 groups)
+.visible .entry vk_qsa_ik_scatter(.param .u64 ik, .param .u64 completed, .param .u64 rows, .param .u64 plane, .param .u32 groups, .param .u32 kv_pages_m1, .param .u32 max_rows)
 {
+    .reg .pred %p<2>;
     .reg .b16 %h<2>;
-    .reg .b32 %r<5>;
+    .reg .b32 %r<9>;
     .reg .b64 %rd<14>;
-    .reg .f32 %f<1>;
+    .reg .f32 %f<2>;
     ld.param.u64 %rd0, [ik];
     ld.param.u64 %rd1, [completed];
     ld.param.u64 %rd2, [rows];
     ld.param.u64 %rd3, [plane];
     ld.param.u32 %r0, [groups];
-    mov.u32 %r1, %ctaid.x;
-    mov.u32 %r2, %tid.x;
-    mul.wide.u32 %rd4, %r1, 4;
+    ld.param.u32 %r1, [kv_pages_m1];
+    mov.u32 %r2, 8;
+    mad.lo.u32 %r3, %r1, 2640, %r2;
+    ld.param.u32 %r4, [max_rows];
+    mov.u32 %r5, %ctaid.x;
+    mov.u32 %r6, %tid.x;
+    mul.wide.u32 %rd4, %r5, 4;
     add.u64 %rd5, %rd1, %rd4;
-    ld.global.u32 %r3, [%rd5];
-    mul.wide.u32 %rd6, %r1, 4;
+    ld.global.u32 %r7, [%rd5];
+    mul.wide.u32 %rd6, %r5, 4;
     add.u64 %rd7, %rd2, %rd6;
-    ld.global.u32 %r4, [%rd7];
-    mul.wide.u32 %rd8, %r3, 256;
-    mad.wide.u32 %rd9, %r2, 2, %rd8;
+    ld.global.u32 %r8, [%rd7];
+    setp.ge.u32 %p0, %r8, %r3;
+    @%p0 bra L_DONE;
+    setp.lt.u32 %p1, %r7, %r4;
+    mul.wide.u32 %rd8, %r7, 256;
+    mad.wide.u32 %rd9, %r6, 2, %rd8;
     add.u64 %rd10, %rd0, %rd9;
-    mul.wide.u32 %rd11, %r4, 256;
-    mad.wide.u32 %rd12, %r2, 2, %rd11;
+    mul.wide.u32 %rd11, %r8, 256;
+    mad.wide.u32 %rd12, %r6, 2, %rd11;
     add.u64 %rd13, %rd3, %rd12;
+    mov.f32 %f0, 0f00000000;
+    @!%p1 bra L_ENDIF_0;
     ld.global.b16 %h0, [%rd10];
-    cvt.f32.bf16 %f0, %h0;
+    cvt.f32.bf16 %f1, %h0;
+    mov.f32 %f0, %f1;
+L_ENDIF_0:
     cvt.rn.bf16.f32 %h1, %f0;
     st.global.b16 [%rd13], %h1;
+L_DONE:
     ret;
 }

@@ -790,79 +790,20 @@ mod tests {
             if k.spec.op_name.starts_with("gdn_recurrent_") {
                 assert_eq!(k.launch.block, [128, 1, 1]);
                 assert_eq!(k.launch.grid, ["32", "tokens", "1"]);
+                let result = if k.spec.op_name == "gdn_recurrent_decode_direct" {
+                    "readout"
+                } else {
+                    "checked_row"
+                };
                 for (out, inputs) in [
                     ("d", ["pos", "coeff"]),
                     ("products", ["k", "decayed"]),
                     ("next", ["decayed", "update"]),
                     ("oprod", ["query", "next"]),
-                    ("o", ["valid", "readout"]),
+                    ("o", ["valid", result]),
                 ] {
                     let node = math.iter().find(|node| node["out"] == out).unwrap();
                     assert_eq!(node["inputs"], json!(inputs));
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn gdn_direct_chunks_cover_only_the_selected_layer_in_each_physical_slot() {
-        let ops = gdn::kernels();
-        for (op, name, base, chunks, indices, tail) in [
-            (
-                "gdn_recurrent_decode_direct",
-                "matrix",
-                0,
-                256,
-                json!(["tokens", "32", "8"]),
-                json!(["16", "128"]),
-            ),
-            (
-                "gdn_conv_decode_direct",
-                "history",
-                62_914_560,
-                6,
-                json!(["tokens", "3", "2"]),
-                json!(["4096"]),
-            ),
-        ] {
-            let kernel = ops.iter().find(|k| k.spec.op_name == op).unwrap();
-            let param = |name: &str| {
-                kernel
-                    .spec
-                    .params
-                    .iter()
-                    .find(|p| p["name"] == name)
-                    .unwrap()
-            };
-            let state = param(name);
-            let ids = param("destinations");
-            assert_eq!(ids["shape"], indices);
-            assert_eq!(state["access"], "in_out");
-            assert_eq!(state["null_slot_protected"], true);
-            assert_eq!(
-                state["shape"].as_array().unwrap()[1..],
-                *tail.as_array().unwrap()
-            );
-            let extent = 31 * 7879 + chunks;
-            assert_eq!(state["shape"][0], extent.to_string());
-            assert_eq!(ids["value_range"]["max"], f64::from(extent - 1));
-            assert!(kernel.spec.math.iter().any(|node| node["op"] == "scatter"
-                && node["indices"] == "destinations"
-                && node["base"] == name
-                && node["null_index"] == 0));
-            // The existing planner supplies one reserved prefix followed by
-            // full rows of destination codes, not compact slot numbers.
-            let mut seen = BTreeSet::new();
-            for slot in 1..32 {
-                for c in 0..chunks {
-                    let code = slot * 7879 + c;
-                    assert!(code != 0 && code < extent && seen.insert(code));
-                    for layer in [0, 29] {
-                        let offset = base + (layer * chunks + code) * 8192;
-                        let frame = slot * common::SLOT_STRIDE_BYTES;
-                        assert_eq!(offset, frame + base + (layer * chunks + c) * 8192);
-                        assert!(offset + 8192 <= frame + 64_389_120);
-                    }
                 }
             }
         }
@@ -913,64 +854,69 @@ mod tests {
     #[test]
     fn strided_views_stop_at_the_last_plane_not_the_next_frame() {
         let generated = kernels();
-        for (op, param, row, extent) in [
-            (
-                "gdn_conv_load",
-                "history",
-                8192,
-                31 * 64_544_768_u64 + 49_152,
-            ),
-            ("gdn_conv_commit", "history", 8192, 31 * 64_544_768 + 49_152),
-            ("ple_conv_load", "history", 8192, 31 * 64_544_768 + 147_456),
-            (
-                "ple_conv_commit",
-                "history",
-                8192,
-                31 * 64_544_768 + 147_456,
-            ),
-            (
-                "gdn_matrix_load",
-                "state",
-                8192,
-                31 * 64_544_768 + 2_097_152,
-            ),
-            (
-                "gdn_matrix_commit",
-                "state",
-                8192,
-                31 * 64_544_768 + 2_097_152,
-            ),
-            ("qsa_index_decode", "tail", 512, 31 * 64_544_768 + 512),
-            ("qsa_index_prefill", "tail", 512, 31 * 64_544_768 + 512),
-            ("qsa_index_commit", "tail", 512, 31 * 64_544_768 + 512),
-            ("qsa_kv_scatter", "kv", 1024, 49_151 * 675_840 + 65_536),
-            ("qsa_ik_scatter", "plane", 256, 49_151 * 675_840 + 2048),
-            ("qsa_index_score", "plane", 256, 49_151 * 675_840 + 2048),
-            (
-                "qsa_index_score_fast",
-                "plane",
-                256,
-                49_151 * 675_840 + 2048,
-            ),
-            ("qsa_attention", "k", 4096, 49_151 * 675_840 + 32_768),
-            ("qsa_attention", "v", 4096, 49_151 * 675_840 + 32_768),
+        for (op, param, row, plane) in [
+            ("gdn_conv_load", "history", 8192, 49_152),
+            ("gdn_conv_commit", "history", 8192, 49_152),
+            ("gdn_conv_decode_direct", "history", 8192, 49_152),
+            ("ple_conv_load", "history", 8192, 147_456),
+            ("ple_conv_commit", "history", 8192, 147_456),
+            ("gdn_matrix_load", "state", 8192, 2_097_152),
+            ("gdn_matrix_commit", "state", 8192, 2_097_152),
+            ("gdn_recurrent_decode_direct", "matrix", 512, 2_097_152),
+            ("qsa_index_decode", "tail", 512, 512),
+            ("qsa_index_prefill", "tail", 512, 512),
+            ("qsa_index_commit", "tail", 512, 512),
+            ("qsa_kv_scatter", "kv", 1024, 65_536),
+            ("qsa_ik_scatter", "plane", 256, 2048),
+            ("qsa_index_score", "plane", 256, 2048),
+            ("qsa_index_score_fast", "plane", 256, 2048),
+            ("qsa_attention", "k", 4096, 32_768),
+            ("qsa_attention", "v", 4096, 32_768),
+            ("qsa_attention_split", "k", 4096, 32_768),
+            ("qsa_attention_split", "v", 4096, 32_768),
         ] {
             let k = generated.iter().find(|k| k.spec.op_name == op).unwrap();
             let p = k.spec.params.iter().find(|p| p["name"] == param).unwrap();
-            let elements: Vec<u64> = p["shape"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|n| n.as_str().unwrap().parse().unwrap())
-                .collect();
+            let shape = p["shape"].as_array().unwrap();
             let bytes = if p["dtype"] == "bf16" { 2 } else { 4 };
+            let elements = shape[1..]
+                .iter()
+                .map(|n| n.as_str().unwrap().parse::<u32>().unwrap())
+                .product::<u32>();
+            assert_eq!(elements * bytes, row, "{op} {param}");
+            let (dim, stride, min, max) = if matches!(param, "kv" | "plane" | "k" | "v") {
+                ("kv_pages_m1", 675_840, 0, 262_143)
+            } else {
+                ("seq_slots_m1", 64_544_768, 1, 255)
+            };
+            assert_eq!(k.spec.dims[dim], json!({"min":min, "max":max}));
             assert_eq!(
-                elements[1..].iter().product::<u64>() * bytes,
-                row,
+                shape[0],
+                format!("{} * {dim} + {}", stride / row, plane / row),
                 "{op} {param}"
             );
-            assert_eq!(elements[0] * row, extent, "{op} {param}");
         }
+    }
+
+    #[test]
+    fn direct_recurrence_addresses_one_matrix_row_per_destination() {
+        let k = gdn::kernels()
+            .into_iter()
+            .find(|k| k.spec.op_name == "gdn_recurrent_decode_direct")
+            .unwrap();
+        let ids = k
+            .spec
+            .params
+            .iter()
+            .find(|p| p["name"] == "destinations")
+            .unwrap();
+        assert_eq!(ids["shape"], json!(["tokens", "32", "128"]));
+        let last = 255 * 126_064 + 31 * 128 + 127;
+        assert_eq!(ids["value_range"]["max"], f64::from(last));
+        assert_eq!(
+            k.spec.math.last().unwrap(),
+            &common::masked("o", "valid", "readout")
+        );
     }
 
     #[test]
@@ -999,6 +945,12 @@ mod tests {
         assert_eq!(split.launch.block, attention.launch.block);
         assert_eq!(split.spec.math[0]["out_lse"], "lse");
         for kernel in [attention, split] {
+            assert_eq!(kernel.ptx.matches("min.u32").count(), 2);
+            assert_eq!(
+                kernel.spec.params.last().unwrap()["binds_dim"],
+                "kv_pages_m1"
+            );
+            assert_eq!(kernel.spec.params.last().unwrap()["positive"], false);
             assert_eq!(kernel.ptx.matches("ld.global.v4.b32").count(), 3);
             assert_eq!(kernel.ptx.matches("st.global.v4.f32").count(), 2);
             assert_eq!(kernel.ptx.matches("bar.sync 0;").count(), 2);

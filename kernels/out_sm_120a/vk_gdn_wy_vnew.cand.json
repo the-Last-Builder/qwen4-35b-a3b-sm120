@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_wy_vnew",
-      "sha256": "f3b5ca3ffd80726fe981af2c2415c3e3d346cb65339eb5e7e7581f1277b046bb",
+      "sha256": "433c0d43a725eccfe113b9db83557e9a3549b5de1a0ddc05042e4dbadc8dcc73",
       "source": "vk_gdn_wy_vnew.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -117,6 +117,22 @@
               "Dim": {
                 "expr": {
                   "Param": 7
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 8
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 9
                 },
                 "dtype": "U32"
               }

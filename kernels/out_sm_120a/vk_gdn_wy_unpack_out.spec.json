@@ -1,8 +1,16 @@
 {
   "op_name": "gdn_wy_unpack_out",
   "dims": {
+    "max_rows": {
+      "max": 32768,
+      "min": 1
+    },
+    "seqs": {
+      "max": 256,
+      "min": 1
+    },
     "valid": {
-      "max": 2048,
+      "max": 16384,
       "min": 1
     }
   },
@@ -13,7 +21,7 @@
       "kind": "buffer",
       "name": "o_chunk",
       "shape": [
-        "32",
+        "seqs",
         "32",
         "64",
         "128"
@@ -32,7 +40,7 @@
         "valid"
       ],
       "value_range": {
-        "max": 2047.0,
+        "max": 16383.0,
         "min": 0.0
       }
     },
@@ -48,7 +56,7 @@
         "valid"
       ],
       "value_range": {
-        "max": 4095.0,
+        "max": 32767.0,
         "min": 0.0
       }
     },
@@ -58,7 +66,7 @@
       "kind": "buffer",
       "name": "o",
       "shape": [
-        "4096",
+        "max_rows",
         "32",
         "128"
       ],
@@ -72,6 +80,20 @@
       "dtype": "u32",
       "kind": "scalar",
       "name": "valid",
+      "positive": true
+    },
+    {
+      "binds_dim": "seqs",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "seqs",
+      "positive": true
+    },
+    {
+      "binds_dim": "max_rows",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "max_rows",
       "positive": true
     }
   ],
@@ -97,16 +119,42 @@
       "op": "reshape",
       "out": "table",
       "shape": [
-        "2048",
+        "64 * seqs",
         "32",
         "128"
       ]
     },
     {
+      "axis": 0,
+      "end": "1",
+      "input": "table",
+      "op": "slice",
+      "out": "padded_first",
+      "start": "0"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "padded_first"
+      ],
+      "op": "pointwise",
+      "out": "padded_zero"
+    },
+    {
+      "axis": 0,
+      "inputs": [
+        "table",
+        "padded_zero"
+      ],
+      "op": "concat",
+      "out": "padded"
+    },
+    {
       "indices": "source_rows",
       "op": "gather",
       "out": "values",
-      "table": "table"
+      "table": "padded"
     },
     {
       "base": "o",

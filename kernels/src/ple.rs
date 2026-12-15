@@ -158,10 +158,11 @@ fn gate(materialize: bool) -> Kernel {
 // Read the immutable history snapshot and current chunk through one row view.
 fn conv_window() -> Kernel {
     let (mut s, mut k) = OpSpec::new("ple_conv_window");
-    let rows = s.bf16(&mut k, "rows", &["65536", "8192"], "in");
-    let taps = s.ids(&mut k, "taps", &["tokens", "9"], 65536);
+    let rows = s.bf16(&mut k, "rows", &["row_cap", "8192"], "in");
+    let taps = s.ids(&mut k, "taps", &["tokens", "9"], 2 * MAX_TOKENS);
     let windows = s.bf16(&mut k, "windows", &["tokens", "9", "8192"], "out");
     s.tokens(&mut k);
+    let row_cap = s.dim(&mut k, "row_cap", 1, 2 * MAX_TOKENS);
     let t = k.ctaid_x();
     let j = k.ctaid_y();
     let half = k.ctaid_z();
@@ -169,11 +170,11 @@ fn conv_window() -> Kernel {
     let index = k.mad_lo_u32_imm(t, 9, j);
     let row = id_at(&mut k, taps, index);
     let vector = k.mad_lo_u32_imm(half, 512, tid);
-    let src = k.global_addr_2d(rows, row, 16384, vector, 16);
+    let values = guarded_load8(&mut k, rows, row, row_cap, 16384, vector);
     let dst = k.global_addr_2d(windows, index, 16384, vector, 16);
-    let x = k.ld_global_v4_b32(src, 0);
-    k.st_global_v4_b32(dst, 0, x);
-    s.math = vec![gather("windows", "rows", "taps")];
+    store8(&mut k, dst, 0, values);
+    s.math.extend(padded_table("padded", "rows"));
+    s.math.push(gather("windows", "padded", "taps"));
     s.finish(k, "window", ["tokens", "9", "2"], 512)
 }
 

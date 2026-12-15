@@ -6,15 +6,16 @@
       "variant": "indexed",
       "symbol": "vk_gather_tail_masked",
       "cubin": "vk_gather_tail_masked.cubin",
-      "cubin_sha256": "fb8ff7d64564e30a060aa797df4ea035a12947f48c73f4ffb1b835565f4d8bb3",
+      "cubin_sha256": "ede3b9bf275bd3b60171ff23cf2c725a073b8b9eb840ea5a8be5a2bf307822e4",
       "vkcert": "vk_gather_tail_masked.cubin.vkcert.json",
-      "vkcert_sha256": "6359074c50295ba8566b12b7f21a52c512d81fdb6c5194a4da05959a131598c4",
+      "vkcert_sha256": "218994693c6976e8fb36b2e088326ac76f807c01e1f92b74dccf21f7c2b7368f",
       "candidate": "vk_gather_tail_masked.candidate.json",
       "params": [
         "x",
         "tail_indices",
         "tail",
-        "seqs"
+        "seqs",
+        "max_rows"
       ],
       "grid": [
         "seqs",
@@ -90,9 +91,9 @@
       "variant": "paged",
       "symbol": "vk_qsa_index_score",
       "cubin": "vk_qsa_index_score.cubin",
-      "cubin_sha256": "decddf198caa9fe966e20152b4313fae51ab28560a48d3e762d5ca384e74c972",
+      "cubin_sha256": "8cc57fe1e16ce53650cae5915095a5bb9aa53f333df625096c59bbb62edc5f73",
       "vkcert": "vk_qsa_index_score.cubin.vkcert.json",
-      "vkcert_sha256": "9ff6ea07d01049482082a8c32fe20ab64af108f04590023a3a05540c18a5bd05",
+      "vkcert_sha256": "bd91b3aea5fb14ba9791bd725ab496a18b3284e26a160bd55ca7ece0621d0f80",
       "candidate": "vk_qsa_index_score.candidate.json",
       "params": [
         "iq",
@@ -103,7 +104,9 @@
         "ranks",
         "scores",
         "tokens",
-        "max_groups"
+        "max_groups",
+        "kv_pages_m1",
+        "seq_slots"
       ],
       "grid": [
         "max_groups",

@@ -1,6 +1,10 @@
 {
   "op_name": "gather_tail_rows",
   "dims": {
+    "max_rows": {
+      "max": 32768,
+      "min": 1
+    },
     "seqs": {
       "max": 32768,
       "min": 1
@@ -13,7 +17,7 @@
       "kind": "buffer",
       "name": "x",
       "shape": [
-        "32768",
+        "max_rows",
         "2048"
       ],
       "value_range": {
@@ -50,6 +54,13 @@
       "kind": "scalar",
       "name": "seqs",
       "positive": true
+    },
+    {
+      "binds_dim": "max_rows",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "max_rows",
+      "positive": true
     }
   ],
   "numerics": {
@@ -59,10 +70,36 @@
   },
   "math": [
     {
+      "axis": 0,
+      "end": "1",
+      "input": "x",
+      "op": "slice",
+      "out": "padded_first",
+      "start": "0"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "padded_first"
+      ],
+      "op": "pointwise",
+      "out": "padded_zero"
+    },
+    {
+      "axis": 0,
+      "inputs": [
+        "x",
+        "padded_zero"
+      ],
+      "op": "concat",
+      "out": "padded"
+    },
+    {
       "indices": "tail_indices",
       "op": "gather",
       "out": "tail",
-      "table": "x"
+      "table": "padded"
     }
   ]
 }

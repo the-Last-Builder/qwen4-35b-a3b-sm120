@@ -16,6 +16,9 @@ pub const LAYERS: usize = 40;
 pub const PLE_LAYER: usize = 1;
 pub const EXPERTS: u64 = 256;
 pub(crate) const MAX_BATCH_TOKENS: u64 = 4096;
+pub(crate) const MAX_BATCH_SEQS: usize = 31;
+pub(crate) const MAX_SEQ_SLOTS: u32 = 256;
+pub(crate) const MAX_KV_PAGES: u32 = 262_144;
 pub const CONTEXT: usize = 1_048_576;
 pub const EOS_IDS: [u32; 2] = [248_044, 248_046];
 
@@ -151,10 +154,16 @@ impl Qwen4Config {
                 "invalid packed batch limits",
             ));
         }
-        if r.max_batch_seqs >= 32 || r.per_seq_slots != 32 || r.kv_pool_pages != 49152 {
+        if r.kv_pool_pages > MAX_KV_PAGES
+            || !(2..=MAX_SEQ_SLOTS).contains(&r.per_seq_slots)
+            || r.max_batch_seqs > MAX_BATCH_SEQS
+            || r.max_batch_seqs >= r.per_seq_slots as usize
+        {
             return Err(Diagnostic::verify(
                 "state capacity",
-                "49152 pages, 32 slots and at most 31 active sequences",
+                format!(
+                    "0 (auto) or 1..={MAX_KV_PAGES} pages, 2..={MAX_SEQ_SLOTS} slots, at most {MAX_BATCH_SEQS} sequences and fewer sequences than slots"
+                ),
                 format!(
                     "pages={}, slots={}, seqs={}",
                     r.kv_pool_pages, r.per_seq_slots, r.max_batch_seqs
@@ -195,10 +204,10 @@ impl Default for RuntimeOptions {
     fn default() -> Self {
         Self {
             ple_on_host: false,
-            max_model_len: CONTEXT,
-            max_batch_tokens: 2048,
-            max_batch_seqs: 16,
-            kv_pool_pages: 49152,
+            max_model_len: 16_384,
+            max_batch_tokens: MAX_BATCH_TOKENS as usize,
+            max_batch_seqs: MAX_BATCH_SEQS,
+            kv_pool_pages: 0,
             per_seq_slots: 32,
             dram_frames: None,
         }
@@ -206,6 +215,16 @@ impl Default for RuntimeOptions {
 }
 
 impl RuntimeOptions {
+    // Auto mode has no device sample on the CPU. The GPU runner owns the page
+    // table and replaces this certified upper bound with the live capacity.
+    pub(crate) fn page_bound(self) -> u32 {
+        if self.kv_pool_pages == 0 {
+            MAX_KV_PAGES
+        } else {
+            self.kv_pool_pages
+        }
+    }
+
     pub fn from_env() -> Result<Self, Diagnostic> {
         fn read<T: FromStr>(name: &str) -> Result<Option<T>, Diagnostic> {
             let Some(value) = env::var_os(name) else {
@@ -272,6 +291,23 @@ mod tests {
         cfg.validate().unwrap();
         cfg.runtime.max_batch_tokens += 1;
         assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn automatic_pool_defaults_and_certified_limits() {
+        let mut cfg = Qwen4Config::default();
+        let r = cfg.runtime;
+        assert_eq!((r.kv_pool_pages, r.per_seq_slots), (0, 32));
+        assert_eq!(
+            (r.max_batch_tokens, r.max_batch_seqs, r.max_model_len),
+            (4096, 31, 16_384)
+        );
+        for (pages, slots, seqs) in [(262_145, 32, 31), (0, 1, 1), (0, 257, 31), (0, 256, 32)] {
+            cfg.runtime.kv_pool_pages = pages;
+            cfg.runtime.per_seq_slots = slots;
+            cfg.runtime.max_batch_seqs = seqs;
+            assert!(cfg.validate().is_err());
+        }
     }
 
     #[test]

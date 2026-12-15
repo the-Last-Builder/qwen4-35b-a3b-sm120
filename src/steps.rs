@@ -14,6 +14,10 @@ use makos::Diagnostic;
 use makos::step::{BufId, DType, DimExpr, OpId, ProgramBuilder, StepBuilder, StepGraph, VarId};
 use makos::weights::WeightBindings;
 
+const CONV_ROWS: u64 = 8192;
+const MAX_CHUNKS: u64 = MAX_BATCH_TOKENS.div_ceil(CHUNK as u64) + DEPTH_SLOTS as u64;
+const PADDED_ROWS: u64 = (4 * MAX_BATCH_TOKENS.div_ceil(16) + EXPERTS) * 32;
+
 pub fn build(
     options: RuntimeOptions,
     manifest: &KernelManifest,
@@ -52,7 +56,7 @@ struct ConvWorkspace {
 impl ConvWorkspace {
     fn declare(b: &mut StepBuilder, tokens: VarId, name: &str) -> Self {
         Self {
-            rows: b.workspace(format!("conv_rows_{name}"), DType::BF16, [8192, WIDTH]),
+            rows: b.workspace(format!("conv_rows_{name}"), DType::BF16, [CONV_ROWS, WIDTH]),
             sum: b.workspace(
                 format!("conv_sum_{name}"),
                 DType::F32,
@@ -92,7 +96,6 @@ struct WyWorkspace {
 
 impl WyWorkspace {
     fn declare(b: &mut StepBuilder, batch: &Batch) -> Self {
-        const MAX_CHUNKS: u64 = MAX_BATCH_TOKENS.div_ceil(CHUNK as u64) + DEPTH_SLOTS as u64;
         let mut chunk = |name: &str, elements: u64| {
             b.workspace(
                 name,
@@ -137,7 +140,7 @@ impl WyWorkspace {
                 DType::F32,
                 [DimExpr::var(batch.seqs), (32u64 * 64 * 128).into()],
             ),
-            o_chunk: b.workspace("wy_o_chunk", DType::F32, [32u64, 32, 64, 128]),
+            o_chunk: b.workspace("wy_o_chunk", DType::F32, [DEPTH_SLOTS as u64, 32, 64, 128]),
         }
     }
 }
@@ -172,7 +175,6 @@ impl GroupedWorkspace {
         let chunks = t.clone().ceil_div(16);
         // Eight ranks per token, 32 rows per tile and one rounding tile per expert.
         let tiles = chunks.clone() * 4 + EXPERTS;
-        const MAX_ROWS: u64 = (4 * MAX_BATCH_TOKENS.div_ceil(16) + EXPERTS) * 32;
         let rows = tiles.clone() * 32;
         let intermediate = [rows.clone(), 512.into()];
         Self {
@@ -188,11 +190,11 @@ impl GroupedWorkspace {
             x: b.workspace("moe_x", FP8E4M3, [t, HIDDEN.into()]),
             // Indexed pack/unpack require the full physical views, not just live rows.
             sorted: std::array::from_fn(|i| {
-                b.workspace(format!("moe_sorted_{i}"), FP8E4M3, [MAX_ROWS, HIDDEN])
+                b.workspace(format!("moe_sorted_{i}"), FP8E4M3, [PADDED_ROWS, HIDDEN])
             }),
-            scales: b.workspace("moe_sorted_scales", F32, [MAX_ROWS, 16]),
+            scales: b.workspace("moe_sorted_scales", F32, [PADDED_ROWS, 16]),
             down: std::array::from_fn(|i| {
-                b.workspace(format!("moe_down_{i}"), BF16, [MAX_ROWS, HIDDEN])
+                b.workspace(format!("moe_down_{i}"), BF16, [PADDED_ROWS, HIDDEN])
             }),
             gate: b.workspace("moe_gate", BF16, intermediate.clone()),
             up: b.workspace("moe_up", BF16, intermediate.clone()),
@@ -320,7 +322,11 @@ impl Workspace {
             // The zeroing adapter stores a full 2048-float tile starting at row tokens.
             decay: b.workspace("gdn_decay", DType::F32, [MAX_BATCH_TOKENS + 64, 32]),
             beta: b.workspace("gdn_beta", DType::F32, [MAX_BATCH_TOKENS + 64, 32]),
-            matrix: b.workspace("compact_matrix", DType::F32, [32u64, 32, 128, 128]),
+            matrix: b.workspace(
+                "compact_matrix",
+                DType::F32,
+                [DEPTH_SLOTS as u64, 32, 128, 128],
+            ),
             o: b.workspace(
                 "attention_accumulator",
                 DType::F32,
@@ -332,11 +338,7 @@ impl Workspace {
                 DType::F32,
                 [DimExpr::var(batch.groups), 64.into()],
             ),
-            index: b.workspace(
-                "qsa_index_qk",
-                DType::BF16,
-                [MAX_BATCH_TOKENS * 640 + HIDDEN],
-            ),
+            index: b.workspace("qsa_index_qk", DType::BF16, [MAX_BATCH_TOKENS, 640]),
             sums: b.workspace("qsa_index_sums", DType::F32, [MAX_BATCH_TOKENS, 128]),
             mean: b.workspace(
                 "qsa_index_mean",
@@ -425,11 +427,13 @@ impl Step<'_> {
         let last = if self.decode {
             w.x
         } else {
-            self.rows(
-                ops.gather_tail_masked,
-                &[w.x, b.tail_indices, w.tail],
-                b.seqs,
-            );
+            self.program.call(ops.gather_tail_masked, |c| {
+                c.buf(w.x)
+                    .buf(b.tail_indices)
+                    .buf(w.tail)
+                    .dim(b.seqs)
+                    .dim(MAX_BATCH_TOKENS);
+            });
             w.tail
         };
         self.project(last, weights.head, w.raw_logits, b.seqs);
@@ -545,22 +549,28 @@ impl Step<'_> {
             c.state_at(self.state.sequence, offset)
                 .buf(inputs.sources)
                 .buf_at(scratch.rows, b.tokens * (WIDTH * 2))
-                .dim(inputs.chunks.clone());
+                .dim(inputs.chunks.clone())
+                .dim(b.per_seq_slots_m1);
             if load == ops.gdn_conv_load {
                 c.buf(b.slots).buf(b.lengths).buf(b.queries);
             }
         });
-        self.rows(
-            ops.gdn_conv_prefill,
-            &[scratch.rows, weight, inputs.taps, scratch.sum],
-            b.tokens,
-        );
+        self.program.call(ops.gdn_conv_prefill, |c| {
+            c.buf(scratch.rows)
+                .buf(weight)
+                .buf(inputs.taps)
+                .buf(scratch.sum)
+                .dim(b.tokens)
+                .dim(CONV_ROWS);
+        });
         self.program.call(commit, |c| {
             c.buf(scratch.rows)
                 .buf(inputs.tail)
                 .buf(inputs.destinations)
                 .state_at(self.state.sequence, offset)
-                .dim(inputs.chunks.clone());
+                .dim(inputs.chunks.clone())
+                .dim(b.per_seq_slots_m1)
+                .dim(CONV_ROWS);
         });
     }
 
@@ -580,8 +590,8 @@ impl Step<'_> {
         let matrix = layer * state::MATRIX_LAYER;
         let gates = [w.a, w.b, g.a_log, g.dt_bias, w.decay, w.beta];
         let output = if self.decode {
-            // Skip the reserved row of 6 or 256 physical chunk codes, not the
-            // fresh-state rows: their destination slots must still be written.
+            // Only the convolution transfer table has a reserved prefix.
+            // Fresh real slots still have nonzero destinations.
             self.program.call(ops.gdn_conv_decode_direct, |c| {
                 c.buf(w.raw)
                     .buf(g.conv)
@@ -590,6 +600,7 @@ impl Step<'_> {
                     .state_at(self.state.sequence, conv)
                     .buf(scratch.sum)
                     .dim(b.tokens)
+                    .dim(b.per_seq_slots_m1)
                     .buf(b.slots)
                     .buf(b.lengths)
                     .buf(b.queries);
@@ -605,11 +616,12 @@ impl Step<'_> {
                     .buf(scratch.rows)
                     .buf(w.decay)
                     .buf(w.beta)
-                    .buf_at(b.matrix_destinations, 256u64 * 4)
+                    .buf(b.gdn_direct_dests)
                     .buf(b.positions)
                     .state_at(self.state.sequence, matrix)
                     .buf(w.o)
-                    .dim(b.tokens);
+                    .dim(b.tokens)
+                    .dim(b.per_seq_slots_m1);
             });
             w.o
         } else {
@@ -632,14 +644,16 @@ impl Step<'_> {
                 c.state_at(self.state.sequence, matrix)
                     .buf(b.matrix_sources)
                     .buf(w.matrix)
-                    .dim((b.seqs + 1) * 256);
+                    .dim((b.seqs + 1) * 256)
+                    .dim(b.per_seq_slots_m1);
             });
             self.wy_prefill(layer as usize);
             self.program.call(ops.gdn_matrix_commit, |c| {
                 c.buf(w.matrix)
                     .buf(b.matrix_destinations)
                     .state_at(self.state.sequence, matrix)
-                    .dim((b.seqs + 1) * 256);
+                    .dim((b.seqs + 1) * 256)
+                    .dim(b.per_seq_slots_m1);
             });
             w.qk
         };
@@ -660,7 +674,8 @@ impl Step<'_> {
                 c.state(self.state.sequence)
                     .buf(b.matrix_sources)
                     .buf_at(buf, b.tokens * stride)
-                    .dim(tiles);
+                    .dim(tiles)
+                    .dim(b.per_seq_slots_m1);
             });
         }
     }
@@ -670,19 +685,17 @@ impl Step<'_> {
         let (a, x) = (&batch.wy, &w.wy);
         let v = &x.views[layer];
         let chunks = a.chunks;
-        self.rows(
-            ops.gdn_wy_prefix,
-            &[
-                w.decay,
-                w.beta,
-                a.chunk_rows,
-                a.tril,
-                x.prefix,
-                x.beta,
-                a.sentinel,
-            ],
-            chunks,
-        );
+        self.program.call(ops.gdn_wy_prefix, |c| {
+            c.buf(w.decay)
+                .buf(w.beta)
+                .buf(a.chunk_rows)
+                .buf(a.tril)
+                .buf(x.prefix)
+                .buf(x.beta)
+                .buf(a.sentinel)
+                .dim(chunks)
+                .dim(MAX_BATCH_TOKENS);
+        });
         self.rows(
             ops.gdn_wy_pack_chunk_fast,
             &[
@@ -773,6 +786,9 @@ impl Step<'_> {
                     .buf_at(a.resets, slot)
                     .buf(w.matrix)
                     .dim(seqs)
+                    // Compact slots match the fused projection, not physical slot IDs.
+                    .dim(DEPTH_SLOTS as u64)
+                    .dim(MAX_CHUNKS)
                     .dim(active.clone());
             });
             // Packed QK is dead after packing. Scatter O there before reusing o_chunk.
@@ -782,6 +798,8 @@ impl Step<'_> {
                     .buf_at(a.rows, row)
                     .buf(w.qk)
                     .dim(valid)
+                    .dim(seqs)
+                    .dim(MAX_BATCH_TOKENS)
                     .dim(active);
             });
         }
@@ -812,6 +830,7 @@ impl Step<'_> {
                 .buf(b.kv_rows)
                 .state_at(self.state.kv, plane)
                 .dim(b.tokens)
+                .dim(b.kv_pool_pages_m1)
                 .buf(b.pages);
         });
         if self.decode {
@@ -821,16 +840,10 @@ impl Step<'_> {
                     .buf(b.tail_rows)
                     .state_at(self.state.sequence, tail)
                     .buf(w.mean)
-                    .dim(b.tokens);
+                    .dim(b.tokens)
+                    .dim(b.per_seq_slots_m1);
             });
         } else {
-            // A virtual masked tail yields a real BF16 zero row just beyond the largest index projection.
-            self.program.call(ops.gather_tail_masked, |c| {
-                c.buf(w.x)
-                    .buf(b.zero_row)
-                    .buf_at(w.index, MAX_BATCH_TOKENS * 640 * 2)
-                    .dim(1u64);
-            });
             self.program.call(ops.qsa_index_prefill, |c| {
                 c.buf(w.index)
                     .buf(b.index_rows)
@@ -838,14 +851,18 @@ impl Step<'_> {
                     .state_at(self.state.sequence, tail)
                     .buf(w.sums)
                     .buf(w.mean)
-                    .dim(b.groups);
+                    .dim(b.groups)
+                    .dim(b.per_seq_slots_m1)
+                    .dim(MAX_BATCH_TOKENS);
             });
             self.program.call(ops.qsa_index_commit, |c| {
                 c.buf(w.sums)
                     .buf(b.last)
                     .buf(b.tail_rows)
                     .state_at(self.state.sequence, tail)
-                    .dim(b.seqs);
+                    .dim(b.seqs)
+                    .dim(b.per_seq_slots_m1)
+                    .dim(MAX_BATCH_TOKENS);
             });
         }
         self.rows(
@@ -858,7 +875,9 @@ impl Step<'_> {
                 .buf(b.completed)
                 .buf(b.ik_rows)
                 .state_at(self.state.kv, plane + 65536)
-                .dim(b.completed_groups);
+                .dim(b.completed_groups)
+                .dim(b.kv_pool_pages_m1)
+                .dim(MAX_BATCH_TOKENS);
         });
         self.program.call(ops.qsa_index_score_fast, |c| {
             c.buf(w.iq)
@@ -869,7 +888,9 @@ impl Step<'_> {
                 .buf(b.ranks)
                 .buf(w.index_scores[layer as usize])
                 .dim(b.tokens)
-                .dim(b.max_groups);
+                .dim(b.max_groups)
+                .dim(b.kv_pool_pages_m1)
+                .dim(b.per_seq_slots);
         });
         self.program.call(ops.qsa_topk_select, |c| {
             c.buf(w.index_scores[layer as usize])
@@ -888,6 +909,7 @@ impl Step<'_> {
                 .buf(b.tails)
                 .buf(w.selected)
                 .dim(b.tokens)
+                .dim(b.per_seq_slots)
                 .dim(b.max_groups);
         });
         if self.decode {
@@ -910,7 +932,8 @@ impl Step<'_> {
                     .buf(b.split_kv_lens)
                     .buf(w.split_parts)
                     .buf(w.split_lse)
-                    .dim(b.seqs);
+                    .dim(b.seqs)
+                    .dim(b.kv_pool_pages_m1);
             });
             self.program.call(ops.qsa_attention_reduce_gate, |c| {
                 c.buf(w.split_parts)
@@ -929,7 +952,8 @@ impl Step<'_> {
                     .buf(w.selected)
                     .buf(b.kv_lens)
                     .buf(w.o)
-                    .dim(b.tokens);
+                    .dim(b.tokens)
+                    .dim(b.kv_pool_pages_m1);
             });
             self.rows(ops.qsa_attention_gate_bf16, &[w.o, w.qg, w.heads], b.tokens);
         }
@@ -1059,11 +1083,15 @@ impl Step<'_> {
             &[ids, ids, ids, g.sorted[layer], g.scales],
             tiles.clone(),
         );
-        self.rows(
-            ops.moe_pack_e4m3,
-            &[g.x, w.scales, g.destinations, g.sorted[layer], g.scales],
-            b.tokens,
-        );
+        self.program.call(ops.moe_pack_e4m3, |c| {
+            c.buf(g.x)
+                .buf(w.scales)
+                .buf(g.destinations)
+                .buf(g.sorted[layer])
+                .buf(g.scales)
+                .dim(b.tokens)
+                .dim(PADDED_ROWS);
+        });
         for (projection, output) in [(&m.gate, g.gate), (&m.up, g.up)] {
             self.rows(
                 ops.moe_fp8_grouped_gate_up_mma,
@@ -1097,10 +1125,12 @@ impl Step<'_> {
             ],
             tiles.clone(),
         );
-        self.rows(
-            ops.moe_unpack_bf16,
-            &[g.down[layer], g.destinations, w.routed[layer]],
-            b.tokens,
-        );
+        self.program.call(ops.moe_unpack_bf16, |c| {
+            c.buf(g.down[layer])
+                .buf(g.destinations)
+                .buf(w.routed[layer])
+                .dim(b.tokens)
+                .dim(PADDED_ROWS);
+        });
     }
 }

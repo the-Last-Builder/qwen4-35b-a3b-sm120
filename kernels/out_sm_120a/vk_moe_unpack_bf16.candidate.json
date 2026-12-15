@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_moe_unpack_bf16",
-      "sha256": "508670f1f7a27694540333888d60c3fa896ae530043e6ddf6edd52fa85202e77",
+      "sha256": "49349eef4bf6fb8621d37cc8268b4d1a84471ab0e5dc0b98b6eefd08bb4a5ed2",
       "source": "vk_moe_unpack_bf16.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -77,6 +77,14 @@
               "Dim": {
                 "expr": {
                   "Param": 3
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 4
                 },
                 "dtype": "U32"
               }

@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_ple_conv_load",
-      "sha256": "9099059f5578e978fb3dc5b71418d1c948d305401cd987edd448c56fe4466b5f",
+      "sha256": "a998c19e958fa8938b268359a7428aac9fc781fbf32d3b6dcd46e8823dac918f",
       "source": "vk_ple_conv_load.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -77,6 +77,14 @@
               "Dim": {
                 "expr": {
                   "Param": 3
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 4
                 },
                 "dtype": "U32"
               }

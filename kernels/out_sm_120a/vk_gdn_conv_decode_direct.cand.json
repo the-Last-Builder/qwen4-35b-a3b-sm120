@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_conv_decode_direct",
-      "sha256": "973a10b05cc3027f5a4c623c1397fdfea74eab70c8f27170448cc3e2d76b86a6",
+      "sha256": "784704fca8ce8773b2cbcbdef687cfbc81afca118c6b4993fa1ef66d3ec752a7",
       "source": "vk_gdn_conv_decode_direct.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -107,6 +107,14 @@
               "Dim": {
                 "expr": {
                   "Param": 6
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 7
                 },
                 "dtype": "U32"
               }

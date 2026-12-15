@@ -293,15 +293,16 @@
       "variant": "indexed",
       "symbol": "vk_gather_tail_rows",
       "cubin": "vk_gather_tail_rows.cubin",
-      "cubin_sha256": "50c1447ddbaeac14da51f60a08375e371bbb9bc904ed062f0610a654615437a8",
+      "cubin_sha256": "e53538678e16ae12d3f0eb38acc6c46904dc5a8d73325bc39f850290895472e8",
       "vkcert": "vk_gather_tail_rows.cubin.vkcert.json",
-      "vkcert_sha256": "9ccaf77edf3ec3424cef39179f122d38eec81b467e1f67e17979c3a739c457ec",
+      "vkcert_sha256": "7cd2298f6353a3f75741525391763e4e18238703ece8173324e75e2d0ddbf7f6",
       "candidate": "vk_gather_tail_rows.candidate.json",
       "params": [
         "x",
         "tail_indices",
         "tail",
-        "seqs"
+        "seqs",
+        "max_rows"
       ],
       "grid": [
         "seqs",
@@ -313,7 +314,7 @@
         1,
         1
       ],
-      "regs": 16,
+      "regs": 18,
       "spills": 0
     },
     {

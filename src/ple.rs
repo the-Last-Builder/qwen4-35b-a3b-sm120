@@ -1,6 +1,6 @@
 //! The three small I64 hash parameters stay on the host. The FP8 table is still a
 //! direct checkpoint binding and never traverses this parser.
-use crate::config::{EOS_IDS, VOCAB};
+use crate::config::{EOS_IDS, MAX_SEQ_SLOTS, VOCAB};
 use makos::Diagnostic;
 use makos::model::StepBatch;
 use serde_json::Value;
@@ -119,8 +119,14 @@ struct History {
     ids: [u32; 2],
 }
 
-#[derive(Clone, Default)]
-pub(crate) struct SlotHistory([History; 32]);
+#[derive(Clone)]
+pub(crate) struct SlotHistory([History; MAX_SEQ_SLOTS as usize]);
+
+impl Default for SlotHistory {
+    fn default() -> Self {
+        Self([History::default(); MAX_SEQ_SLOTS as usize])
+    }
+}
 
 impl SlotHistory {
     pub fn rows(

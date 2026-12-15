@@ -1,6 +1,10 @@
 {
   "op_name": "gdn_output_prefill",
   "dims": {
+    "max_rows": {
+      "max": 32768,
+      "min": 1
+    },
     "tokens": {
       "max": 32768,
       "min": 1
@@ -28,7 +32,7 @@
       "kind": "buffer",
       "name": "z_table",
       "shape": [
-        "32768",
+        "max_rows",
         "32",
         "128"
       ],
@@ -72,7 +76,7 @@
       "kind": "buffer",
       "name": "y",
       "shape": [
-        "32768",
+        "max_rows",
         "32",
         "128"
       ],
@@ -86,6 +90,13 @@
       "dtype": "u32",
       "kind": "scalar",
       "name": "tokens",
+      "positive": true
+    },
+    {
+      "binds_dim": "max_rows",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "max_rows",
       "positive": true
     }
   ],

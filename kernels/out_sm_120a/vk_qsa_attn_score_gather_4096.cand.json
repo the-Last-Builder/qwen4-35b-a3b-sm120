@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_qsa_attn_score_gather_4096",
-      "sha256": "ab698f9c4a0de28bf3ccbd8b9e166d75fa5e820d493271f23020c672da041e46",
+      "sha256": "4f7036eaf2cc9274abc0aefe641b07227f0fa9652c120faaf293865c6c2f9811",
       "source": "vk_qsa_attn_score_gather_4096.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -117,6 +117,14 @@
               "Dim": {
                 "expr": {
                   "Param": 7
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 8
                 },
                 "dtype": "U32"
               }

@@ -1,37 +1,48 @@
 .version 8.7
 .target sm_120a
 .address_size 64
-.visible .entry vk_gdn_wy_unpack_out(.param .u64 o_chunk, .param .u64 source_rows, .param .u64 rows, .param .u64 o, .param .u32 valid)
+.visible .entry vk_gdn_wy_unpack_out(.param .u64 o_chunk, .param .u64 source_rows, .param .u64 rows, .param .u64 o, .param .u32 valid, .param .u32 seqs, .param .u32 max_rows)
 {
-    .reg .b32 %r<11>;
+    .reg .pred %p<2>;
+    .reg .b32 %r<13>;
     .reg .b64 %rd<14>;
-    .reg .f32 %f<1>;
+    .reg .f32 %f<2>;
     ld.param.u64 %rd0, [o_chunk];
     ld.param.u64 %rd1, [source_rows];
     ld.param.u64 %rd2, [rows];
     ld.param.u64 %rd3, [o];
     ld.param.u32 %r0, [valid];
-    mov.u32 %r1, %ctaid.x;
-    mov.u32 %r2, %ctaid.y;
-    mov.u32 %r3, %tid.x;
-    mul.wide.u32 %rd4, %r1, 4;
+    ld.param.u32 %r1, [seqs];
+    ld.param.u32 %r2, [max_rows];
+    mov.u32 %r3, %ctaid.x;
+    mov.u32 %r4, %ctaid.y;
+    mov.u32 %r5, %tid.x;
+    mul.wide.u32 %rd4, %r3, 4;
     add.u64 %rd5, %rd1, %rd4;
-    ld.global.u32 %r4, [%rd5];
-    mul.wide.u32 %rd6, %r1, 4;
+    ld.global.u32 %r6, [%rd5];
+    mul.wide.u32 %rd6, %r3, 4;
     add.u64 %rd7, %rd2, %rd6;
-    ld.global.u32 %r5, [%rd7];
-    shr.u32 %r6, %r4, 6;
-    and.b32 %r7, %r4, 63;
-    mad.lo.u32 %r8, %r6, 32, %r2;
-    mad.lo.u32 %r9, %r8, 64, %r7;
-    mul.wide.u32 %rd8, %r9, 512;
-    mad.wide.u32 %rd9, %r3, 4, %rd8;
+    ld.global.u32 %r7, [%rd7];
+    setp.ge.u32 %p0, %r7, %r2;
+    @%p0 bra L_DONE;
+    shr.u32 %r8, %r6, 6;
+    and.b32 %r9, %r6, 63;
+    mad.lo.u32 %r10, %r8, 32, %r4;
+    mad.lo.u32 %r11, %r10, 64, %r9;
+    mul.wide.u32 %rd8, %r11, 512;
+    mad.wide.u32 %rd9, %r5, 4, %rd8;
     add.u64 %rd10, %rd0, %rd9;
-    ld.global.f32 %f0, [%rd10];
-    mad.lo.u32 %r10, %r5, 32, %r2;
-    mul.wide.u32 %rd11, %r10, 512;
-    mad.wide.u32 %rd12, %r3, 4, %rd11;
+    mov.f32 %f0, 0f00000000;
+    setp.lt.u32 %p1, %r8, %r1;
+    @!%p1 bra L_ENDIF_0;
+    ld.global.f32 %f1, [%rd10];
+    mov.f32 %f0, %f1;
+L_ENDIF_0:
+    mad.lo.u32 %r12, %r7, 32, %r4;
+    mul.wide.u32 %rd11, %r12, 512;
+    mad.wide.u32 %rd12, %r5, 4, %rd11;
     add.u64 %rd13, %rd3, %rd12;
     st.global.f32 [%rd13], %f0;
+L_DONE:
     ret;
 }

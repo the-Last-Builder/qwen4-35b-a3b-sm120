@@ -4,12 +4,10 @@ use serde_json::json;
 #[cfg(test)]
 mod tests;
 
-const PAGE_STRIDE_BYTES: u32 = 675_840;
-const LAST_PAGE: u32 = 49_152 - 1;
-const KV_ROWS: u32 = LAST_PAGE * (PAGE_STRIDE_BYTES / 1024) + 64;
-const KV_GROUPS: u32 = LAST_PAGE * (PAGE_STRIDE_BYTES / 4096) + 8;
-pub(super) const INDEX_ROWS: u32 = LAST_PAGE * (PAGE_STRIDE_BYTES / 256) + 8;
-const TAIL_ROWS: u32 = (SLOT_COUNT - 1) * (SLOT_STRIDE_BYTES / 512) + 1;
+const KV_ROWS: StridedRows = StridedRows::paged(1024, 64);
+const KV_GROUPS: StridedRows = StridedRows::paged(4096, 8);
+pub(super) const INDEX_ROWS: StridedRows = StridedRows::paged(256, 8);
+const TAIL_ROWS: StridedRows = StridedRows::per_seq(512, 1);
 
 pub fn kernels() -> Vec<Kernel> {
     vec![
@@ -47,7 +45,7 @@ fn attention(split: bool) -> Kernel {
     });
     let batch = if split { "16*tokens" } else { "tokens" };
     let shape = [batch, "16", "1", "256"];
-    let groups = KV_GROUPS.to_string();
+    let groups = KV_GROUPS.shape();
     let kv = [groups.as_str(), "4", "2", "256"];
     let q = s.bf16(&mut k, "q", &shape, "in");
     let key = s.bf16(&mut k, "k", &kv, "in");
@@ -56,7 +54,7 @@ fn attention(split: bool) -> Kernel {
         &mut k,
         "selected",
         &[batch, if split { "33" } else { "513" }],
-        KV_GROUPS,
+        KV_GROUPS.max(),
     );
     let lens = s.buffer(
         &mut k,
@@ -69,10 +67,12 @@ fn attention(split: bool) -> Kernel {
     let out = s.buffer(&mut k, "out", "f32", &shape, "out", None);
     let lse = split.then(|| s.buffer(&mut k, "lse", "f32", &[batch, "16", "1"], "out", None));
     if split {
-        s.dim(&mut k, "tokens", 1, 32);
+        s.dim(&mut k, "tokens", 1, MAX_SEQ_SLOTS);
     } else {
         s.tokens(&mut k);
     }
+    let bound = KV_GROUPS.bind(&mut s, &mut k);
+    let last_page = k.sub_s32_imm(bound, 1);
     let kv_head = k.ctaid_x();
     let token = k.ctaid_y();
     let t = if split {
@@ -107,6 +107,7 @@ fn attention(split: bool) -> Kernel {
         let group = k.shr_u32_imm(j, 2);
         let entry = k.mad_lo_u32_imm(t, if split { 33 } else { 513 }, group);
         let page = id_at(k, table, entry);
+        let page = k.min_u32(page, last_page);
         let rank = k.add_u32(j, slot);
         // Keep producers active on tails, but never read an unfilled row.
         let bounded = k.min_u32(rank, last);
@@ -186,11 +187,11 @@ fn attention(split: bool) -> Kernel {
 fn pack() -> Kernel {
     let (mut s, mut k) = OpSpec::new("qsa_attention_pack");
     let q = s.bf16(&mut k, "q", &["tokens", "1", "4096"], "in");
-    let selected = s.ids(&mut k, "selected", &["tokens", "513"], KV_GROUPS);
+    let selected = s.ids(&mut k, "selected", &["tokens", "513"], KV_GROUPS.max());
     let indices = s.ids(&mut k, "indices", &["tokens", "16", "33"], 513);
     let queries = s.bf16(&mut k, "queries", &["tokens", "16", "4096"], "out");
     let pages = s.buffer(&mut k, "pages", "u32", &["tokens", "16", "33"], "out", None);
-    s.dim(&mut k, "tokens", 1, 32);
+    s.dim(&mut k, "tokens", 1, MAX_SEQ_SLOTS);
     let row = k.ctaid_x();
     let t = k.shr_u32_imm(row, 4);
     let d = k.tid_x();
@@ -538,19 +539,23 @@ fn kv_scatter() -> Kernel {
     let shape = ["tokens", "1", "512"];
     let key = s.bf16(&mut k, "k", &shape, "in");
     let value = s.bf16(&mut k, "v", &shape, "in");
-    let rows = s.destinations(&mut k, "rows", &["tokens", "2"], KV_ROWS, false);
-    let kv = s.bf16(&mut k, "kv", &[&KV_ROWS.to_string(), "512"], "in_out");
+    let rows = s.destinations(&mut k, "rows", &["tokens", "2"], KV_ROWS.max(), false);
+    let kv = s.bf16(&mut k, "kv", &[&KV_ROWS.shape(), "512"], "in_out");
     s.tokens(&mut k);
+    let bound = KV_ROWS.bind(&mut s, &mut k);
     let t = k.ctaid_x();
     let tid = k.tid_x();
     for (j, base) in [key, value].into_iter().enumerate() {
         let plane = k.const_u32(j as u32);
         let i = k.mad_lo_u32_imm(t, 2, plane);
         let row = id_at(&mut k, rows, i);
-        let src = k.global_addr_2d(base, t, 1024, tid, 16);
-        let dst = k.global_addr_2d(kv, row, 1024, tid, 16);
-        let v = k.ld_global_v4_b32(src, 0);
-        k.st_global_v4_b32(dst, 0, v);
+        let valid = k.setp_lt_u32(row, bound);
+        k.if_then(valid, |k| {
+            let src = k.global_addr_2d(base, t, 1024, tid, 16);
+            let dst = k.global_addr_2d(kv, row, 1024, tid, 16);
+            let v = k.ld_global_v4_b32(src, 0);
+            k.st_global_v4_b32(dst, 0, v);
+        });
     }
     s.math = vec![
         json!({"op":"concat","out":"pairs","inputs":["k","v"],"axis":1}),
@@ -561,23 +566,33 @@ fn kv_scatter() -> Kernel {
 
 fn ik_scatter() -> Kernel {
     let (mut s, mut k) = OpSpec::new("qsa_ik_scatter");
-    let ik = s.bf16(&mut k, "ik", &[&MAX_BATCH_TOKENS.to_string(), "128"], "in");
-    let completed = s.ids(&mut k, "completed", &["groups"], MAX_BATCH_TOKENS);
-    let rows = s.destinations(&mut k, "rows", &["groups"], INDEX_ROWS, false);
-    let plane = s.bf16(&mut k, "plane", &[&INDEX_ROWS.to_string(), "128"], "in_out");
-    s.dim(&mut k, "groups", 1, MAX_BATCH_TOKENS);
+    let ik = s.bf16(&mut k, "ik", &["max_rows", "128"], "in");
+    let completed = s.ids(&mut k, "completed", &["groups"], MAX_TOKENS);
+    let rows = s.destinations(&mut k, "rows", &["groups"], INDEX_ROWS.max(), false);
+    let plane = s.bf16(&mut k, "plane", &[&INDEX_ROWS.shape(), "128"], "in_out");
+    s.dim(&mut k, "groups", 1, MAX_TOKENS);
+    let bound = INDEX_ROWS.bind(&mut s, &mut k);
+    let max_rows = s.dim(&mut k, "max_rows", 1, MAX_TOKENS);
     let t = k.ctaid_x();
     let tid = k.tid_x();
     let src = id_at(&mut k, completed, t);
     let dst = id_at(&mut k, rows, t);
+    let skip = k.setp_ge_u32(dst, bound);
+    k.return_if(skip);
+    let valid = k.setp_lt_u32(src, max_rows);
     let from = k.global_addr_2d(ik, src, 256, tid, 2);
     let to = k.global_addr_2d(plane, dst, 256, tid, 2);
-    let x = k.ld_global_bf16_as_f32(from);
+    let x = k.const_f32(0.);
+    k.if_then(valid, |k| {
+        let row = k.ld_global_bf16_as_f32(from);
+        k.assign_f32(x, row);
+    });
     k.st_global_f32_as_bf16(to, x);
-    s.math = vec![
-        gather("committed", "ik", "completed"),
+    s.math.extend(padded_table("padded", "ik"));
+    s.math.extend([
+        gather("committed", "padded", "completed"),
         scatter("plane", "rows", "committed", false),
-    ];
+    ]);
     s.finish(k, "paged", ["groups", "1", "1"], 128)
 }
 
@@ -592,21 +607,32 @@ fn score_gather(bucket: Option<u32>) -> Kernel {
     };
     let width = bucket.unwrap_or(262144);
     let (mut s, mut k) = OpSpec::new(&name);
-    let table = s.ids(&mut k, "group_rows", &["32", &width.to_string()], KV_GROUPS);
-    let seqs = s.ids(&mut k, "token_seq_indices", &["tokens"], 32);
+    let table = s.ids(
+        &mut k,
+        "group_rows",
+        &["seq_slots", &width.to_string()],
+        KV_GROUPS.max(),
+    );
+    let seqs = s.ids(&mut k, "token_seq_indices", &["tokens"], MAX_SEQ_SLOTS);
     let groups = s.ids(&mut k, "groups", &["tokens", "512"], width);
     let ranks = s.ids(&mut k, "ranks", &["512"], 512);
     let counts = s.ids(&mut k, "counts", &["tokens", "1"], 513);
-    let tails = s.ids(&mut k, "tails", &["tokens", "1"], KV_GROUPS);
+    let tails = s.ids(&mut k, "tails", &["tokens", "1"], KV_GROUPS.max());
     let selected = s.buffer(&mut k, "selected", "u32", &["tokens", "513"], "out", None);
     s.tokens(&mut k);
+    let seq_slots = s.dim(&mut k, "seq_slots", 2, MAX_SEQ_SLOTS);
     let t = k.ctaid_x();
     let tid = k.tid_x();
     let i = k.mad_lo_u32_imm(t, 512, tid);
     let id = id_at(&mut k, groups, i);
     let seq = id_at(&mut k, seqs, t);
     let ptr = k.global_addr_2d(table, seq, 4 * width, id, 4);
-    let page = k.ld_global_u32(ptr);
+    let valid = k.setp_lt_u32(seq, seq_slots);
+    let page = k.const_u32(0);
+    k.if_then(valid, |k| {
+        let group = k.ld_global_u32(ptr);
+        k.assign_u32(page, group);
+    });
     let rank = id_at(&mut k, ranks, tid);
     let count = id_at(&mut k, counts, t);
     let tail = id_at(&mut k, tails, t);
@@ -619,13 +645,14 @@ fn score_gather(bucket: Option<u32>) -> Kernel {
         let p = k.add_u64_imm(out, 2048);
         k.st_global_u32(p, tail);
     });
-    s.math = vec![
-        gather("table", "group_rows", "token_seq_indices"),
+    s.math.extend(padded_table("padded", "group_rows"));
+    s.math.extend([
+        gather("table", "padded", "token_seq_indices"),
         json!({"op":"gather","out":"ranked","table":"table","indices":"groups","axis":1,"batch_dims":1}),
         pw("is_tail", "cmp_eq", &["ranks", "counts"]),
         pw("prefix", "where", &["is_tail", "tails", "ranked"]),
         json!({"op":"concat","out":"selected","inputs":["prefix","tails"],"axis":1}),
-    ];
+    ]);
     s.finish(k, "paged", ["tokens", "1", "1"], 512)
 }
 
@@ -633,16 +660,11 @@ fn index_decode() -> Kernel {
     let (mut s, mut k) = OpSpec::new("qsa_index_decode");
     let index = s.bf16(&mut k, "index", &["tokens", "5", "128"], "in");
     let positions = s.ids(&mut k, "positions", &["tokens"], 1048576);
-    let ids = s.destinations(&mut k, "tail_rows", &["tokens"], TAIL_ROWS, true);
-    let tail = s.state(
-        &mut k,
-        "tail",
-        "f32",
-        &[&TAIL_ROWS.to_string(), "128"],
-        262144.,
-    );
+    let ids = s.destinations(&mut k, "tail_rows", &["tokens"], TAIL_ROWS.max(), true);
+    let tail = s.state(&mut k, "tail", "f32", &[&TAIL_ROWS.shape(), "128"], 262144.);
     let mean = s.bf16(&mut k, "mean", &["tokens", "128"], "out");
     s.tokens(&mut k);
+    let bound = TAIL_ROWS.bind(&mut s, &mut k);
     let t = k.ctaid_x();
     let tid = k.tid_x();
     let pos = id_at(&mut k, positions, t);
@@ -653,7 +675,9 @@ fn index_decode() -> Kernel {
     let sum = k.const_f32(0.);
     k.if_then(active, |k| {
         let ptr = k.global_addr_2d(tail, slot, 512, tid, 4);
-        k.if_then(carry, |k| {
+        let valid = k.setp_lt_u32(slot, bound);
+        let resume = k.and_pred(valid, carry);
+        k.if_then(resume, |k| {
             let prev = k.ld_global_f32(ptr);
             k.assign_f32(sum, prev);
         });
@@ -661,13 +685,14 @@ fn index_decode() -> Kernel {
         let ik = k.add_u64_imm(src, 1024);
         let v = k.ld_global_bf16_as_f32(ik);
         k.add_f32_into(sum, sum, v);
-        k.st_global_f32(ptr, sum);
+        k.if_then(valid, |k| k.st_global_f32(ptr, sum));
     });
     let dst = k.global_addr_2d(mean, t, 256, tid, 2);
     let avg = k.mul_f32_imm(sum, 0.25);
     k.st_global_f32_as_bf16(dst, avg);
-    s.math = vec![
-        gather("prev", "tail", "tail_rows"),
+    s.math.extend(padded_table("padded", "tail"));
+    s.math.extend([
+        gather("prev", "padded", "tail_rows"),
         reshape("pos", "positions", &["tokens", "1"]),
         constant("rem", "mod", "pos", 4.),
         constant("reset", "cmp_eq", "rem", 0.),
@@ -676,56 +701,60 @@ fn index_decode() -> Kernel {
         slice("ik", "index", 1, 4, 5),
         reshape("x", "ik", &["tokens", "128"]),
         pw("sum", "add", &["carry", "x"]),
-        scatter("tail", "tail_rows", "sum", true),
+        gather("old", "tail", "tail_rows"),
+        pw("prior", "where", &["reset", "zero", "old"]),
+        pw("next", "add", &["prior", "x"]),
+        scatter("tail", "tail_rows", "next", true),
         reshape("active", "tail_rows", &["tokens", "1"]),
         masked("valid", "active", "sum"),
         constant("avg", "scale", "valid", 0.25),
         pw("mean", "cast_bf16", &["avg"]),
-    ];
+    ]);
     s.finish(k, "decode", ["tokens", "1", "1"], 128)
 }
 
-// One independent block per touched four-token group. Row MAX_BATCH_TOKENS of the
-// index workspace is a zero row for incomplete prefixes and suffixes.
+// One independent block per touched four-token group. Row max_rows is
+// a virtual zero row for incomplete prefixes and suffixes.
 fn index_prefill() -> Kernel {
     let (mut s, mut k) = OpSpec::new("qsa_index_prefill");
-    let index = s.bf16(
-        &mut k,
-        "index",
-        &[&(MAX_BATCH_TOKENS + 1).to_string(), "5", "128"],
-        "in",
-    );
-    let rows = s.ids(&mut k, "rows", &["groups", "4"], MAX_BATCH_TOKENS + 1);
-    let sources = s.ids(&mut k, "sources", &["groups"], TAIL_ROWS);
+    let index = s.bf16(&mut k, "index", &["max_rows", "5", "128"], "in");
+    let rows = s.ids(&mut k, "rows", &["groups", "4"], MAX_TOKENS + 1);
+    let sources = s.ids(&mut k, "sources", &["groups"], TAIL_ROWS.max());
     let tail = s.buffer(
         &mut k,
         "tail",
         "f32",
-        &[&TAIL_ROWS.to_string(), "128"],
+        &[&TAIL_ROWS.shape(), "128"],
         "in",
         Some((-262144., 262144.)),
     );
     let sums = s.buffer(&mut k, "sums", "f32", &["groups", "128"], "out", None);
     let mean = s.bf16(&mut k, "mean", &["groups", "128"], "out");
-    s.dim(&mut k, "groups", 1, MAX_BATCH_TOKENS);
+    s.dim(&mut k, "groups", 1, MAX_TOKENS);
+    let bound = TAIL_ROWS.bind(&mut s, &mut k);
+    let max_rows = s.dim(&mut k, "max_rows", 1, MAX_TOKENS);
     let t = k.ctaid_x();
     let tid = k.tid_x();
     let row = id_at(&mut k, sources, t);
     let carry = k.setp_ne_u32_imm(row, 0);
+    let valid = k.setp_lt_u32(row, bound);
+    let resume = k.and_pred(valid, carry);
     let mut sum = k.const_f32(0.);
-    k.if_then(carry, |k| {
+    k.if_then(resume, |k| {
         let src = k.global_addr_2d(tail, row, 512, tid, 4);
         let prev = k.ld_global_f32(src);
         k.assign_f32(sum, prev);
     });
-    s.math = vec![
-        gather("prev", "tail", "sources"),
+    s.math.extend(padded_table("padded_tail", "tail"));
+    s.math.extend([
+        gather("prev", "padded_tail", "sources"),
         reshape("valid", "sources", &["groups", "1"]),
         masked("carry", "valid", "prev"),
         slice("ik", "index", 1, 4, 5),
-        reshape("keys", "ik", &[&(MAX_BATCH_TOKENS + 1).to_string(), "128"]),
-        gather("values", "keys", "rows"),
-    ];
+        reshape("keys", "ik", &["max_rows", "128"]),
+    ]);
+    s.math.extend(padded_table("padded_keys", "keys"));
+    s.math.push(gather("values", "padded_keys", "rows"));
     let mut prior = String::from("carry");
     for j in 0..4 {
         let col = k.const_u32(j);
@@ -733,7 +762,12 @@ fn index_prefill() -> Kernel {
         let row = id_at(&mut k, rows, i);
         let src = k.global_addr_2d(index, row, 1280, tid, 2);
         let ptr = k.add_u64_imm(src, 1024);
-        let x = k.ld_global_bf16_as_f32(ptr);
+        let x = k.const_f32(0.);
+        let valid = k.setp_lt_u32(row, max_rows);
+        k.if_then(valid, |k| {
+            let v = k.ld_global_bf16_as_f32(ptr);
+            k.assign_f32(x, v);
+        });
         sum = k.add_f32(sum, x);
         let view = format!("view{j}");
         let v = format!("v{j}");
@@ -767,33 +801,37 @@ fn index_commit() -> Kernel {
         &mut k,
         "sums",
         "f32",
-        &[&MAX_BATCH_TOKENS.to_string(), "128"],
+        &["max_rows", "128"],
         "in",
         Some((-262144., 262144.)),
     );
-    let last = s.ids(&mut k, "last", &["seqs"], MAX_BATCH_TOKENS);
-    let ids = s.destinations(&mut k, "tail_rows", &["seqs"], TAIL_ROWS, true);
-    let tail = s.state(
-        &mut k,
-        "tail",
-        "f32",
-        &[&TAIL_ROWS.to_string(), "128"],
-        262144.,
-    );
-    s.dim(&mut k, "seqs", 1, MAX_BATCH_TOKENS);
+    let last = s.ids(&mut k, "last", &["seqs"], MAX_TOKENS);
+    let ids = s.destinations(&mut k, "tail_rows", &["seqs"], TAIL_ROWS.max(), true);
+    let tail = s.state(&mut k, "tail", "f32", &[&TAIL_ROWS.shape(), "128"], 262144.);
+    s.dim(&mut k, "seqs", 1, MAX_SEQ_SLOTS);
+    let bound = TAIL_ROWS.bind(&mut s, &mut k);
+    let max_rows = s.dim(&mut k, "max_rows", 1, MAX_TOKENS);
     let t = k.ctaid_x();
     let tid = k.tid_x();
     let slot = id_at(&mut k, ids, t);
     let null = k.setp_eq_u32_imm(slot, 0);
     k.return_if(null);
     let src = id_at(&mut k, last, t);
+    let skip = k.setp_ge_u32(slot, bound);
+    k.return_if(skip);
+    let valid = k.setp_lt_u32(src, max_rows);
     let from = k.global_addr_2d(sums, src, 512, tid, 4);
     let to = k.global_addr_2d(tail, slot, 512, tid, 4);
-    let x = k.ld_global_f32(from);
+    let x = k.const_f32(0.);
+    k.if_then(valid, |k| {
+        let row = k.ld_global_f32(from);
+        k.assign_f32(x, row);
+    });
     k.st_global_f32(to, x);
-    s.math = vec![
-        gather("final", "sums", "last"),
+    s.math.extend(padded_table("padded", "sums"));
+    s.math.extend([
+        gather("final", "padded", "last"),
         scatter("tail", "tail_rows", "final", true),
-    ];
+    ]);
     s.finish(k, "prefill", ["seqs", "1", "1"], 128)
 }
