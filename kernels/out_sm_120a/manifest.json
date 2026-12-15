@@ -535,35 +535,6 @@
       "spills": 0
     },
     {
-      "op_name": "gdn_matrix_commit",
-      "variant": "strided",
-      "symbol": "vk_gdn_matrix_commit",
-      "cubin": "vk_gdn_matrix_commit.cubin",
-      "cubin_sha256": "087c0571eb704496158ab2eac36a184d7b6bd6221eaaf6a2ddf3150e677f3e93",
-      "vkcert": "vk_gdn_matrix_commit.cubin.vkcert.json",
-      "vkcert_sha256": "f4f6497480841fb05e85706cbd4e7b805ba1500e879822ff4747f2504bc6c2c5",
-      "candidate": "vk_gdn_matrix_commit.candidate.json",
-      "params": [
-        "matrix",
-        "destinations",
-        "state",
-        "chunks",
-        "seq_slots_m1"
-      ],
-      "grid": [
-        "chunks",
-        "1",
-        "1"
-      ],
-      "block": [
-        512,
-        1,
-        1
-      ],
-      "regs": 14,
-      "spills": 0
-    },
-    {
       "op_name": "gdn_matrix_load",
       "variant": "strided",
       "symbol": "vk_gdn_matrix_load",
@@ -683,6 +654,45 @@
       "spills": 0
     },
     {
+      "op_name": "gdn_wy_chunk_step",
+      "variant": "fused",
+      "symbol": "vk_gdn_wy_chunk_step",
+      "cubin": "vk_gdn_wy_chunk_step.cubin",
+      "cubin_sha256": "a9c4562e4cb48faed0ab1ac596d60598b3a512a0754fae2800a2561ddae739f9",
+      "vkcert": "vk_gdn_wy_chunk_step.cubin.vkcert.json",
+      "vkcert_sha256": "1e50b430984c98556a996a26b199b33738a67d5c75842dcd3b7fc10fbb60eb92",
+      "candidate": "vk_gdn_wy_chunk_step.candidate.json",
+      "params": [
+        "w",
+        "u",
+        "q_chunk",
+        "k_chunk",
+        "a_qk",
+        "q_decay",
+        "k_decay",
+        "chunk_decay",
+        "chunk_ids",
+        "slot_ids",
+        "reset_mask",
+        "matrix",
+        "o_chunk",
+        "seqs",
+        "seq_slots"
+      ],
+      "grid": [
+        "seqs",
+        "32",
+        "8"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 39,
+      "spills": 0
+    },
+    {
       "op_name": "gdn_wy_gram",
       "variant": "prefill",
       "symbol": "vk_gdn_wy_gram",
@@ -712,13 +722,71 @@
       "spills": 0
     },
     {
+      "op_name": "gdn_wy_matrix_commit",
+      "variant": "strided",
+      "symbol": "vk_gdn_wy_matrix_commit",
+      "cubin": "vk_gdn_wy_matrix_commit.cubin",
+      "cubin_sha256": "d570401a42658f13f2d3bc364f5dabb6d3a4061709662b45b3ee26ec01030a0d",
+      "vkcert": "vk_gdn_wy_matrix_commit.cubin.vkcert.json",
+      "vkcert_sha256": "612762b5f3409853fdd011e26c04643950cbc1132f368ac897d1091c7239e94a",
+      "candidate": "vk_gdn_wy_matrix_commit.candidate.json",
+      "params": [
+        "matrix",
+        "destinations",
+        "state",
+        "heads",
+        "seq_slots_m1"
+      ],
+      "grid": [
+        "heads",
+        "8",
+        "1"
+      ],
+      "block": [
+        512,
+        1,
+        1
+      ],
+      "regs": 14,
+      "spills": 0
+    },
+    {
+      "op_name": "gdn_wy_matrix_load",
+      "variant": "strided",
+      "symbol": "vk_gdn_wy_matrix_load",
+      "cubin": "vk_gdn_wy_matrix_load.cubin",
+      "cubin_sha256": "12fc5c812fd208d2df9a669fdf7715c171bc777ff69e0339b2c5505101a535f2",
+      "vkcert": "vk_gdn_wy_matrix_load.cubin.vkcert.json",
+      "vkcert_sha256": "24ab33ef672dd45d2efa6486bbea89ede7585a3fff6dd51b9045b02cb2dc7494",
+      "candidate": "vk_gdn_wy_matrix_load.candidate.json",
+      "params": [
+        "state",
+        "sources",
+        "matrix",
+        "heads",
+        "seq_slots_m1"
+      ],
+      "grid": [
+        "heads",
+        "8",
+        "1"
+      ],
+      "block": [
+        512,
+        1,
+        1
+      ],
+      "regs": 15,
+      "spills": 0
+    },
+    {
       "op_name": "gdn_wy_pack_chunk_fast",
       "variant": "prefill",
       "symbol": "vk_gdn_wy_pack_chunk_fast",
       "cubin": "vk_gdn_wy_pack_chunk_fast.cubin",
-      "cubin_sha256": "e968ab55f2fcc199889c08582ab20b09c3858b1559b3e72ee10db9f2a156a42f",
+      "cubin_sha256": "399b7d0a45e5ec1a74cec7c1c7db3e7b9b7c238471c95229303b329fee70fe73",
       "vkcert": "vk_gdn_wy_pack_chunk_fast.cubin.vkcert.json",
-      "vkcert_sha256": "3f9c1ba2954093d03cacb6791b1af3b4cfe75e133185be4ff42156bf062bbbb3",
+      "vkcert_sha256": "f526dd02325fed24a1849a380fe11d0b4b999484ef24283f1bf33bfbadc9035e",
       "candidate": "vk_gdn_wy_pack_chunk_fast.candidate.json",
       "params": [
         "qk",
@@ -730,8 +798,8 @@
         "k_chunk",
         "w_raw",
         "u_raw",
-        "q_scaled",
-        "k_scaled",
+        "q_decay",
+        "k_decay",
         "chunk_decay",
         "sentinel",
         "chunks"
@@ -742,11 +810,11 @@
         "8"
       ],
       "block": [
-        128,
+        256,
         1,
         1
       ],
-      "regs": 48,
+      "regs": 36,
       "spills": 0
     },
     {
@@ -812,40 +880,6 @@
         1
       ],
       "regs": 21,
-      "spills": 0
-    },
-    {
-      "op_name": "gdn_wy_state_update",
-      "variant": "prefill",
-      "symbol": "vk_gdn_wy_state_update",
-      "cubin": "vk_gdn_wy_state_update.cubin",
-      "cubin_sha256": "baadb387d3564e7fe4677e21091e7f86e48930941c1f6b9ee24561291585d5a0",
-      "vkcert": "vk_gdn_wy_state_update.cubin.vkcert.json",
-      "vkcert_sha256": "24cd5f19741a084ed5aa0b56504a1a58a2f63352752a031849da4ce68cc43dcd",
-      "candidate": "vk_gdn_wy_state_update.candidate.json",
-      "params": [
-        "k_scaled",
-        "chunk_decay",
-        "v_new",
-        "chunk_ids",
-        "slot_ids",
-        "reset_mask",
-        "matrix",
-        "seqs",
-        "seq_slots",
-        "chunk_cap"
-      ],
-      "grid": [
-        "seqs",
-        "32",
-        "4"
-      ],
-      "block": [
-        256,
-        1,
-        1
-      ],
-      "regs": 64,
       "spills": 0
     },
     {
@@ -1142,41 +1176,6 @@
         1
       ],
       "regs": 12,
-      "spills": 0
-    },
-    {
-      "op_name": "gdn_wy_vnew_out",
-      "variant": "fused",
-      "symbol": "vk_gdn_wy_vnew_out",
-      "cubin": "vk_gdn_wy_vnew_out.cubin",
-      "cubin_sha256": "7f470d5b3de4974ad358b2595e961d7c244168ec199c834fac47a7393c0f3564",
-      "vkcert": "vk_gdn_wy_vnew_out.cubin.vkcert.json",
-      "vkcert_sha256": "894fb541a833dfb4db26a4ba7edfea50d024e7444444772cf6aac228b08e0dc7",
-      "candidate": "vk_gdn_wy_vnew_out.candidate.json",
-      "params": [
-        "w",
-        "u",
-        "q_scaled",
-        "a_qk",
-        "chunk_ids",
-        "slot_ids",
-        "reset_mask",
-        "matrix",
-        "v_new",
-        "o_chunk",
-        "seqs"
-      ],
-      "grid": [
-        "seqs",
-        "32",
-        "2"
-      ],
-      "block": [
-        512,
-        1,
-        1
-      ],
-      "regs": 72,
       "spills": 0
     },
     {

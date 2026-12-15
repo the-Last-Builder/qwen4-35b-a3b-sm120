@@ -35,9 +35,9 @@ BF16 materialization boundaries are explicit: PLE rounds elementwise key/query p
 
 ## Chunked Gated DeltaNet prefill
 
-Use the [certified WY recipe](kernels/WAVE2D_REPORT.md) with C=64 and D=128. Split each nonempty sequence separately. `gdn_chunks` is the sum of per-sequence chunk counts; `gdn_num_chunks` is their maximum, bounded by `ceil(max_batch_tokens/64)`. The row table pads with the device sentinel `tokens`. The reserved zero source codes of the convolution and matrix adapters clear the indexed QKV, QK, log gate and beta sentinel rows. The prefix pass precedes pack. Each pack CTA handles eight rows; only the final tile writes the decay from row 63. The six triangular inverses use interleaved quadrants, with `mid` bound first in the two large merges. Use `max_rows=4096` for prefix and unpack. Pack still uses physical row 4096 for full-batch padding. State update binds the compact workspace (`seq_slots=32`, `chunk_cap=96`), independent of the physical pool. Unpack takes the same active sequence count as the projection at that depth.
+Use the [fused WY recipe](kernels/GDN_WY_FAST_REPORT.md) with C=64 and D=128. Split each nonempty sequence separately. `gdn_chunks` is the sum of per-sequence chunk counts; `gdn_num_chunks` is their maximum, bounded by `ceil(max_batch_tokens/64)`. The row table pads with the device sentinel `tokens`. The reserved zero source codes of the convolution and matrix adapters clear the indexed QKV, QK, log gate and beta sentinel rows. The prefix pass precedes pack. Each pack CTA handles eight rows and writes Q and K decay scalars per row, not two more 128-wide vectors. Only the final tile writes the chunk decay from row 63. The six triangular inverses use interleaved quadrants, with `mid` bound first in the two large merges. Use `max_rows=4096` for prefix and unpack. Pack still uses physical row 4096 for full-batch padding. The two matrix adapters bind `heads=32*(batch_seqs+1)` and permute the compact workspace to `[batch_seqs+1,32,8,128,16]` and back. The adapters preserve the row-major physical layout within each aligned frame. Bind `seq_slots=batch_seqs+1` even at depths with fewer active sequences; the indexed chunk tables have capacity 96.
 
-For each depth `d`, the final op-only parameter `depth_active = clamp(gdn_num_chunks - d, 0, 1)` guards the fused V-new/output projection, state update and unpack. Select active sequences only, reset only at absolute position zero and use compact slots `s+1`. The projection reads the old matrix and writes two disjoint FP32 tiles (`8192` contiguous elements per head each). Only the subsequent update mutates the matrix, using V-new before the next depth. Scatter each depth's valid rows before reusing its output; the packed normalized QK storage is dead after packing and can hold the scattered result. Commit the matrix and run the output gate once per layer. Decode uses `gdn_gates` and one `gdn_recurrent_decode_direct`, never any WY launch.
+For each depth `d`, the final op-only parameter `depth_active = clamp(gdn_num_chunks - d, 0, 1)` guards the chunk step and unpack. Both receive the active sequence count at that depth. Reset only at absolute position zero and use compact slots `s+1`. Each chunk CTA reads the old matrix for its 16 value columns, computes V-new in shared memory, writes the output slice and updates only its own matrix slice. No V-new workspace crosses launches. Scatter each depth's valid rows before reusing its output; the packed normalized QK storage is dead after packing and can hold the scattered result. Commit the matrix and run the output gate once per layer. Decode uses `gdn_gates` and one `gdn_recurrent_decode_direct`, never any WY launch.
 
 For decode, fuse convolution SiLU with Q/K normalization, attention residual addition with the MLP norm, and the rank-ordered MoE merge with residual addition. `fused_hc_add_norm` consumes the attention injection before the MLP overwrites it and normalizes the stored BF16 residual. Its short exponential sigmoid and the vectorized standalone norm's reduction order may differ from the unfused FP32 computations. Check routing, state and logits on hardware; algebraic certificates do not imply bitwise parity.
 
@@ -112,10 +112,12 @@ For decode, fuse convolution SiLU with Q/K normalization, attention residual add
   `qk:f32[tokens,32,128], qkv:bf16[tokens,64,128], decay:f32[tokens,32], beta:f32[tokens,32], destinations:u32[tokens,32], positions:u32[tokens], io matrix:f32[985 * seq_slots_m1 + 32,128,128], out o:f32[tokens,32,128], tokens:u32, seq_slots_m1:u32`
 * **`vk_gdn_log_gates` · `vk_gdn_log_gates.cubin` · grid `[tokens,1,1]` · 32 threads**
   `a:bf16[tokens,32], b:bf16[tokens,32], a_log:bf16[32], dt_bias:bf16[32], out g:f32[tokens,32], out beta:f32[tokens,32], tokens:u32`
+* **`vk_gdn_wy_matrix_load` · `vk_gdn_wy_matrix_load.cubin` · grid `[heads,8,1]` · 512 threads**
+  `state:f32[7880 * seq_slots_m1 + 256,2048], sources:u32[8*heads], out matrix:f32[heads,8,2048], heads:u32, seq_slots_m1:u32`
 * **`vk_gdn_wy_prefix` · `vk_gdn_wy_prefix.cubin` · grid `[chunks,64,1]` · 32 threads**
   `g:f32[max_rows,32], beta:f32[max_rows,32], chunk_rows:u32[chunks,64], tril:f32[64,64], out prefix:f32[chunks,32,64], out beta_chunk:f32[chunks,32,64], sentinel:u32[1], chunks:u32, max_rows:u32`
-* **`vk_gdn_wy_pack_chunk_fast` · `vk_gdn_wy_pack_chunk_fast.cubin` · grid `[chunks,32,8]` · 128 threads**
-  `qk:f32[4097,32,128], qkv:bf16[4097,64,128], chunk_rows:u32[chunks,64], prefix:f32[chunks,32,64], beta_chunk:f32[chunks,32,64], out q_chunk:f32[chunks,32,64,128], out k_chunk:f32[chunks,32,64,128], out w_raw:f32[chunks,32,64,128], out u_raw:f32[chunks,32,64,128], out q_scaled:f32[chunks,32,64,128], out k_scaled:f32[chunks,32,64,128], out chunk_decay:f32[chunks,32], sentinel:u32[1], chunks:u32`
+* **`vk_gdn_wy_pack_chunk_fast` · `vk_gdn_wy_pack_chunk_fast.cubin` · grid `[chunks,32,8]` · 256 threads**
+  `qk:f32[4097,32,128], qkv:bf16[4097,64,128], chunk_rows:u32[chunks,64], prefix:f32[chunks,32,64], beta_chunk:f32[chunks,32,64], out q_chunk:f32[chunks,32,64,128], out k_chunk:f32[chunks,32,64,128], out w_raw:f32[chunks,32,64,128], out u_raw:f32[chunks,32,64,128], out q_decay:f32[chunks,32,64], out k_decay:f32[chunks,32,64], out chunk_decay:f32[chunks,32], sentinel:u32[1], chunks:u32`
 * **`vk_gdn_wy_gram` · `vk_gdn_wy_gram.cubin` · grid `[32*chunks,1,1]` · 256 threads**
   `q_chunk:f32[chunks,32,64,128], k_chunk:f32[chunks,32,64,128], out kk:f32[chunks,32,64,64], out qk:f32[chunks,32,64,64], chunks:u32`
 * **`vk_gdn_wy_scale_tril` · `vk_gdn_wy_scale_tril.cubin` · grid `[32*chunks,64,1]` · 64 threads**
@@ -138,14 +140,12 @@ For decode, fuse convolution SiLU with Q/K normalization, attention residual add
   `mid:f32[32*chunks,32,1,32], left_rows:f32[32*chunks,32,1,32], right_rows:f32[32*chunks,32,1,32], out inverse:f32[32*chunks,32,32,4], chunks:u32`
 * **`vk_gdn_wy_transform` · `vk_gdn_wy_transform.cubin` · grid `[32*chunks,2,1]` · 256 threads**
   `inverse:f32[32*chunks,32,32,4], w_raw:f32[chunks,32,64,128], u_raw:f32[chunks,32,64,128], out w:f32[chunks,32,64,128], out u:f32[chunks,32,64,128], chunks:u32`
-* **`vk_gdn_wy_vnew_out` · `vk_gdn_wy_vnew_out.cubin` · grid `[seqs,32,2]` · 512 threads**
-  `w:f32[96,32,64,128], u:f32[96,32,64,128], q_scaled:f32[96,32,64,128], a_qk:f32[96,32,64,64], chunk_ids:u32[seqs], slot_ids:u32[seqs], reset_mask:u32[seqs], matrix:f32[32,32,128,128], out v_new:f32[seqs,32,8192], out o_chunk:f32[seqs,32,8192], seqs:u32`
-* **`vk_gdn_wy_state_update` · `vk_gdn_wy_state_update.cubin` · grid `[seqs,32,4]` · 256 threads**
-  `k_scaled:f32[chunk_cap,32,64,128], chunk_decay:f32[chunk_cap,32], v_new:f32[seqs,32,64,128], chunk_ids:u32[seqs], slot_ids:u32[seqs], reset_mask:u32[seqs], io matrix:f32[seq_slots,32,16384], seqs:u32, seq_slots:u32, chunk_cap:u32`
+* **`vk_gdn_wy_chunk_step` · `vk_gdn_wy_chunk_step.cubin` · grid `[seqs,32,8]` · 256 threads**
+  `w:f32[96,32,64,128], u:f32[96,32,64,128], q_chunk:f32[96,32,64,128], k_chunk:f32[96,32,64,128], a_qk:f32[96,32,64,64], q_decay:f32[96,32,64], k_decay:f32[96,32,64], chunk_decay:f32[96,32], chunk_ids:u32[seqs], slot_ids:u32[seqs], reset_mask:u32[seqs], io matrix:f32[seq_slots,32,8,2048], out o_chunk:f32[seqs,32,8192], seqs:u32, seq_slots:u32`
 * **`vk_gdn_wy_unpack_out` · `vk_gdn_wy_unpack_out.cubin` · grid `[valid,32,1]` · 128 threads**
   `o_chunk:f32[seqs,32,64,128], source_rows:u32[valid], rows:u32[valid], io o:f32[max_rows,32,128], valid:u32, seqs:u32, max_rows:u32`
-* **`vk_gdn_matrix_commit` · `vk_gdn_matrix_commit.cubin` · grid `[chunks,1,1]` · 512 threads**
-  `matrix:f32[chunks,2048], destinations:u32[chunks], io state:f32[7880 * seq_slots_m1 + 256,2048], chunks:u32, seq_slots_m1:u32`
+* **`vk_gdn_wy_matrix_commit` · `vk_gdn_wy_matrix_commit.cubin` · grid `[heads,8,1]` · 512 threads**
+  `matrix:f32[heads,8,2048], destinations:u32[8*heads], io state:f32[7880 * seq_slots_m1 + 256,2048], heads:u32, seq_slots_m1:u32`
 * **`vk_gdn_output_bf16` · `vk_gdn_output_bf16.cubin` · grid `[32,tokens,1]` · 128 threads**
   `o:f32[tokens,32,128], z:bf16[tokens,32,128], weight:bf16[128], out y:bf16[tokens,32,128], tokens:u32`
 

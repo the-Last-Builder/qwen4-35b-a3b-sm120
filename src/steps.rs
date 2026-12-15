@@ -71,8 +71,6 @@ struct WyViews {
     k: BufId,
     kk: BufId,
     qk: BufId,
-    q_scaled: BufId,
-    k_scaled: BufId,
     a_qk: BufId,
     w: BufId,
     u: BufId,
@@ -90,7 +88,8 @@ struct WyWorkspace {
     left: BufId,
     right: BufId,
     mid: BufId,
-    v_new: BufId,
+    q_decay: BufId,
+    k_decay: BufId,
     o_chunk: BufId,
 }
 
@@ -127,19 +126,14 @@ impl WyWorkspace {
                     k: view("k", 128),
                     kk: view("kk", 64),
                     qk: view("qk", 64),
-                    q_scaled: view("q_scaled", 128),
-                    k_scaled: view("k_scaled", 128),
                     a_qk: view("a_qk", 64),
                     w: view("w", 128),
                     u: view("u", 128),
                 }
             }),
             decay: b.workspace("wy_decay", DType::F32, [MAX_CHUNKS, 32]),
-            v_new: b.workspace(
-                "wy_v_new",
-                DType::F32,
-                [DimExpr::var(batch.seqs), (32u64 * 64 * 128).into()],
-            ),
+            q_decay: b.workspace("wy_q_decay", DType::F32, [MAX_CHUNKS, 32, 64]),
+            k_decay: b.workspace("wy_k_decay", DType::F32, [MAX_CHUNKS, 32, 64]),
             o_chunk: b.workspace("wy_o_chunk", DType::F32, [DEPTH_SLOTS as u64, 32, 64, 128]),
         }
     }
@@ -325,7 +319,7 @@ impl Workspace {
             matrix: b.workspace(
                 "compact_matrix",
                 DType::F32,
-                [DEPTH_SLOTS as u64, 32, 128, 128],
+                [batch.seqs + 1, 32.into(), 8.into(), 2048.into()],
             ),
             o: b.workspace(
                 "attention_accumulator",
@@ -640,19 +634,19 @@ impl Step<'_> {
             );
             self.rows(ops.gdn_qk_norm, &[scratch.rows, w.qk], b.tokens);
             self.rows(ops.gdn_log_gates, &gates, b.tokens);
-            self.program.call(ops.gdn_matrix_load, |c| {
+            self.program.call(ops.gdn_wy_matrix_load, |c| {
                 c.state_at(self.state.sequence, matrix)
                     .buf(b.matrix_sources)
                     .buf(w.matrix)
-                    .dim((b.seqs + 1) * 256)
+                    .dim((b.seqs + 1) * 32)
                     .dim(b.per_seq_slots_m1);
             });
             self.wy_prefill(layer as usize);
-            self.program.call(ops.gdn_matrix_commit, |c| {
+            self.program.call(ops.gdn_wy_matrix_commit, |c| {
                 c.buf(w.matrix)
                     .buf(b.matrix_destinations)
                     .state_at(self.state.sequence, matrix)
-                    .dim((b.seqs + 1) * 256)
+                    .dim((b.seqs + 1) * 32)
                     .dim(b.per_seq_slots_m1);
             });
             w.qk
@@ -708,8 +702,8 @@ impl Step<'_> {
                 v.k,
                 x.w_raw,
                 x.u_raw,
-                v.q_scaled,
-                v.k_scaled,
+                x.q_decay,
+                x.k_decay,
                 x.decay,
                 a.sentinel,
             ],
@@ -763,32 +757,23 @@ impl Step<'_> {
             let active = DimExpr::var(a.depths).clamp(d as u64, 1);
             let slot = (4 * d * DEPTH_SLOTS) as u64;
             let row = (4 * d * DEPTH_ROWS) as u64;
-            self.program.call(ops.gdn_wy_vnew_out, |c| {
+            self.program.call(ops.gdn_wy_chunk_step, |c| {
                 c.buf(v.w)
                     .buf(v.u)
-                    .buf(v.q_scaled)
+                    .buf(v.q)
+                    .buf(v.k)
                     .buf(v.a_qk)
+                    .buf(x.q_decay)
+                    .buf(x.k_decay)
+                    .buf(x.decay)
                     .buf_at(a.chunk_ids, slot)
                     .buf_at(a.slots, slot)
                     .buf_at(a.resets, slot)
                     .buf(w.matrix)
-                    .buf(x.v_new)
                     .buf(x.o_chunk)
                     .dim(seqs)
-                    .dim(active.clone());
-            });
-            self.program.call(ops.gdn_wy_state_update, |c| {
-                c.buf(v.k_scaled)
-                    .buf(x.decay)
-                    .buf(x.v_new)
-                    .buf_at(a.chunk_ids, slot)
-                    .buf_at(a.slots, slot)
-                    .buf_at(a.resets, slot)
-                    .buf(w.matrix)
-                    .dim(seqs)
-                    // Compact slots match the fused projection, not physical slot IDs.
-                    .dim(DEPTH_SLOTS as u64)
-                    .dim(MAX_CHUNKS)
+                    // Later depths compact active sequences, not the matrix slots.
+                    .dim(batch.seqs + 1)
                     .dim(active.clone());
             });
             // Packed QK is dead after packing. Scatter O there before reusing o_chunk.

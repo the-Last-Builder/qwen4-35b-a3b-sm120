@@ -1,6 +1,6 @@
 # Tiled QSA scoring and WY prefill on `sm_120a`
 
-The [three-entry inventory](out_sm_120a/qsa_score_wy_manifest.json) is a subset of the [deployment manifest](out_sm_120a/manifest.json). The [deployment ABI](../KERNEL_ABI.md) gives the ordered arguments. The previous score, pack and separate projections remain in historical inventories only.
+This report describes the historical three-entry inventory at `dbf647a`. The score is unchanged. For the current WY generators, resources, verification commands and [five-entry inventory](out_sm_120a/qsa_score_wy_manifest.json), see the [fused chunk report](GDN_WY_FAST_REPORT.md) and [deployment ABI](../KERNEL_ABI.md).
 
 The two WY generators use the serving package's **4,097 input rows** (including the zero sentinel) and **96 indexed chunks**, not the original candidates' 32,769 rows and 544 chunks. The pack table and sentinel are bounded by 4,096; the projection's chunk IDs are bounded by 95. These changes require new OpSpecs and dual-solver certificates even though the PTX and launch geometry are unchanged. Do not substitute the wider certificates or enlarge the workspace.
 
@@ -11,8 +11,8 @@ All three cubins match the original candidates byte for byte. Compilation and an
 | Symbol / OpSpec | Grid | Threads | Static KiB | Regs | Spill bytes | Verify ms | LDG / STG |
 |---|---|---:|---:|---:|---:|---:|---:|
 | [vk_qsa_index_score_fast](out_sm_120a/vk_qsa_index_score_fast.spec.json) | `cdiv(max_groups, 8),tokens,1` | 256 | 2 | 44 | 0 | 6,319 | 1 / 0 |
-| [vk_gdn_wy_pack_chunk_fast](out_sm_120a/vk_gdn_wy_pack_chunk_fast.spec.json) | `chunks,32,8` | 128 | 0 | 48 | 0 | 127 | 5 / 12 |
-| [vk_gdn_wy_vnew_out](out_sm_120a/vk_gdn_wy_vnew_out.spec.json) | `seqs,32,2` | 512 | 40 | 72 | 0 | 830,033 | 14 / 4 |
+| `vk_gdn_wy_pack_chunk_fast` | `chunks,32,8` | 128 | 0 | 48 | 0 | 127 | 5 / 12 |
+| `vk_gdn_wy_vnew_out` | `seqs,32,2` | 512 | 40 | 72 | 0 | 830,033 | 14 / 4 |
 
 Verification times measure CPU proof work, not GPU latency. LDG / STG counts are static SASS `LDG.E.128` / `STG.E.128` sites, not executed transactions.
 

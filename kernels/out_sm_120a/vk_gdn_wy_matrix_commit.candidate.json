@@ -1,0 +1,97 @@
+{
+  "op": "gdn_wy_matrix_commit",
+  "provenance": {
+    "target_sm": "sm_120a",
+    "repro_cmd": "verikernel compile --ptx vk_gdn_wy_matrix_commit.ptx --spec vk_gdn_wy_matrix_commit.spec.json --launch vk_gdn_wy_matrix_commit.launch.json --out-cubin vk_gdn_wy_matrix_commit.cubin --out-candidate vk_gdn_wy_matrix_commit.candidate.json --op gdn_wy_matrix_commit --module-name vk_gdn_wy_matrix_commit --timeout-ms 30000"
+  },
+  "modules": [
+    {
+      "name": "vk_gdn_wy_matrix_commit",
+      "sha256": "d570401a42658f13f2d3bc364f5dabb6d3a4061709662b45b3ee26ec01030a0d",
+      "source": "vk_gdn_wy_matrix_commit.cubin",
+      "kind": "Cubin",
+      "target_sm": "sm_120a"
+    }
+  ],
+  "locals": [],
+  "launches": [
+    {
+      "when": null,
+      "action": {
+        "Kernel": {
+          "module": 0,
+          "entry": "vk_gdn_wy_matrix_commit",
+          "grid": [
+            {
+              "Param": 3
+            },
+            {
+              "Const": 8
+            },
+            {
+              "Const": 1
+            }
+          ],
+          "block": [
+            512,
+            1,
+            1
+          ],
+          "shared_mem": {
+            "Const": 0
+          },
+          "cluster": null,
+          "pdl": false,
+          "args": [
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 0
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 1
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 2
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 3
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 4
+                },
+                "dtype": "U32"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,15 +1,15 @@
 {
-  "entry": "vk_gdn_wy_vnew_out",
+  "entry": "vk_gdn_wy_chunk_step",
   "target_sm": "sm_120a",
   "grid": [
     "seqs",
     "32",
-    "2"
+    "8"
   ],
   "block": [
-    512,
+    256,
     1,
     1
   ],
-  "static_smem_bytes": 40960
+  "static_smem_bytes": 12288
 }

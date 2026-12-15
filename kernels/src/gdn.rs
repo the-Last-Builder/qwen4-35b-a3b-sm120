@@ -2,7 +2,7 @@ use crate::{common::*, conv_history};
 use serde_json::json;
 
 const MATRIX_HEADS: StridedRows = StridedRows::per_seq(65536, 32);
-const MATRIX_CHUNKS: StridedRows = StridedRows::per_seq(8192, 256);
+pub(super) const MATRIX_CHUNKS: StridedRows = StridedRows::per_seq(8192, 256);
 
 pub fn kernels() -> Vec<Kernel> {
     vec![

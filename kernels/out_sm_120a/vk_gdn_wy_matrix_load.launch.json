@@ -1,0 +1,15 @@
+{
+  "entry": "vk_gdn_wy_matrix_load",
+  "target_sm": "sm_120a",
+  "grid": [
+    "heads",
+    "8",
+    "1"
+  ],
+  "block": [
+    512,
+    1,
+    1
+  ],
+  "static_smem_bytes": 0
+}
