@@ -1,0 +1,67 @@
+{
+  "target_sm": "sm_120a",
+  "kernels": [
+    {
+      "op_name": "qsa_attention",
+      "variant": "paged",
+      "symbol": "vk_qsa_attention",
+      "cubin": "vk_qsa_attention.cubin",
+      "cubin_sha256": "f10682dfbf610b0ebc08c016a45e2554797c6e0267f5dc4a0c32edd2a8722ac2",
+      "vkcert": "vk_qsa_attention.cubin.vkcert.json",
+      "vkcert_sha256": "5d47165fdba876c8d36e67e2819a844cadf88baeb70feea860f9c313ad5f30de",
+      "candidate": "vk_qsa_attention.candidate.json",
+      "params": [
+        "q",
+        "k",
+        "v",
+        "selected",
+        "kv_lens",
+        "out",
+        "tokens"
+      ],
+      "grid": [
+        "2",
+        "tokens",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 40,
+      "spills": 0
+    },
+    {
+      "op_name": "qsa_attention_reduce_gate",
+      "variant": "fused",
+      "symbol": "vk_qsa_attention_reduce_gate",
+      "cubin": "vk_qsa_attention_reduce_gate.cubin",
+      "cubin_sha256": "ce14f8e0ec11038673c9702e7dd7998a10c979e030573a5995775c29ecf045d5",
+      "vkcert": "vk_qsa_attention_reduce_gate.cubin.vkcert.json",
+      "vkcert_sha256": "e88c212d298819471f5ed8a86fe24fb382f2197e68078c0689e4f75dd2029f30",
+      "candidate": "vk_qsa_attention_reduce_gate.candidate.json",
+      "params": [
+        "parts",
+        "lse",
+        "active",
+        "qg",
+        "y",
+        "tokens",
+        "splits"
+      ],
+      "grid": [
+        "16",
+        "tokens",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 40,
+      "spills": 0
+    }
+  ]
+}
