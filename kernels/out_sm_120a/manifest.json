@@ -2078,9 +2078,9 @@
       "variant": "paged",
       "symbol": "vk_qsa_attention",
       "cubin": "vk_qsa_attention.cubin",
-      "cubin_sha256": "b1393fef3d5c2177631dc56da7031b9e695dcd8f024febdb7cbd4e87c04538af",
+      "cubin_sha256": "e1a5dee32d71e7d7611836e0c1f7bd64ceb071974b872887f9ff03a44f2f9bb6",
       "vkcert": "vk_qsa_attention.cubin.vkcert.json",
-      "vkcert_sha256": "80f7ba5ae36c5e879abe383435106bdca9921e3988b8ec3fa06fb54a7d531a8d",
+      "vkcert_sha256": "2b63795a17de11e68503688c1639f7742644951111401370c2309964fa991845",
       "candidate": "vk_qsa_attention.candidate.json",
       "params": [
         "q",
@@ -2098,11 +2098,11 @@
         "1"
       ],
       "block": [
-        256,
+        128,
         1,
         1
       ],
-      "regs": 40,
+      "regs": 128,
       "spills": 0
     },
     {
@@ -2112,7 +2112,7 @@
       "cubin": "vk_qsa_attention_gate_bf16.cubin",
       "cubin_sha256": "dfcadf80f6f1bab4bb0d563b29d1879c54a0c61316fb580413b6e7c5b30da06f",
       "vkcert": "vk_qsa_attention_gate_bf16.cubin.vkcert.json",
-      "vkcert_sha256": "6885d872195603c5e07af12d53d82046a92d3c3cddae1630a8454c8a3c8b50d2",
+      "vkcert_sha256": "a3314cbf4e31c88342ae44c06ab387c59134cc9d7f8dd8507894b92e2ce7d1ed",
       "candidate": "vk_qsa_attention_gate_bf16.candidate.json",
       "params": [
         "out",

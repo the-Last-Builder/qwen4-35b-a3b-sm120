@@ -331,7 +331,7 @@ declare_ops! {
     qsa_attention_pack ["16*tokens", "1", "1"; 512] (q: Read(BF16), selected: Read(U32), indices: Read(U32), queries: Write(BF16), pages: Write(U32), tokens: Dim);
     qsa_attention_split ["2", "tokens", "16"; 256] (q: Read(BF16), k: State(BF16), v: State(BF16), selected: Read(U32), kv_lens: Read(U32), out: Write(F32), lse: Write(F32), tokens: Dim, kv_pages_m1: Dim);
     qsa_attention_reduce_gate ["16", "tokens", "1"; 256] (parts: Read(F32), lse: Read(F32), active: Read(U32), qg: Read(BF16), y: Write(BF16), tokens: Dim, splits: Dim);
-    qsa_attention ["2", "tokens", "1"; 256] (q: Read(BF16), k: State(BF16), v: State(BF16), selected: Read(U32), kv_lens: Read(U32), out: Write(F32), tokens: Dim, kv_pages_m1: Dim);
+    qsa_attention ["2", "tokens", "1"; 128] (q: Read(BF16), k: State(BF16), v: State(BF16), selected: Read(U32), kv_lens: Read(U32), out: Write(F32), tokens: Dim, kv_pages_m1: Dim);
     qsa_attention_gate_bf16 ["16*tokens", "1", "1"; 256] (out: Read(F32), qg: Read(BF16), y: Write(BF16), tokens: Dim);
 
     moe_route ["tokens", "1", "1"; 128] (scores: Read(BF16), experts: Write(U32), weights: Write(BF16), tokens: Dim);

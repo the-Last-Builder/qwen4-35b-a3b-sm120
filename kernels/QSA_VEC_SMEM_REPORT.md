@@ -1,6 +1,6 @@
 # Vectorized QSA attention on `sm_120a`
 
-`out_sm_120a/qsa_vec_smem_manifest.json` lists the certified replacements. Verification used Z3 **and** CVC5 for contract, memory, sync, functional and numerics. Verification times are `verify --solver dual` durations, not compile or GPU execution times. Load counts are static SASS instruction counts from `cuobjdump --dump-sass`.
+This report describes the earlier four-row schedule. The [prefill optimization report](QSA_PREFILL_OPT_REPORT.md) supersedes the `vk_qsa_attention` entry; split decode retains the layout described below. Verification used Z3 **and** CVC5 for contract, memory, sync, functional and numerics. Verification times are `verify --solver dual` durations, not compile or GPU execution times. Load counts are static SASS instruction counts from `cuobjdump --dump-sass`.
 
 | Symbol | Grid | Regs/thread | Spill bytes | Static SMEM bytes | Obligations | Verify ms | `LDG.E.128` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
