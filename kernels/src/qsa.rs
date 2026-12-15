@@ -1,5 +1,6 @@
 use crate::common::*;
 use serde_json::json;
+use verikernel_dsl::{MmaAcc, MmaLaneCoords};
 
 #[cfg(test)]
 mod tests;
@@ -73,14 +74,15 @@ fn attention(split: bool) -> Kernel {
     }
     let bound = KV_GROUPS.bind(&mut s, &mut k);
     let last_page = k.sub_s32_imm(bound, 1);
+    s.math.push(json!({"op":"attention","out":"out","q":"q","k":"k","v":"v","scale":0.0625,"causal":false,"page_table":"selected","kv_lens":"kv_lens"}));
+    let Some(lse) = lse else {
+        prefill_attention(&mut k, q, [key, value], table, lens, out, last_page);
+        return s.finish(k, "paged", ["2", "tokens", "1"], 128);
+    };
     let kv_head = k.ctaid_x();
     let token = k.ctaid_y();
-    let t = if split {
-        let rank = k.ctaid_z();
-        k.mad_lo_u32_imm(token, 16, rank)
-    } else {
-        token
-    };
+    let rank = k.ctaid_z();
+    let t = k.mad_lo_u32_imm(token, 16, rank);
     let warp = k.warpid();
     let lane = k.laneid();
     let head = k.mad_lo_u32_imm(kv_head, 8, warp);
@@ -105,7 +107,7 @@ fn attention(split: bool) -> Kernel {
     let start = k.const_u32(0);
     k.while_lt_u32_step(start, keys, 4, |k, j| {
         let group = k.shr_u32_imm(j, 2);
-        let entry = k.mad_lo_u32_imm(t, if split { 33 } else { 513 }, group);
+        let entry = k.mad_lo_u32_imm(t, 33, group);
         let page = id_at(k, table, entry);
         let page = k.min_u32(page, last_page);
         let rank = k.add_u32(j, slot);
@@ -163,23 +165,153 @@ fn attention(split: bool) -> Kernel {
         let y = std::array::from_fn(|i| k.div_rn_f32(acc[4 * half + i], l));
         k.st_global_v4_f32(dst, 16 * half as i32, y);
     }
-    s.math.push(json!({"op":"attention","out":"out","q":"q","k":"k","v":"v","scale":0.0625,"causal":false,"page_table":"selected","kv_lens":"kv_lens"}));
-    if let Some(lse) = lse {
-        let leader = k.setp_eq_u32_imm(lane, 0);
-        k.if_then(leader, |k| {
-            let log = k.lg2_approx_f32(l);
-            let log_sum = k.add_f32(m, log);
-            let result = k.mul_f32_imm(log_sum, std::f32::consts::LN_2);
-            store_f32(k, lse, row, result);
+    let leader = k.setp_eq_u32_imm(lane, 0);
+    k.if_then(leader, |k| {
+        let log = k.lg2_approx_f32(l);
+        let log_sum = k.add_f32(m, log);
+        let result = k.mul_f32_imm(log_sum, std::f32::consts::LN_2);
+        store_f32(k, lse, row, result);
+    });
+    s.math[0]["out_lse"] = json!("lse");
+    s.finish(k, "paged", ["2", "tokens", "16"], 256)
+}
+
+// Every warp evaluates the same eight query heads, but owns a disjoint
+// 64-channel stripe of the result. The upper eight MMA rows duplicate Q.
+fn prefill_attention(
+    k: &mut KernelBuilder,
+    q: Reg64,
+    kv: [Reg64; 2],
+    table: Reg64,
+    lens: Reg64,
+    out: Reg64,
+    last_page: Reg32,
+) {
+    const PITCH: u32 = 512 + 16;
+    const PLANE: u32 = 16 * PITCH;
+    // Four resident CTAs fit at this register budget. On CUDA 13.0 it
+    // also keeps three independent K fragments in flight without spills.
+    k.maxnreg(128);
+    let kv_head = k.ctaid_x();
+    let token = k.ctaid_y();
+    let warp = k.warpid();
+    let lane = k.laneid();
+    let MmaLaneCoords { gid, tid4 } = MmaLaneCoords::from_lane(k, lane);
+    let head = k.mad_lo_u32_imm(kv_head, 8, gid);
+    let row = k.mad_lo_u32_imm(token, 16, head);
+    let keys = id_at(k, lens, token);
+    let last = k.sub_s32_imm(keys, 1);
+    let query = k.global_addr_2d(q, row, 512, tid4, 4);
+    let qs: [_; 16] = std::array::from_fn(|step| {
+        let [lo, hi] = [0, 16].map(|half| {
+            let ptr = k.add_u64_imm(query, 32 * step as u64 + half);
+            k.ld_global_u32(ptr)
         });
-        s.math[0]["out_lse"] = json!("lse");
+        [lo, lo, hi, hi]
+    });
+    // A 16-byte pad rotates the eight row addresses of each ldmatrix
+    // through disjoint four-bank groups. Copies touch only the 512 data bytes.
+    let tile = k.declare_shared("tile", SmemAlign::B16, "b8", 1, 2 * PLANE);
+    let tile = k.smem_base(&tile);
+    let dst = k.mad_lo_u32_imm(warp, PITCH, tile);
+    let dst = k.mad_lo_u32_imm(lane, 16, dst);
+    let base = k.mad_lo_u32_imm(kv_head, 32, lane);
+    let bytes = k.const_u32(16);
+    let row16 = k.and_b32_imm(lane, 15);
+    let row8 = k.and_b32_imm(lane, 7);
+    let half = k.shr_u32_imm(row16, 3);
+    let ks = k.mad_lo_u32_imm(row8, PITCH, tile);
+    let ks = k.mad_lo_u32_imm(half, 16, ks);
+    let vs = k.mad_lo_u32_imm(row16, PITCH, tile);
+    let vs = k.mad_lo_u32_imm(warp, 128, vs);
+    let pair = k.mul_lo_u32_imm(tid4, 2);
+    let mask = k.const_f32(-1.0e30);
+    let m = k.const_f32(-1.0e30);
+    let l = k.const_f32(0.);
+    let mut acc: [_; 8] = std::array::from_fn(|_| MmaAcc::zero(k));
+    let start = k.const_u32(0);
+    k.while_lt_u32_step(start, keys, 16, |k, j| {
+        let first = k.add_u32(j, warp);
+        for group in 0..4 {
+            // Clamp before looking up the page, including whole missing
+            // groups on the final tile. The score mask excludes duplicates.
+            let rank = k.add_u32_imm(first, 4 * group);
+            let rank = k.min_u32(rank, last);
+            let index = k.shr_u32_imm(rank, 2);
+            let entry = k.mad_lo_u32_imm(token, 513, index);
+            let page = id_at(k, table, entry);
+            let page = k.min_u32(page, last_page);
+            let offset = k.and_b32_imm(rank, 3);
+            let id = k.mad_lo_u32_imm(page, 4, offset);
+            for (plane, src) in kv.into_iter().enumerate() {
+                let ptr = k.global_addr_2d(src, id, 1024, base, 16);
+                let addr = k.add_u32_imm(dst, 4 * group * PITCH + plane as u32 * PLANE);
+                k.cp_async_16b_zfill(addr, ptr, bytes);
+            }
+        }
+        k.cp_async_commit_group();
+        k.cp_async_wait_group(0);
+        k.bar_sync();
+
+        let mut dots = [MmaAcc::zero(k), MmaAcc::zero(k)];
+        for (step, a) in qs.into_iter().enumerate() {
+            for (half, dot) in dots.iter_mut().enumerate() {
+                let ptr = k.add_u32_imm(ks, half as u32 * 8 * PITCH + step as u32 * 32);
+                let b = k.ldmatrix_x2_b16(ptr);
+                dot.mma_bf16(k, a, b);
+            }
+        }
+        let from = k.add_u32(j, pair);
+        let scores: [_; 4] = std::array::from_fn(|i| {
+            let dot = dots[i / 2].regs()[i % 2];
+            let score = k.mul_f32_imm(dot, std::f32::consts::LOG2_E / 16.);
+            let rank = k.add_u32_imm(from, (8 * (i / 2) + i % 2) as u32);
+            let valid = k.setp_lt_u32(rank, keys);
+            k.selp_f32(score, mask, valid)
+        });
+        // Within each quad, t4 owns positions 2*t4 + {0,1,8,9}.
+        let lo = k.max_f32(scores[0], scores[1]);
+        let hi = k.max_f32(scores[2], scores[3]);
+        let mut maximum = k.max_f32(lo, hi);
+        for distance in [2, 1] {
+            let peer = k.shfl_bfly_f32(maximum, distance);
+            maximum = k.max_f32(maximum, peer);
+        }
+        let next = k.max_f32(m, maximum);
+        let gap = k.sub_f32(m, next);
+        let alpha = k.ex2_approx_ftz_f32(gap);
+        let p = scores.map(|s| {
+            let gap = k.sub_f32(s, next);
+            k.ex2_approx_ftz_f32(gap)
+        });
+        let lo = k.add_f32(p[0], p[1]);
+        let hi = k.add_f32(p[2], p[3]);
+        let mut mass = k.add_f32(lo, hi);
+        for distance in [2, 1] {
+            let peer = k.shfl_bfly_f32(mass, distance);
+            mass = k.add_f32(mass, peer);
+        }
+        k.fma_f32_into(l, l, alpha, mass);
+        let lo = k.cvt_rn_bf16x2_f32(p[1], p[0]);
+        let hi = k.cvt_rn_bf16x2_f32(p[3], p[2]);
+        for (i, tile) in acc.iter_mut().enumerate() {
+            let ptr = k.add_u32_imm(vs, PLANE + i as u32 * 16);
+            let b = k.ldmatrix_x2_trans_b16(ptr);
+            tile.scale_in_place_f32(k, alpha, alpha);
+            tile.mma_bf16(k, [lo, lo, hi, hi], b);
+        }
+        k.assign_f32(m, next);
+        k.bar_sync();
+    });
+    let col = k.mad_lo_u32_imm(warp, 64, pair);
+    let dst = k.global_addr_2d(out, row, 1024, col, 4);
+    for (i, tile) in acc.iter().enumerate() {
+        for (offset, &x) in tile.regs()[..2].iter().enumerate() {
+            let addr = k.add_u64_imm(dst, (i * 32 + offset * 4) as u64);
+            let y = k.div_rn_f32(x, l);
+            k.st_global_f32(addr, y);
+        }
     }
-    s.finish(
-        k,
-        "paged",
-        ["2", "tokens", if split { "16" } else { "1" }],
-        256,
-    )
 }
 
 // Each split is an independent, nonempty paged attention batch entry. Materialize
@@ -333,7 +465,10 @@ fn gate(materialize: bool) -> Kernel {
         "qsa_attention_gate"
     });
     let shape = ["16*tokens", "256"];
-    let out = s.buffer(&mut k, "out", "f32", &shape, "in", Some((-65536., 65536.)));
+    // Prefill contracts BF16 probabilities against V but divides by the
+    // FP32 mass, so its result can slightly exceed the largest V component.
+    let limit = if materialize { 131072. } else { 65536. };
+    let out = s.buffer(&mut k, "out", "f32", &shape, "in", Some((-limit, limit)));
     let qg = s.bf16(&mut k, "qg", &["16*tokens", "512"], "in");
     let y = s.bf16(&mut k, "y", &shape, "out");
     s.tokens(&mut k);
