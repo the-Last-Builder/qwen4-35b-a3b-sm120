@@ -1,0 +1,26 @@
+.version 8.7
+.target sm_120a
+.address_size 64
+.visible .entry vk_qsa_topk_gather_2048(.param .u64 tile_ids, .param .u64 ranked, .param .u64 groups, .param .u32 rows)
+{
+    .reg .b32 %r<6>;
+    .reg .b64 %rd<10>;
+    ld.param.u64 %rd0, [tile_ids];
+    ld.param.u64 %rd1, [ranked];
+    ld.param.u64 %rd2, [groups];
+    ld.param.u32 %r0, [rows];
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %tid.x;
+    mad.lo.u32 %r3, %r1, 512, %r2;
+    mul.wide.u32 %rd3, %r3, 4;
+    add.u64 %rd4, %rd1, %rd3;
+    ld.global.u32 %r4, [%rd4];
+    mul.wide.u32 %rd5, %r1, 8192;
+    mad.wide.u32 %rd6, %r4, 4, %rd5;
+    add.u64 %rd7, %rd0, %rd6;
+    ld.global.u32 %r5, [%rd7];
+    mul.wide.u32 %rd8, %r3, 4;
+    add.u64 %rd9, %rd2, %rd8;
+    st.global.u32 [%rd9], %r5;
+    ret;
+}

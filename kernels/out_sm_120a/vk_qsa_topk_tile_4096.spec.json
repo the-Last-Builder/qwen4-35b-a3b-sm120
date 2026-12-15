@@ -1,0 +1,105 @@
+{
+  "op_name": "qsa_topk_tile_4096",
+  "dims": {
+    "tiles": {
+      "max": 32,
+      "min": 2
+    },
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "scores",
+      "shape": [
+        "tokens",
+        "tiles",
+        "4096"
+      ],
+      "value_range": {
+        "max": 200000000000.0,
+        "min": -1.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "tile_bases",
+      "shape": [
+        "tiles",
+        "1"
+      ],
+      "value_range": {
+        "max": 126976.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "tile_vals",
+      "shape": [
+        "tokens",
+        "tiles",
+        "512"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "tile_ids",
+      "shape": [
+        "tokens",
+        "tiles",
+        "512"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    },
+    {
+      "binds_dim": "tiles",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tiles",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "axis": 2,
+      "input": "scores",
+      "k": "512",
+      "largest": true,
+      "op": "top_k",
+      "out_indices": "local",
+      "out_values": "tile_vals"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "tile_bases",
+        "local"
+      ],
+      "op": "pointwise",
+      "out": "tile_ids"
+    }
+  ]
+}

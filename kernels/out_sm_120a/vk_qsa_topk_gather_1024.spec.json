@@ -1,0 +1,71 @@
+{
+  "op_name": "qsa_topk_gather_1024",
+  "dims": {
+    "rows": {
+      "max": 131072,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "tile_ids",
+      "shape": [
+        "rows",
+        "1024"
+      ],
+      "value_range": {
+        "max": 131071.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "ranked",
+      "shape": [
+        "rows",
+        "512"
+      ],
+      "value_range": {
+        "max": 1023.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "groups",
+      "shape": [
+        "rows",
+        "512"
+      ]
+    },
+    {
+      "binds_dim": "rows",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "rows",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "axis": 1,
+      "batch_dims": 1,
+      "indices": "ranked",
+      "op": "gather",
+      "out": "groups",
+      "table": "tile_ids"
+    }
+  ]
+}
