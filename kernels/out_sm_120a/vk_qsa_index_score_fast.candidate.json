@@ -1,0 +1,142 @@
+{
+  "op": "qsa_index_score_fast",
+  "provenance": {
+    "target_sm": "sm_120a",
+    "repro_cmd": "verikernel compile --ptx vk_qsa_index_score_fast.ptx --spec vk_qsa_index_score_fast.spec.json --launch vk_qsa_index_score_fast.launch.json --out-cubin vk_qsa_index_score_fast.cubin --out-candidate vk_qsa_index_score_fast.candidate.json --op qsa_index_score_fast --module-name vk_qsa_index_score_fast --timeout-ms 30000"
+  },
+  "modules": [
+    {
+      "name": "vk_qsa_index_score_fast",
+      "sha256": "ebbc0ea798cfcbbbd6ac1e1ce86b2c430ad22141853dacbf25a4ca0c0de69cd6",
+      "source": "vk_qsa_index_score_fast.cubin",
+      "kind": "Cubin",
+      "target_sm": "sm_120a"
+    }
+  ],
+  "locals": [],
+  "launches": [
+    {
+      "when": null,
+      "action": {
+        "Kernel": {
+          "module": 0,
+          "entry": "vk_qsa_index_score_fast",
+          "grid": [
+            {
+              "CeilDiv": [
+                {
+                  "Param": 8
+                },
+                8
+              ]
+            },
+            {
+              "Param": 7
+            },
+            {
+              "Const": 1
+            }
+          ],
+          "block": [
+            256,
+            1,
+            1
+          ],
+          "shared_mem": {
+            "Const": 0
+          },
+          "cluster": null,
+          "pdl": false,
+          "args": [
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 0
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 1
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 2
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 3
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 4
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 5
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 6
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 7
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 8
+                },
+                "dtype": "U32"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

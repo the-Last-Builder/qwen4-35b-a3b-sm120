@@ -133,8 +133,8 @@ fn graph_roles_profiles_and_layer_counts() {
         let prefill = program.name != "decode";
         let grouped = program.name == "prefill_grouped";
         let calls = match program.name.as_str() {
-            "prefill" => 5945,
-            "prefill_grouped" => 6425,
+            "prefill" => 4985,
+            "prefill_grouped" => 5465,
             "decode" => 1501,
             name => panic!("unexpected program {name}"),
         };
@@ -169,7 +169,7 @@ fn graph_roles_profiles_and_layer_counts() {
             "gdn_conv_load",
             "gdn_log_gates",
             "gdn_wy_prefix",
-            "gdn_wy_pack_chunk",
+            "gdn_wy_pack_chunk_fast",
             "gdn_wy_gram",
             "gdn_wy_scale_tril",
             "gdn_wy_tril_inv2",
@@ -185,8 +185,7 @@ fn graph_roles_profiles_and_layer_counts() {
             assert_eq!(count(op), if prefill { 30 } else { 0 }, "{op}");
         }
         for op in [
-            "gdn_wy_vnew",
-            "gdn_wy_out",
+            "gdn_wy_vnew_out",
             "gdn_wy_state_update",
             "gdn_wy_unpack_out",
         ] {
@@ -199,7 +198,7 @@ fn graph_roles_profiles_and_layer_counts() {
             "qsa_kv_scatter",
             "qsa_ik_rope",
             "qsa_ik_scatter",
-            "qsa_index_score",
+            "qsa_index_score_fast",
             "qsa_topk_select",
             "qsa_attn_score_gather",
         ] {
@@ -278,6 +277,13 @@ fn audit_verikernel_certificates() {
         .unwrap()
         .reference_graph();
     let graph = inspect(&graph);
+    let called: BTreeSet<_> = graph
+        .programs
+        .iter()
+        .flat_map(|p| &p.calls)
+        .map(|call| call.op.index())
+        .collect();
+    assert_eq!(called.len(), graph.ops.len(), "unused graph operations");
     let mut kernels = BTreeSet::new();
     for op in &graph.ops {
         for launch in &op.launches {
@@ -423,7 +429,7 @@ fn audit_verikernel_certificates() {
             }
         }
     }
-    assert_eq!(kernels.len(), 98);
+    assert_eq!(kernels.len(), 97);
     assert_eq!(graph.modules.len(), kernels.len());
     if strict {
         let deployed: serde_json::Value =
@@ -489,8 +495,8 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
     let graph = verified.graph();
     let view = inspect(graph);
     for (name, calls) in [
-        ("prefill", 9785),
-        ("prefill_grouped", 10265),
+        ("prefill", 7865),
+        ("prefill_grouped", 8345),
         ("decode", 1501),
     ] {
         assert_eq!(
@@ -566,7 +572,7 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
     eprintln!(
         "workspace_arena_bytes={arena} weights_bytes={weights} kv_bytes={kv} seq_state_bytes={slots} base_bytes={base}"
     );
-    assert!(arena * 10 <= 22 * (1 << 30), "workspace: {arena} bytes");
+    assert!(arena * 10 <= 18 * (1 << 30), "workspace: {arena} bytes");
     assert!(base <= 90 * (1 << 30), "base: {base} bytes");
 }
 
@@ -1167,7 +1173,8 @@ fn wy_full_batch_uses_exactly_sixty_four_depths() {
         max_batch_seqs: 31,
         ..Default::default()
     }));
-    let graph = inspect(&pkg.reference_graph());
+    let graph = pkg.reference_graph();
+    let view = inspect(&graph);
     let mut out = StepInputs::default();
     let mut batch = one_slot(0, &[42; 4096]);
     batch.page_tables.get_mut(state::KV).unwrap().truncate(512);
@@ -1179,24 +1186,48 @@ fn wy_full_batch_uses_exactly_sixty_four_depths() {
     assert_eq!(out.vars["gdn_num_chunks"], 64);
     assert_eq!(word(&out, "gdn_chunk_rows", 4095), 4095);
     assert_eq!(word(&out, "gdn_rows", 63 * 2048 + 63), 4095);
-    let mut guarded = 0;
-    for op in &graph.ops {
-        if matches!(
-            op.name.as_str(),
-            "gdn_wy_vnew" | "gdn_wy_out" | "gdn_wy_state_update" | "gdn_wy_unpack_out"
-        ) {
-            let when = op.launches[0].when.unwrap();
-            assert_eq!(op.params[when.param.index()].name, "depth_active");
-            assert_eq!((when.min, when.max), (1, 1));
-            guarded += graph
-                .programs
-                .iter()
-                .flat_map(|p| &p.calls)
-                .filter(|call| graph.ops[call.op.index()].name == op.name)
-                .count();
+    let [project, update, unpack] = [
+        "gdn_wy_vnew_out",
+        "gdn_wy_state_update",
+        "gdn_wy_unpack_out",
+    ]
+    .map(|name| {
+        let id = graph.op_id(name).unwrap();
+        let op = &view.ops[id.index()];
+        let when = op.launches[0].when.unwrap();
+        assert_eq!(op.params[when.param.index()].name, "depth_active");
+        assert_eq!((when.min, when.max), (1, 1));
+        id
+    });
+    let depths = graph.var_id("gdn_num_chunks").unwrap();
+    let metadata = ["gdn_chunk_ids", "gdn_chunk_slots", "gdn_reset_mask"]
+        .map(|name| graph.buf_id(name).unwrap());
+    for program in &view.programs {
+        let mut count = 0;
+        for [fused, state, scatter] in program.calls.array_windows() {
+            if fused.op != project {
+                continue;
+            }
+            assert_eq!((state.op, scatter.op), (update, unpack));
+            let depth = count % 64;
+            let active = CallArg::Dim(DimExpr::var(depths).clamp(depth, 1));
+            assert_eq!(fused.args[11], active);
+            assert_eq!(scatter.args[5], active);
+            let slots = metadata.map(|buf| CallArg::Buffer {
+                buf,
+                byte_offset: (depth * 32 * 4).into(),
+            });
+            assert_eq!(fused.args[4..7], slots);
+            // Both launches must use the same chunk, slot, reset, matrix, sequence count and guard.
+            assert_eq!(fused.args[4..8], state.args[3..7]);
+            assert_eq!(fused.args[10..], state.args[7..]);
+            assert_eq!(fused.args[8], state.args[2]);
+            assert_eq!(fused.args[9], scatter.args[0]);
+            assert_ne!(fused.args[8], fused.args[9]);
+            count += 1;
         }
+        assert_eq!(count, if program.name == "decode" { 0 } else { 30 * 64 });
     }
-    assert_eq!(guarded, 2 * 30 * 64 * 4);
 }
 
 #[test]

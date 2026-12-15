@@ -21,7 +21,7 @@ Each `Linear` weight fixes `[n,k]` at graph construction. A Makos launch stores 
 | 256, 512, 2048 | One weight row per CTA | Eight weight rows per CTA | cuBLASLt `X Wᵀ` |
 | 4096, 8192 | One weight row per CTA | One weight row per CTA | cuBLASLt `X Wᵀ` |
 
-The [deployment manifest](out_sm_120a/manifest.json) contains 98 reachable entries. K=256 occurs only with N=8192 and K=512 only with N=2048, so their `_1r` cubins are certified candidates, not unused graph ops. The package tests cover N=1024/1025 for all K, both sides of the M split, and every one of the 645 dense calls in each program against the actual weight buffer. At K=2048 the checkpoint has 250 small-N and 73 large-N calls per program, including the vocabulary head in the latter.
+The [deployment manifest](out_sm_120a/manifest.json) contains only graph-reachable entries. K=256 occurs only with N=8192 and K=512 only with N=2048, so their `_1r` cubins are certified candidates, not unused graph ops. The package tests cover N=1024/1025 for all K, both sides of the M split, and every one of the 645 dense calls in each program against the actual weight buffer. At K=2048 the checkpoint has 250 small-N and 73 large-N calls per program, including the vocabulary head in the latter.
 
 ## What changes on device
 

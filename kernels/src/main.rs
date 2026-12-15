@@ -42,6 +42,7 @@ const DOMAINS: [&str; 5] = ["contract", "memory", "sync", "functional", "numeric
 const FUSION: &str = "fusion_manifest.json";
 const GROUPED: &str = "grouped_moe_manifest.json";
 const QSA_VEC_SMEM: &str = "qsa_vec_smem_manifest.json";
+const QSA_SCORE_WY: &str = "qsa_score_wy_manifest.json";
 const LONGCTX: &str = "longctx_topk_manifest.json";
 const PAD16: &str = "pad16_moe_manifest.json";
 const SMALL_N: &str = "gemv_smalln_manifest.json";
@@ -331,6 +332,7 @@ fn kernels() -> Vec<Kernel> {
     kernels.extend(qsa::kernels());
     kernels.extend(topk::kernels());
     kernels.extend(topk::longctx_kernels());
+    kernels.extend([topk::score(true), gdn_wy::pack(true), gdn_wy::vnew_out()]);
     kernels
 }
 
@@ -417,6 +419,7 @@ fn inventory(name: &str) -> &'static str {
         | "fused_moe_merge_hc_add"
         | "hc_norm_v4" => FUSION,
         "moe_pad_experts_16" => PAD16,
+        "qsa_index_score_fast" | "gdn_wy_pack_chunk_fast" | "gdn_wy_vnew_out" => QSA_SCORE_WY,
         op if op.starts_with("decode_gemv_bf16_") && op.ends_with("_1r") => SMALL_N,
         op if op.starts_with("moe_group_") => GROUPED,
         "moe_pack_e4m3"
@@ -459,7 +462,7 @@ fn included(name: &str, op: &str) -> bool {
     match inventory(op) {
         GROUPED => return matches!(name, GROUPED | PAD16 | "manifest.json"),
         LONGCTX => return name == LONGCTX,
-        FUSION | PAD16 => return name == "manifest.json" || name == inventory(op),
+        FUSION | PAD16 | QSA_SCORE_WY => return name == "manifest.json" || name == inventory(op),
         _ => (),
     }
     if inventory(op) == SMALL_N && name != "manifest.json" {
@@ -491,6 +494,10 @@ fn included(name: &str, op: &str) -> bool {
                 | "gdn_recurrent_decode"
                 | "gdn_output_prefill"
                 | "gdn_recurrent_prefill"
+                | "gdn_wy_pack_chunk"
+                | "gdn_wy_vnew"
+                | "gdn_wy_out"
+                | "qsa_index_score"
                 | "logits_argmax"
                 | "moe_down"
                 | "moe_gate_up"
@@ -517,7 +524,9 @@ fn main() -> Result<()> {
             return Err("unified manifests require a full build; use a separate manifest for filtered builds".into());
         }
         name @ (GROUPED | PAD16 | FUSION | LONGCTX | SMALL_N | PREVIOUS | UNIFIED
-        | "manifest.json" | QSA_VEC_SMEM) => kernels.retain(|k| included(name, &k.spec.op_name)),
+        | "manifest.json" | QSA_VEC_SMEM | QSA_SCORE_WY) => {
+            kernels.retain(|k| included(name, &k.spec.op_name))
+        }
         "candidates_manifest.json" => kernels.retain(|k| k.variant != "reference"),
         name @ ("wave1_manifest.json" | "wave2a_manifest.json" | "wave2b_manifest.json") => {
             kernels.retain(|k| inventory(&k.spec.op_name) == name)
@@ -937,6 +946,12 @@ mod tests {
             ("qsa_kv_scatter", "kv", 1024, 49_151 * 675_840 + 65_536),
             ("qsa_ik_scatter", "plane", 256, 49_151 * 675_840 + 2048),
             ("qsa_index_score", "plane", 256, 49_151 * 675_840 + 2048),
+            (
+                "qsa_index_score_fast",
+                "plane",
+                256,
+                49_151 * 675_840 + 2048,
+            ),
             ("qsa_attention", "k", 4096, 49_151 * 675_840 + 32_768),
             ("qsa_attention", "v", 4096, 49_151 * 675_840 + 32_768),
         ] {
@@ -1085,6 +1100,7 @@ mod tests {
         assert_inventory(SMALL_N);
         assert_inventory(GROUPED);
         assert_inventory(QSA_VEC_SMEM);
+        assert_inventory(QSA_SCORE_WY);
         assert_inventory(PAD16);
         assert_inventory(PREVIOUS);
         assert_inventory(UNIFIED);

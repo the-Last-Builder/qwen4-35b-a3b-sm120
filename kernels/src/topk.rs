@@ -6,7 +6,7 @@ const MAX_GROUPS: u32 = 262_144;
 const BUDGET: u32 = 512;
 
 pub fn kernels() -> Vec<Kernel> {
-    let mut kernels = vec![gather_tail(), argmax(), route(), score(), select(None)];
+    let mut kernels = vec![gather_tail(), argmax(), route(), score(false), select(None)];
     kernels.extend([512, 1024, 2048, 4096].map(|width| select(Some(width))));
     kernels
 }
@@ -309,8 +309,12 @@ fn route() -> Kernel {
 
 // Sixteen lanes each load eight contiguous BF16 elements. The other lanes
 // contribute zero and rejoin before the full-warp reduction for each head.
-fn score() -> Kernel {
-    let (mut s, mut k) = OpSpec::new("qsa_index_score");
+pub(super) fn score(fast: bool) -> Kernel {
+    let (mut s, mut k) = OpSpec::new(if fast {
+        "qsa_index_score_fast"
+    } else {
+        "qsa_index_score"
+    });
     let iq = s.bf16(&mut k, "iq", &["tokens", "1", "4", "128"], "in");
     let positions = s.ids(&mut k, "positions", &["tokens", "1"], 4 * MAX_GROUPS);
     let seqs = s.ids(&mut k, "token_seq_indices", &["tokens"], SLOT_COUNT);
@@ -327,9 +331,23 @@ fn score() -> Kernel {
     );
     s.tokens(&mut k);
     let width = s.dim(&mut k, "max_groups", BUDGET, MAX_GROUPS);
-    let g = k.ctaid_x();
+    let tile = k.ctaid_x();
     let t = k.ctaid_y();
     let lane = k.laneid();
+    // Stage a single query before any warp can take a different mask branch.
+    let (g, shared) = if fast {
+        let tid = k.tid_x();
+        let warp = k.warpid();
+        let g = k.mad_lo_u32_imm(tile, 8, warp);
+        let src = k.global_addr_1d(iq, t, 1024);
+        let bases = stage_bf16_stripe(&mut k, src, tid, 512, 0);
+        k.bar_sync();
+        let tail = k.setp_ge_u32(g, width);
+        k.return_if(tail);
+        (g, bases)
+    } else {
+        (tile, Vec::new())
+    };
     let p = id_at(&mut k, positions, t);
     let length = k.add_u32_imm(p, 1);
     let n = k.shr_u32_imm(length, 2);
@@ -341,42 +359,71 @@ fn score() -> Kernel {
     let invalid = k.setp_ge_u32(rank, n);
     let value = k.const_f32(0.);
     let scale = 128_f32.sqrt().recip();
-    k.if_else(
-        invalid,
-        |k| {
-            let pad = k.const_f32(-1.);
-            k.assign_f32(value, pad);
-        },
-        |k| {
-            let seq = id_at(k, seqs, t);
-            let sequence_rows = k.mad_wide_u32(seq, stride, rows);
-            let row = id_at(k, sequence_rows, g);
-            let first = k.setp_lt_u32_imm(lane, 16);
-            let dots: [_; 4] = std::array::from_fn(|_| k.const_f32(0.));
-            let zero = k.const_f32(0.);
-            k.if_then(first, |k| {
-                let key = k.global_addr_2d(plane, row, 256, lane, 16);
-                let query = k.global_addr_2d(iq, t, 1024, lane, 16);
-                let xs = load8(k, key, 0);
-                for (h, acc) in dots.into_iter().enumerate() {
-                    let qs = load8(k, query, h as i32 * 256);
-                    let mut dot = zero;
-                    for (q, x) in qs.into_iter().zip(xs) {
-                        dot = k.fma_f32(q, x, dot);
-                    }
-                    k.assign_f32(acc, dot);
+    let evaluate = |k: &mut KernelBuilder| {
+        let seq = id_at(k, seqs, t);
+        let sequence_rows = k.mad_wide_u32(seq, stride, rows);
+        let row = id_at(k, sequence_rows, g);
+        let first = k.setp_lt_u32_imm(lane, 16);
+        let first = if fast {
+            let valid = k.setp_lt_u32(rank, n);
+            k.and_pred(first, valid)
+        } else {
+            first
+        };
+        let dots: [_; 4] = std::array::from_fn(|_| k.const_f32(0.));
+        let zero = k.const_f32(0.);
+        k.if_then(first, |k| {
+            let key = k.global_addr_2d(plane, row, 256, lane, 16);
+            let query = shared
+                .is_empty()
+                .then(|| k.global_addr_2d(iq, t, 1024, lane, 16));
+            let xs = load8(k, key, 0);
+            for (h, acc) in dots.into_iter().enumerate() {
+                let qs = if let Some(query) = query {
+                    load8(k, query, h as i32 * 256)
+                } else {
+                    // Pair j/2 of this lane's eight channels lives in two FP32 planes.
+                    std::array::from_fn(|j| {
+                        let p = k.mad_lo_u32_imm(lane, 16, shared[j % 2]);
+                        let p = k.add_u32_imm(p, (h * 256 + j / 2 * 4) as u32);
+                        k.ld_shared_f32(p)
+                    })
+                };
+                let mut dot = zero;
+                for (q, x) in qs.into_iter().zip(xs) {
+                    dot = k.fma_f32(q, x, dot);
                 }
-            });
-            let mut total = zero;
-            for acc in dots {
-                let dot = k.warp_reduce_sum_f32(acc);
-                let relu = k.max_f32(dot, zero);
-                total = k.add_f32(total, relu);
+                k.assign_f32(acc, dot);
             }
-            let scaled = k.mul_f32_imm(total, scale);
-            k.assign_f32(value, scaled);
-        },
-    );
+        });
+        let mut total = zero;
+        for acc in dots {
+            let dot = k.warp_reduce_sum_f32(acc);
+            let relu = k.max_f32(dot, zero);
+            total = k.add_f32(total, relu);
+        }
+        k.mul_f32_imm(total, scale)
+    };
+    if fast {
+        // Keep every in-bounds warp converged through the shuffles. Only
+        // valid groups load a key; the mask is applied after reduction.
+        let scaled = evaluate(&mut k);
+        let pad = k.const_f32(-1.);
+        let selected = k.selp_f32(pad, scaled, invalid);
+        k.assign_f32(value, selected);
+    } else {
+        k.if_else(
+            invalid,
+            |k| {
+                let pad = k.const_f32(-1.);
+                k.assign_f32(value, pad);
+            },
+            |k| {
+                let scaled = evaluate(k);
+                k.assign_f32(value, scaled);
+            },
+        );
+    }
     k.if_then(leader, |k| k.st_global_f32(out, value));
     let mut mask = pw("scores", "where", &["valid", "scaled"]);
     mask["const_f64"] = json!(-1.);
@@ -421,7 +468,11 @@ fn score() -> Kernel {
         constant("scaled", "scale", "total", f64::from(scale)),
         mask,
     ]);
-    s.finish(k, "paged", ["max_groups", "tokens", "1"], 32)
+    if fast {
+        s.finish(k, "paged", ["cdiv(max_groups, 8)", "tokens", "1"], 256)
+    } else {
+        s.finish(k, "paged", ["max_groups", "tokens", "1"], 32)
+    }
 }
 
 fn rank_row(
@@ -859,8 +910,100 @@ mod tests {
     }
 
     #[test]
+    fn qsa_index_score_fast_reuses_the_query_and_preserves_the_score_contract() {
+        let baseline = score(false);
+        let fast = score(true);
+        assert_eq!(fast.spec.params, baseline.spec.params);
+        assert_eq!(fast.spec.dims, baseline.spec.dims);
+        assert_eq!(fast.spec.math, baseline.spec.math);
+        assert_eq!(fast.launch.grid, ["cdiv(max_groups, 8)", "tokens", "1"]);
+        assert_eq!(fast.launch.block, [256, 1, 1]);
+        let (stage, dot) = fast.ptx.split_once("bar.sync 0;").unwrap();
+        assert_eq!(stage.matches("ld.global.u32").count(), 1);
+        assert_eq!(stage.matches("st.shared.f32").count(), 2);
+        assert_eq!(dot.matches("ld.global.v4.b32").count(), 1);
+        assert_eq!(dot.matches("ld.shared.f32").count(), 32);
+        assert_eq!(dot.matches("fma.rn.f32").count(), 32);
+        assert_eq!(dot.matches("shfl.sync.bfly.b32").count(), 20);
+    }
+
+    #[test]
+    fn qsa_index_score_fast_matches_dense_dots_and_partial_group_masks() {
+        // Dyadic BF16 inputs make the independent scalar dot exact in FP32.
+        let query: [f32; 512] = std::array::from_fn(|i| ((i * 13 % 59) as f32 - 29.) / 32.);
+        let shared: [[f32; 256]; 2] =
+            std::array::from_fn(|p| std::array::from_fn(|tid| query[tid * 2 + p]));
+        let key = |row: usize, j: usize| ((row * 3 + j * 7) % 37) as f32 / 32. - 0.5;
+        let mut error = 0f32;
+        for (width, pos) in [
+            (512usize, 0),
+            (513, 31),
+            (513, 2051),
+            (1024, 2050),
+            (1024, 4095),
+        ] {
+            let mut scores = vec![f32::NAN; width];
+            let n = (pos + 1) / 4;
+            for tile in 0..width.div_ceil(8) {
+                for warp in 0..8 {
+                    let g = 8 * tile + warp;
+                    if g >= width {
+                        continue;
+                    }
+                    let row = (g * 19 + 3) % width;
+                    if g >= n {
+                        scores[g] = -1.;
+                        continue;
+                    }
+                    let mut total = 0.;
+                    for h in 0..4 {
+                        let mut lanes = [0f32; 32];
+                        for (lane, dot) in lanes[..16].iter_mut().enumerate() {
+                            for j in 0..8 {
+                                let q = shared[j % 2][64 * h + 4 * lane + j / 2];
+                                *dot = q.mul_add(key(row, lane * 8 + j), *dot);
+                            }
+                        }
+                        for d in [16, 8, 4, 2, 1] {
+                            for i in 0..d {
+                                lanes[i] += lanes[i + d];
+                            }
+                        }
+                        total += lanes[0].max(0.);
+                    }
+                    scores[g] = total * 128_f32.sqrt().recip();
+                }
+            }
+            for (g, score) in scores.into_iter().enumerate() {
+                let expected = if g < n {
+                    let row = (g * 19 + 3) % width;
+                    query
+                        .as_chunks::<128>()
+                        .0
+                        .iter()
+                        .map(|q| {
+                            q.iter()
+                                .enumerate()
+                                .map(|(j, x)| x * key(row, j))
+                                .sum::<f32>()
+                                .max(0.)
+                        })
+                        .sum::<f32>()
+                        * 128_f32.sqrt().recip()
+                } else {
+                    -1.
+                };
+                assert!(score.is_finite());
+                error = error.max((score - expected).abs());
+            }
+        }
+        assert!(error < 1e-6);
+        println!("QSA score parity: max_abs={error:.9e}");
+    }
+
+    #[test]
     fn qsa_index_score_and_select_share_the_masked_workspace() {
-        let producer = score();
+        let producer = score(false);
         let consumer = select(None);
         assert_eq!(producer.ptx.matches("ld.global.v4.b32").count(), 5);
         assert_eq!(producer.ptx.matches("fma.rn.f32").count(), 32);

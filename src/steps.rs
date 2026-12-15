@@ -684,7 +684,7 @@ impl Step<'_> {
             chunks,
         );
         self.rows(
-            ops.gdn_wy_pack_chunk,
+            ops.gdn_wy_pack_chunk_fast,
             &[
                 w.qk,
                 w.gdn_conv[layer].rows,
@@ -750,26 +750,31 @@ impl Step<'_> {
             let active = DimExpr::var(a.depths).clamp(d as u64, 1);
             let slot = (4 * d * DEPTH_SLOTS) as u64;
             let row = (4 * d * DEPTH_ROWS) as u64;
-            for (op, lhs, rhs, output) in [
-                (ops.gdn_wy_vnew, v.w, v.u, Some(x.v_new)),
-                (ops.gdn_wy_out, v.q_scaled, v.a_qk, Some(x.o_chunk)),
-                (ops.gdn_wy_state_update, v.k_scaled, x.decay, None),
-            ] {
-                self.program.call(op, |c| {
-                    c.buf(lhs).buf(rhs);
-                    if op != ops.gdn_wy_vnew {
-                        c.buf(x.v_new);
-                    }
-                    c.buf_at(a.chunk_ids, slot)
-                        .buf_at(a.slots, slot)
-                        .buf_at(a.resets, slot)
-                        .buf(w.matrix);
-                    if let Some(buf) = output {
-                        c.buf(buf);
-                    }
-                    c.dim(seqs).dim(active.clone());
-                });
-            }
+            self.program.call(ops.gdn_wy_vnew_out, |c| {
+                c.buf(v.w)
+                    .buf(v.u)
+                    .buf(v.q_scaled)
+                    .buf(v.a_qk)
+                    .buf_at(a.chunk_ids, slot)
+                    .buf_at(a.slots, slot)
+                    .buf_at(a.resets, slot)
+                    .buf(w.matrix)
+                    .buf(x.v_new)
+                    .buf(x.o_chunk)
+                    .dim(seqs)
+                    .dim(active.clone());
+            });
+            self.program.call(ops.gdn_wy_state_update, |c| {
+                c.buf(v.k_scaled)
+                    .buf(x.decay)
+                    .buf(x.v_new)
+                    .buf_at(a.chunk_ids, slot)
+                    .buf_at(a.slots, slot)
+                    .buf_at(a.resets, slot)
+                    .buf(w.matrix)
+                    .dim(seqs)
+                    .dim(active.clone());
+            });
             // Packed QK is dead after packing. Scatter O there before reusing o_chunk.
             self.program.call(ops.gdn_wy_unpack_out, |c| {
                 c.buf(x.o_chunk)
@@ -855,7 +860,7 @@ impl Step<'_> {
                 .state_at(self.state.kv, plane + 65536)
                 .dim(b.completed_groups);
         });
-        self.program.call(ops.qsa_index_score, |c| {
+        self.program.call(ops.qsa_index_score_fast, |c| {
             c.buf(w.iq)
                 .buf(b.positions)
                 .buf(b.indices)

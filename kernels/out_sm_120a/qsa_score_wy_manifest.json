@@ -1,0 +1,111 @@
+{
+  "target_sm": "sm_120a",
+  "kernels": [
+    {
+      "op_name": "gdn_wy_pack_chunk_fast",
+      "variant": "prefill",
+      "symbol": "vk_gdn_wy_pack_chunk_fast",
+      "cubin": "vk_gdn_wy_pack_chunk_fast.cubin",
+      "cubin_sha256": "e968ab55f2fcc199889c08582ab20b09c3858b1559b3e72ee10db9f2a156a42f",
+      "vkcert": "vk_gdn_wy_pack_chunk_fast.cubin.vkcert.json",
+      "vkcert_sha256": "3f9c1ba2954093d03cacb6791b1af3b4cfe75e133185be4ff42156bf062bbbb3",
+      "candidate": "vk_gdn_wy_pack_chunk_fast.candidate.json",
+      "params": [
+        "qk",
+        "qkv",
+        "chunk_rows",
+        "prefix",
+        "beta_chunk",
+        "q_chunk",
+        "k_chunk",
+        "w_raw",
+        "u_raw",
+        "q_scaled",
+        "k_scaled",
+        "chunk_decay",
+        "sentinel",
+        "chunks"
+      ],
+      "grid": [
+        "chunks",
+        "32",
+        "8"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 48,
+      "spills": 0
+    },
+    {
+      "op_name": "gdn_wy_vnew_out",
+      "variant": "fused",
+      "symbol": "vk_gdn_wy_vnew_out",
+      "cubin": "vk_gdn_wy_vnew_out.cubin",
+      "cubin_sha256": "7f470d5b3de4974ad358b2595e961d7c244168ec199c834fac47a7393c0f3564",
+      "vkcert": "vk_gdn_wy_vnew_out.cubin.vkcert.json",
+      "vkcert_sha256": "894fb541a833dfb4db26a4ba7edfea50d024e7444444772cf6aac228b08e0dc7",
+      "candidate": "vk_gdn_wy_vnew_out.candidate.json",
+      "params": [
+        "w",
+        "u",
+        "q_scaled",
+        "a_qk",
+        "chunk_ids",
+        "slot_ids",
+        "reset_mask",
+        "matrix",
+        "v_new",
+        "o_chunk",
+        "seqs"
+      ],
+      "grid": [
+        "seqs",
+        "32",
+        "2"
+      ],
+      "block": [
+        512,
+        1,
+        1
+      ],
+      "regs": 72,
+      "spills": 0
+    },
+    {
+      "op_name": "qsa_index_score_fast",
+      "variant": "paged",
+      "symbol": "vk_qsa_index_score_fast",
+      "cubin": "vk_qsa_index_score_fast.cubin",
+      "cubin_sha256": "ebbc0ea798cfcbbbd6ac1e1ce86b2c430ad22141853dacbf25a4ca0c0de69cd6",
+      "vkcert": "vk_qsa_index_score_fast.cubin.vkcert.json",
+      "vkcert_sha256": "7dcd12d9fad06f4bea688b8beaa35d5ae7cd25cc685924a5e82e2906ad8706fb",
+      "candidate": "vk_qsa_index_score_fast.candidate.json",
+      "params": [
+        "iq",
+        "positions",
+        "token_seq_indices",
+        "i_rows",
+        "plane",
+        "ranks",
+        "scores",
+        "tokens",
+        "max_groups"
+      ],
+      "grid": [
+        "cdiv(max_groups, 8)",
+        "tokens",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 44,
+      "spills": 0
+    }
+  ]
+}
