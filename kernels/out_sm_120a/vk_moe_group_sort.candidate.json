@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_moe_group_sort",
-      "sha256": "84d778700fedd6e415ac333b58261df33f93db41ab6e40bd186fdf0aa259e105",
+      "sha256": "89c2de91939d505d2438f28834c6cc691240762665c5efd111c17ae45eafa3fe",
       "source": "vk_moe_group_sort.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"

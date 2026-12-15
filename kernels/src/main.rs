@@ -40,6 +40,7 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const DOMAINS: [&str; 5] = ["contract", "memory", "sync", "functional", "numerics"];
 const GROUPED: &str = "grouped_moe_manifest.json";
+const PAD16: &str = "pad16_moe_manifest.json";
 const PREVIOUS: &str = "wave2c_manifest.json";
 const UNIFIED: &str = "wave2d_manifest.json";
 
@@ -404,6 +405,7 @@ fn build(options: &Options, stage: &Path, kernels: &[Kernel]) -> Result<()> {
 
 fn inventory(name: &str) -> &'static str {
     match name.strip_prefix("vk_").unwrap_or(name) {
+        "moe_pad_experts_16" => PAD16,
         op if op.starts_with("moe_group_") => GROUPED,
         "moe_pack_e4m3"
         | "moe_unpack_bf16"
@@ -436,8 +438,10 @@ fn inventory(name: &str) -> &'static str {
 }
 
 fn included(name: &str, op: &str) -> bool {
-    if inventory(op) == GROUPED {
-        return name == GROUPED;
+    match inventory(op) {
+        GROUPED => return matches!(name, GROUPED | PAD16),
+        PAD16 => return name == PAD16,
+        _ => (),
     }
     match name {
         PREVIOUS => !matches!(inventory(op), UNIFIED | "manifest.json"),
@@ -478,14 +482,13 @@ fn main() -> Result<()> {
         {
             return Err("unified manifests require a full build; use a separate manifest for filtered builds".into());
         }
-        name @ (PREVIOUS | UNIFIED | "manifest.json") => {
+        name @ (GROUPED | PAD16 | PREVIOUS | UNIFIED | "manifest.json") => {
             kernels.retain(|k| included(name, &k.spec.op_name))
         }
         "candidates_manifest.json" => kernels.retain(|k| k.variant != "reference"),
-        name @ (GROUPED
-        | "wave1_manifest.json"
-        | "wave2a_manifest.json"
-        | "wave2b_manifest.json") => kernels.retain(|k| inventory(&k.spec.op_name) == name),
+        name @ ("wave1_manifest.json" | "wave2a_manifest.json" | "wave2b_manifest.json") => {
+            kernels.retain(|k| inventory(&k.spec.op_name) == name)
+        }
         _ => (),
     }
     if let Some(name) = &options.filter {
@@ -906,6 +909,7 @@ mod tests {
     #[test]
     fn unified_manifest_binds_all_generated_inputs_and_cubins() {
         assert_inventory(GROUPED);
+        assert_inventory(PAD16);
         assert_inventory(PREVIOUS);
         assert_inventory(UNIFIED);
         assert_inventory("manifest.json");

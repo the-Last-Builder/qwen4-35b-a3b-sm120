@@ -1,0 +1,435 @@
+{
+  "target_sm": "sm_120a",
+  "kernels": [
+    {
+      "op_name": "moe_fp8_grouped_down_mma",
+      "variant": "stage",
+      "symbol": "vk_moe_fp8_grouped_down_mma",
+      "cubin": "vk_moe_fp8_grouped_down_mma.cubin",
+      "cubin_sha256": "b9f616fcbc64f0ef52a88c952f4fdea18918ab751690397ac0f7f44c4a28b293",
+      "vkcert": "vk_moe_fp8_grouped_down_mma.cubin.vkcert.json",
+      "vkcert_sha256": "40d3eb1fb3bfda565e125e74a7285293a692005dac85aac15c6ea67fef04b5e5",
+      "candidate": "vk_moe_fp8_grouped_down_mma.candidate.json",
+      "params": [
+        "x",
+        "tile_expert_ids",
+        "x_scale",
+        "w",
+        "w_scale",
+        "y",
+        "tiles"
+      ],
+      "grid": [
+        "32",
+        "tiles",
+        "1"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 72,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_fp8_grouped_gate_up_mma",
+      "variant": "stage",
+      "symbol": "vk_moe_fp8_grouped_gate_up_mma",
+      "cubin": "vk_moe_fp8_grouped_gate_up_mma.cubin",
+      "cubin_sha256": "7282ed4a430a31fa38d246557330f30e1d63a7d82b7867723e4e9666847f7293",
+      "vkcert": "vk_moe_fp8_grouped_gate_up_mma.cubin.vkcert.json",
+      "vkcert_sha256": "4c064e2463e5412fb5e84eb1a7d46bf5231014aa6d082efa59d50e4e889721ed",
+      "candidate": "vk_moe_fp8_grouped_gate_up_mma.candidate.json",
+      "params": [
+        "x",
+        "tile_expert_ids",
+        "x_scale",
+        "w",
+        "w_scale",
+        "y",
+        "tiles"
+      ],
+      "grid": [
+        "8",
+        "tiles",
+        "1"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 72,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_fp8_quant_act_e4m3",
+      "variant": "stage",
+      "symbol": "vk_moe_fp8_quant_act_e4m3",
+      "cubin": "vk_moe_fp8_quant_act_e4m3.cubin",
+      "cubin_sha256": "6a4931f29d77968a2f60fa7d0eb72a84b2d1b5a296920968491591d134093645",
+      "vkcert": "vk_moe_fp8_quant_act_e4m3.cubin.vkcert.json",
+      "vkcert_sha256": "76416e3ec3018b58a74b283c6290b6c01d8abf4a4817713fdc0bd655d729bd48",
+      "candidate": "vk_moe_fp8_quant_act_e4m3.candidate.json",
+      "params": [
+        "x",
+        "x_q",
+        "x_scale",
+        "tokens"
+      ],
+      "grid": [
+        "tokens",
+        "16",
+        "1"
+      ],
+      "block": [
+        32,
+        1,
+        1
+      ],
+      "regs": 21,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_group_clear",
+      "variant": "stage",
+      "symbol": "vk_moe_group_clear",
+      "cubin": "vk_moe_group_clear.cubin",
+      "cubin_sha256": "9b2f5448275221b533357e38b06b305be631495467f06ae57b88d566bd8396bd",
+      "vkcert": "vk_moe_group_clear.cubin.vkcert.json",
+      "vkcert_sha256": "4803dba02e31c43c6a476a371338538ae2aba6e600cfb59f8d14560acb2c06f2",
+      "candidate": "vk_moe_group_clear.candidate.json",
+      "params": [
+        "tile_ids",
+        "row_ids",
+        "column_ids",
+        "sorted",
+        "scales",
+        "tiles"
+      ],
+      "grid": [
+        "tiles",
+        "32",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 16,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_group_counts",
+      "variant": "stage",
+      "symbol": "vk_moe_group_counts",
+      "cubin": "vk_moe_group_counts.cubin",
+      "cubin_sha256": "796edd7876fcd214d0c64126aed69b8e183b707c65e74f857b563f531191f554",
+      "vkcert": "vk_moe_group_counts.cubin.vkcert.json",
+      "vkcert_sha256": "d5712bc8d1c52d0d7b9a8ef2012d79aa7683abac368d865138c9afd88c2af8d5",
+      "candidate": "vk_moe_group_counts.candidate.json",
+      "params": [
+        "hist",
+        "counts",
+        "chunks"
+      ],
+      "grid": [
+        "1",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 12,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_group_histogram",
+      "variant": "stage",
+      "symbol": "vk_moe_group_histogram",
+      "cubin": "vk_moe_group_histogram.cubin",
+      "cubin_sha256": "5e0ad4cd572c7ad46b6e7b1a1a2b139b5bf87caf3468c8458fdbc0df24fcc665",
+      "vkcert": "vk_moe_group_histogram.cubin.vkcert.json",
+      "vkcert_sha256": "b41b2d34c05bdb95870f2e6b8c182f1f944f80a05e4c3b95557f762b0a8de8a9",
+      "candidate": "vk_moe_group_histogram.candidate.json",
+      "params": [
+        "experts",
+        "expert_ids",
+        "hist",
+        "chunks"
+      ],
+      "grid": [
+        "chunks",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 14,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_group_offsets",
+      "variant": "stage",
+      "symbol": "vk_moe_group_offsets",
+      "cubin": "vk_moe_group_offsets.cubin",
+      "cubin_sha256": "783e78fbda8fc216e1ecddb50e9bb24f20fceeb66f69ada09cc54ed439e61b0f",
+      "vkcert": "vk_moe_group_offsets.cubin.vkcert.json",
+      "vkcert_sha256": "48991fdb521c3651ea8a1b30b48d4e1f08285fec610399284f18bb7f82fdf9b1",
+      "candidate": "vk_moe_group_offsets.candidate.json",
+      "params": [
+        "sizes",
+        "expert_ids",
+        "offsets",
+        "ends"
+      ],
+      "grid": [
+        "1",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 22,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_group_prefix",
+      "variant": "stage",
+      "symbol": "vk_moe_group_prefix",
+      "cubin": "vk_moe_group_prefix.cubin",
+      "cubin_sha256": "9a60664124fd70e817ccbe0c585b0497872cf28c5f4277a6d316f5ac7ff196e7",
+      "vkcert": "vk_moe_group_prefix.cubin.vkcert.json",
+      "vkcert_sha256": "6e4533af80cf3325c8283b2428bd74624dcd03452fce49c2a23370821d624dd6",
+      "candidate": "vk_moe_group_prefix.candidate.json",
+      "params": [
+        "hist",
+        "chunk_ids",
+        "prefix",
+        "chunks"
+      ],
+      "grid": [
+        "chunks",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 20,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_group_sizes",
+      "variant": "stage",
+      "symbol": "vk_moe_group_sizes",
+      "cubin": "vk_moe_group_sizes.cubin",
+      "cubin_sha256": "8593b609117a7ad0ed1a03bd908050937165bea527a62c9d8db0cedf7c488c36",
+      "vkcert": "vk_moe_group_sizes.cubin.vkcert.json",
+      "vkcert_sha256": "4e5b9bd9186996832d77ad2ef897916da54959c370cdea694e952e0aab8698bf",
+      "candidate": "vk_moe_group_sizes.candidate.json",
+      "params": [
+        "counts",
+        "ceil_tiles",
+        "sizes"
+      ],
+      "grid": [
+        "1",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 12,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_group_sort",
+      "variant": "stage",
+      "symbol": "vk_moe_group_sort",
+      "cubin": "vk_moe_group_sort.cubin",
+      "cubin_sha256": "89c2de91939d505d2438f28834c6cc691240762665c5efd111c17ae45eafa3fe",
+      "vkcert": "vk_moe_group_sort.cubin.vkcert.json",
+      "vkcert_sha256": "88914a451a89e76e10b8bd335d85f7b085d66377e618a38057fb76ecd47825e3",
+      "candidate": "vk_moe_group_sort.candidate.json",
+      "params": [
+        "experts",
+        "prefix",
+        "offsets",
+        "slot_ids",
+        "destinations",
+        "chunks"
+      ],
+      "grid": [
+        "chunks",
+        "1",
+        "1"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 24,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_group_swiglu",
+      "variant": "stage",
+      "symbol": "vk_moe_group_swiglu",
+      "cubin": "vk_moe_group_swiglu.cubin",
+      "cubin_sha256": "1a9ad4eccb5333996f4faa76be4700f7002540dcb000e0961dbf4b8adef61c4a",
+      "vkcert": "vk_moe_group_swiglu.cubin.vkcert.json",
+      "vkcert_sha256": "be66bfbb6d9ee535cb573ed91f02a99d157cf72197fa66b35925b781c475e01d",
+      "candidate": "vk_moe_group_swiglu.candidate.json",
+      "params": [
+        "gate",
+        "up",
+        "act",
+        "tiles"
+      ],
+      "grid": [
+        "64*tiles",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 16,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_group_tiles",
+      "variant": "stage",
+      "symbol": "vk_moe_group_tiles",
+      "cubin": "vk_moe_group_tiles.cubin",
+      "cubin_sha256": "067213d4a4b5cac44428329f90f5cd63319c4899fb98e892e5079709a13102c7",
+      "vkcert": "vk_moe_group_tiles.cubin.vkcert.json",
+      "vkcert_sha256": "ec8f3372b86a1477eb31267aee1ccbda11b6b318f0c333e44d572c5ef75259f3",
+      "candidate": "vk_moe_group_tiles.candidate.json",
+      "params": [
+        "ends",
+        "tile_ids",
+        "tile_expert_ids",
+        "tiles"
+      ],
+      "grid": [
+        "tiles",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 18,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_pack_e4m3",
+      "variant": "stage",
+      "symbol": "vk_moe_pack_e4m3",
+      "cubin": "vk_moe_pack_e4m3.cubin",
+      "cubin_sha256": "4444541637454883acd9b80ac6ed64ab74465e539dd70f0c0b07fa29a664e387",
+      "vkcert": "vk_moe_pack_e4m3.cubin.vkcert.json",
+      "vkcert_sha256": "7d271cd8f42c30f35be869a58ec0f187f5c55ea70d3707a6f58f6531c0a1cc09",
+      "candidate": "vk_moe_pack_e4m3.candidate.json",
+      "params": [
+        "x",
+        "scale",
+        "destinations",
+        "sorted",
+        "scales",
+        "tokens"
+      ],
+      "grid": [
+        "tokens",
+        "8",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 21,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_pad_experts_16",
+      "variant": "stage",
+      "symbol": "vk_moe_pad_experts_16",
+      "cubin": "vk_moe_pad_experts_16.cubin",
+      "cubin_sha256": "ac670475c79b291a6b3cfb83ad67ed91384433a856fe2d7d2c8c38476d3d08b9",
+      "vkcert": "vk_moe_pad_experts_16.cubin.vkcert.json",
+      "vkcert_sha256": "aed2dff35f14d70423e3c6b31d819ca339b97a2e7693da7a119339c37bfa3768",
+      "candidate": "vk_moe_pad_experts_16.candidate.json",
+      "params": [
+        "experts",
+        "experts_pad",
+        "tokens",
+        "chunks"
+      ],
+      "grid": [
+        "chunks",
+        "1",
+        "1"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 10,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_unpack_bf16",
+      "variant": "stage",
+      "symbol": "vk_moe_unpack_bf16",
+      "cubin": "vk_moe_unpack_bf16.cubin",
+      "cubin_sha256": "508670f1f7a27694540333888d60c3fa896ae530043e6ddf6edd52fa85202e77",
+      "vkcert": "vk_moe_unpack_bf16.cubin.vkcert.json",
+      "vkcert_sha256": "af4f8147ce626a194e35fac92e6ccefa668d5375e170038d96047552eb4fe003",
+      "candidate": "vk_moe_unpack_bf16.candidate.json",
+      "params": [
+        "sorted",
+        "destinations",
+        "routed",
+        "tokens"
+      ],
+      "grid": [
+        "tokens",
+        "8",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 18,
+      "spills": 0
+    }
+  ]
+}
