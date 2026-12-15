@@ -178,7 +178,26 @@ fn reduce() -> Kernel {
     s.finish(k, "stage", ["tokens", "8", "1"], 256)
 }
 
-fn merge() -> Kernel {
+pub(super) fn routed_sum(
+    k: &mut KernelBuilder,
+    token: Reg32,
+    col: Reg32,
+    routed: Reg64,
+    weights: Reg64,
+) -> RegF32 {
+    let mut sum = k.const_f32(0.);
+    for slot in 0..8 {
+        let rank = k.const_u32(slot);
+        let idx = k.mad_lo_u32_imm(token, 8, rank);
+        let wt = load(k, weights, idx);
+        let addr = k.global_addr_2d(routed, idx, 4096, col, 2);
+        let v = k.ld_global_bf16_as_f32(addr);
+        sum = k.fma_f32(wt, v, sum);
+    }
+    round_bf16(k, sum)
+}
+
+pub(super) fn merge() -> Kernel {
     let (mut s, mut k) = OpSpec::new("moe_merge");
     let shape = ["tokens", "8", "256"];
     let routed = s.bf16(&mut k, "routed", &["tokens", "8", "8", "256"], "in");
@@ -199,16 +218,7 @@ fn merge() -> Kernel {
     let tile = k.and_b32_imm(block, 7);
     let tid = k.tid_x();
     let col = k.mad_lo_u32_imm(tile, 256, tid);
-    let mut sum = k.const_f32(0.);
-    for slot in 0..8 {
-        let rank = k.const_u32(slot);
-        let idx = k.mad_lo_u32_imm(token, 8, rank);
-        let wt = load(&mut k, weights, idx);
-        let addr = k.global_addr_2d(routed, idx, 4096, col, 2);
-        let v = k.ld_global_bf16_as_f32(addr);
-        sum = k.fma_f32(wt, v, sum);
-    }
-    let total = round_bf16(&mut k, sum);
+    let total = routed_sum(&mut k, token, col, routed, weights);
     let pre = load(&mut k, sg, token);
     let g = sigmoid(&mut k, pre);
     let i = k.mad_lo_u32_imm(block, 256, tid);

@@ -214,6 +214,9 @@ pub fn round_bf16(k: &mut KernelBuilder, x: RegF32) -> RegF32 {
     k.unpack_bf16x2_to_f32(pair).0
 }
 
+pub const NEG_LOG2_E_HI: f32 = f32::from_bits(0xbfb8aa3b);
+pub const NEG_LOG2_E_LO: f32 = f32::from_bits(0xb2a57060);
+
 // CUDA 13 libdevice expf(-x) as significand and scale. Keep them separate so
 // the final addition of 1 is fused; changing even one FMA can flip MoE routing.
 pub fn exp_neg_parts(k: &mut KernelBuilder, x: RegF32) -> (RegF32, RegF32) {
@@ -226,8 +229,8 @@ pub fn exp_neg_parts(k: &mut KernelBuilder, x: RegF32) -> (RegF32, RegF32) {
     let packed = k.fma_rm_f32(clamped, span, bias);
     let n = k.add_f32_imm(packed, f32::from_bits(0xcb40007f));
     let neg_n = k.neg_f32(n);
-    let hi = k.const_f32(f32::from_bits(0xbfb8aa3b));
-    let lo = k.const_f32(f32::from_bits(0xb2a57060));
+    let hi = k.const_f32(NEG_LOG2_E_HI);
+    let lo = k.const_f32(NEG_LOG2_E_LO);
     let rem_hi = k.fma_f32(x, hi, neg_n);
     let rem = k.fma_f32(x, lo, rem_hi);
     let bits = k.f32_to_bits_u32(packed);

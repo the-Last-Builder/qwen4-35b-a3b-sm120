@@ -39,6 +39,7 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const DOMAINS: [&str; 5] = ["contract", "memory", "sync", "functional", "numerics"];
+const FUSION: &str = "fusion_manifest.json";
 const GROUPED: &str = "grouped_moe_manifest.json";
 const PREVIOUS: &str = "wave2c_manifest.json";
 const UNIFIED: &str = "wave2d_manifest.json";
@@ -404,6 +405,13 @@ fn build(options: &Options, stage: &Path, kernels: &[Kernel]) -> Result<()> {
 
 fn inventory(name: &str) -> &'static str {
     match name.strip_prefix("vk_").unwrap_or(name) {
+        "gdn_recurrent_decode_direct"
+        | "gdn_conv_decode_direct"
+        | "fused_gdn_silu_qk_norm"
+        | "fused_hc_add_norm"
+        | "fused_moe_merge_hc_add"
+        | "hc_norm_v4"
+        | "hc_mix_v4" => FUSION,
         op if op.starts_with("moe_group_") => GROUPED,
         "moe_pack_e4m3"
         | "moe_unpack_bf16"
@@ -436,8 +444,8 @@ fn inventory(name: &str) -> &'static str {
 }
 
 fn included(name: &str, op: &str) -> bool {
-    if inventory(op) == GROUPED {
-        return name == GROUPED;
+    if matches!(inventory(op), GROUPED | FUSION) {
+        return name == inventory(op);
     }
     match name {
         PREVIOUS => !matches!(inventory(op), UNIFIED | "manifest.json"),
@@ -482,7 +490,8 @@ fn main() -> Result<()> {
             kernels.retain(|k| included(name, &k.spec.op_name))
         }
         "candidates_manifest.json" => kernels.retain(|k| k.variant != "reference"),
-        name @ (GROUPED
+        name @ (FUSION
+        | GROUPED
         | "wave1_manifest.json"
         | "wave2a_manifest.json"
         | "wave2b_manifest.json") => kernels.retain(|k| inventory(&k.spec.op_name) == name),
@@ -760,6 +769,112 @@ mod tests {
     }
 
     #[test]
+    fn gdn_direct_chunks_cover_only_the_selected_layer_in_each_physical_slot() {
+        let ops = gdn::kernels();
+        for (op, name, base, chunks, indices, tail) in [
+            (
+                "gdn_recurrent_decode_direct",
+                "matrix",
+                0,
+                256,
+                json!(["tokens", "32", "8"]),
+                json!(["16", "128"]),
+            ),
+            (
+                "gdn_conv_decode_direct",
+                "history",
+                62_914_560,
+                6,
+                json!(["tokens", "3", "2"]),
+                json!(["4096"]),
+            ),
+        ] {
+            let kernel = ops.iter().find(|k| k.spec.op_name == op).unwrap();
+            let param = |name: &str| {
+                kernel
+                    .spec
+                    .params
+                    .iter()
+                    .find(|p| p["name"] == name)
+                    .unwrap()
+            };
+            let state = param(name);
+            let ids = param("destinations");
+            assert_eq!(ids["shape"], indices);
+            assert_eq!(state["access"], "in_out");
+            assert_eq!(state["null_slot_protected"], true);
+            assert_eq!(
+                state["shape"].as_array().unwrap()[1..],
+                *tail.as_array().unwrap()
+            );
+            let extent = 31 * 7879 + chunks;
+            assert_eq!(state["shape"][0], extent.to_string());
+            assert_eq!(ids["value_range"]["max"], f64::from(extent - 1));
+            assert!(kernel.spec.math.iter().any(|node| node["op"] == "scatter"
+                && node["indices"] == "destinations"
+                && node["base"] == name
+                && node["null_index"] == 0));
+            // The existing planner supplies one reserved prefix followed by
+            // full rows of destination codes, not compact slot numbers.
+            let mut seen = BTreeSet::new();
+            for slot in 1..32 {
+                for c in 0..chunks {
+                    let code = slot * 7879 + c;
+                    assert!(code != 0 && code < extent && seen.insert(code));
+                    for layer in [0, 29] {
+                        let offset = base + (layer * chunks + code) * 8192;
+                        let frame = slot * common::SLOT_STRIDE_BYTES;
+                        assert_eq!(offset, frame + base + (layer * chunks + c) * 8192);
+                        assert!(offset + 8192 <= frame + 64_389_120);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn decode_fusions_reuse_rounded_values_and_vectorize_complete_rows() {
+        let ops = kernels();
+        let kernel = |name: &str| ops.iter().find(|k| k.spec.op_name == name).unwrap();
+        let add = kernel("fused_hc_add_norm");
+        assert!(
+            add.spec
+                .math
+                .contains(&common::pw("rounded", "cast_bf16", &["next"]))
+        );
+        assert!(
+            add.spec
+                .math
+                .iter()
+                .any(|node| node["kind"] == "mean_sq" && node["input"] == "rounded")
+        );
+        assert_eq!(add.ptx.matches("cvt.rn.bf16x2.f32").count(), 8);
+        let merge = kernel("fused_moe_merge_hc_add");
+        let request = merge.fusion.as_ref().unwrap();
+        assert_eq!(request["cast_elision"], "preserve");
+        assert_eq!(request["stages"][0]["spec"]["op_name"], "moe_merge");
+        assert_eq!(request["stages"][1]["spec"]["op_name"], "hc_add");
+        assert_eq!(merge.ptx.matches("cvt.rn.bf16x2.f32").count(), 2);
+        let qk = kernel("fused_gdn_silu_qk_norm");
+        assert!(
+            qk.spec
+                .math
+                .contains(&common::slice("x", "rounded", 1, 0, 32))
+        );
+        assert!(
+            qk.spec
+                .math
+                .contains(&common::reshape("qkv", "rounded", &["tokens", "8192"]))
+        );
+        assert!(!qk.ptx.contains("ld.global.b16"));
+        for (name, loads) in [("hc_mix_v4", 8), ("hc_norm_v4", 2)] {
+            let k = kernel(name);
+            assert_eq!(k.ptx.matches("ld.global.v4.b32").count(), loads);
+            assert_eq!(k.ptx.matches("st.global.v4.b32").count(), 1);
+        }
+    }
+
+    #[test]
     fn strided_views_stop_at_the_last_plane_not_the_next_frame() {
         let generated = kernels();
         for (op, param, row, extent) in [
@@ -901,6 +1016,20 @@ mod tests {
             assert_eq!(inventory(&k.launch.entry), "wave2b_manifest.json");
         }
         assert_inventory("wave2b_manifest.json");
+    }
+
+    #[test]
+    fn decode_fusion_inventory_is_certified_and_not_deployed() {
+        let candidates: Vec<_> = kernels()
+            .into_iter()
+            .filter(|k| included(FUSION, &k.spec.op_name))
+            .collect();
+        assert_eq!(candidates.len(), 7);
+        for k in candidates {
+            assert_eq!(inventory(&k.launch.entry), FUSION);
+            assert!(!included("manifest.json", &k.spec.op_name));
+        }
+        assert_inventory(FUSION);
     }
 
     #[test]
