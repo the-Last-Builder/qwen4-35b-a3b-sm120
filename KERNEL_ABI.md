@@ -271,11 +271,11 @@ Call `vk_moe_fp8_grouped_gate_up_mma` separately for gate and up, each with its 
   `pad_rows:u32[256,32], column_ids:u32[1,1,2048], io sorted:e4m3[padded_rows,2048], io scales:f32[padded_rows,16], padded_rows:u32`
 * **`vk_moe_pack_e4m3` · `vk_moe_pack_e4m3.cubin` · grid `[tokens,1,1]` · 256 threads**
   `x:e4m3[tokens,1,2048], scale:f32[tokens,1,16], destinations:u32[tokens,8], io sorted:e4m3[padded_rows,2048], io scales:f32[padded_rows,16], tokens:u32, padded_rows:u32`
-* **`vk_moe_fp8_grouped_gate_up_mma` · `vk_moe_fp8_grouped_gate_up_mma.cubin` · grid `[4,tiles,1]` · 128 threads**
+* **`vk_moe_fp8_grouped_gate_up_mma` · `vk_moe_fp8_grouped_gate_up_mma.cubin` · grid `[4,tiles,1]` · 256 threads**
   `x:e4m3[tiles*32,2048], tile_expert_ids:u32[tiles], x_scale:f32[tiles*32,16], w:e4m3[131072,2048], w_scale:f32[256,4,16], out y:bf16[tiles*32,512], tiles:u32`
 * **`vk_moe_group_swiglu` · `vk_moe_group_swiglu.cubin` · grid `[8*tiles,4,1]` · 128 threads**
   `gate:bf16[8*tiles,16,128], up:bf16[8*tiles,16,128], out x_q:e4m3[8*tiles,16,128], out x_scale:f32[8*tiles,16,1], tiles:u32`
-* **`vk_moe_fp8_grouped_down_mma` · `vk_moe_fp8_grouped_down_mma.cubin` · grid `[16,tiles,1]` · 128 threads**
+* **`vk_moe_fp8_grouped_down_mma` · `vk_moe_fp8_grouped_down_mma.cubin` · grid `[16,tiles,1]` · 256 threads**
   `x:e4m3[tiles*32,512], tile_expert_ids:u32[tiles], x_scale:f32[tiles*32,4], w:e4m3[524288,512], w_scale:f32[256,16,4], out y:bf16[tiles*32,2048], tiles:u32`
 * **`vk_moe_unpack_bf16` · `vk_moe_unpack_bf16.cubin` · grid `[tokens,8,1]` · 256 threads**
   `sorted:bf16[73728,2048], destinations:u32[tokens,8], out routed:bf16[tokens,8,2048], tokens:u32`
