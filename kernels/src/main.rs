@@ -443,6 +443,7 @@ fn inventory(name: &str) -> &'static str {
         | "hc_silu_inject_prefill"
         | "fused_hc_add_norm_prefill"
         | "gdn_conv_prefill_vec"
+        | "gdn_conv_prefill_direct"
         | "fused_gdn_silu_qk_norm_prefill"
         | "hc_mix_prefill"
         | "moe_fp8_gate_up"
@@ -955,11 +956,9 @@ mod tests {
         for (name, width, ranges) in [
             ("gdn_conv_decode_direct", 12352, &[(0, 8192)][..]),
             ("gdn_gates", 12352, &[(12288, 12320), (12320, 12352)]),
-            (
-                "gdn_log_gates",
-                12352,
-                &[(12288, 12320), (12320, 12352), (0, 8192)],
-            ),
+            ("gdn_log_gates", 12352, &[(12288, 12320), (12320, 12352)]),
+            ("gdn_conv_prefill_direct", 12352, &[(0, 8192)]),
+            ("gdn_conv_commit", 12352, &[(0, 8192)]),
             ("gdn_output_bf16", 12352, &[(8192, 12288)]),
             ("qsa_q_rope", 9856, &[(0, 8192)]),
             ("qsa_k_rope", 9856, &[(8192, 8704)]),

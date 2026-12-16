@@ -1,36 +1,39 @@
 .version 8.7
 .target sm_120a
 .address_size 64
-.visible .entry vk_gdn_conv_commit(.param .u64 rows, .param .u64 tail, .param .u64 destinations, .param .u64 history, .param .u32 chunks, .param .u32 seq_slots_m1, .param .u32 row_cap)
+.visible .entry vk_gdn_conv_commit(.param .u64 projected, .param .u64 previous, .param .u64 tail, .param .u64 destinations, .param .u64 history, .param .u32 chunks, .param .u32 seq_slots_m1, .param .u32 tokens, .param .u32 hist_cap)
 {
-    .reg .pred %p<3>;
-    .reg .b16 %h<8>;
-    .reg .b32 %r<18>;
-    .reg .b64 %rd<14>;
-    .reg .f32 %f<16>;
-    ld.param.u64 %rd0, [rows];
-    ld.param.u64 %rd1, [tail];
-    ld.param.u64 %rd2, [destinations];
-    ld.param.u64 %rd3, [history];
+    .reg .pred %p<4>;
+    .reg .b16 %h<16>;
+    .reg .b32 %r<27>;
+    .reg .b64 %rd<18>;
+    .reg .f32 %f<24>;
+    ld.param.u64 %rd0, [projected];
+    ld.param.u64 %rd1, [previous];
+    ld.param.u64 %rd2, [tail];
+    ld.param.u64 %rd3, [destinations];
+    ld.param.u64 %rd4, [history];
     ld.param.u32 %r0, [chunks];
     ld.param.u32 %r1, [seq_slots_m1];
     mov.u32 %r2, 6;
     mad.lo.u32 %r3, %r1, 7880, %r2;
-    ld.param.u32 %r4, [row_cap];
-    mul.lo.u32 %r5, %r4, 2;
+    ld.param.u32 %r4, [tokens];
+    ld.param.u32 %r5, [hist_cap];
     mov.u32 %r6, %ctaid.x;
     mov.u32 %r7, %tid.x;
-    mul.wide.u32 %rd4, %r6, 4;
-    add.u64 %rd5, %rd2, %rd4;
-    ld.global.u32 %r8, [%rd5];
+    mul.wide.u32 %rd5, %r6, 4;
+    add.u64 %rd6, %rd3, %rd5;
+    ld.global.u32 %r8, [%rd6];
     setp.eq.u32 %p0, %r8, 0;
     @%p0 bra L_DONE;
     setp.ge.u32 %p1, %r8, %r3;
     @%p1 bra L_DONE;
-    mul.wide.u32 %rd6, %r6, 4;
-    add.u64 %rd7, %rd1, %rd6;
-    ld.global.u32 %r9, [%rd7];
-    setp.lt.u32 %p2, %r9, %r5;
+    mul.wide.u32 %rd7, %r6, 4;
+    add.u64 %rd8, %rd2, %rd7;
+    ld.global.u32 %r9, [%rd8];
+    shr.u32 %r10, %r9, 1;
+    and.b32 %r11, %r9, 1;
+    mad.lo.u32 %r12, %r11, 512, %r7;
     mov.f32 %f0, 0f00000000;
     mov.f32 %f1, 0f00000000;
     mov.f32 %f2, 0f00000000;
@@ -39,21 +42,25 @@
     mov.f32 %f5, 0f00000000;
     mov.f32 %f6, 0f00000000;
     mov.f32 %f7, 0f00000000;
+    add.u32 %r13, %r4, %r5;
+    setp.lt.u32 %p2, %r10, %r13;
     @!%p2 bra L_ENDIF_0;
-    mul.wide.u32 %rd8, %r9, 8192;
-    mad.wide.u32 %rd9, %r7, 16, %rd8;
-    add.u64 %rd10, %rd0, %rd9;
-    ld.global.v4.b32 {%r10, %r11, %r12, %r13}, [%rd10];
-    mov.b32 {%h0, %h1}, %r10;
+    setp.lt.u32 %p3, %r10, %r4;
+    @!%p3 bra L_ELSE_1;
+    mul.wide.u32 %rd9, %r10, 24704;
+    mad.wide.u32 %rd10, %r12, 16, %rd9;
+    add.u64 %rd11, %rd0, %rd10;
+    ld.global.v4.b32 {%r14, %r15, %r16, %r17}, [%rd11];
+    mov.b32 {%h0, %h1}, %r14;
     cvt.f32.bf16 %f8, %h0;
     cvt.f32.bf16 %f9, %h1;
-    mov.b32 {%h2, %h3}, %r11;
+    mov.b32 {%h2, %h3}, %r15;
     cvt.f32.bf16 %f10, %h2;
     cvt.f32.bf16 %f11, %h3;
-    mov.b32 {%h4, %h5}, %r12;
+    mov.b32 {%h4, %h5}, %r16;
     cvt.f32.bf16 %f12, %h4;
     cvt.f32.bf16 %f13, %h5;
-    mov.b32 {%h6, %h7}, %r13;
+    mov.b32 {%h6, %h7}, %r17;
     cvt.f32.bf16 %f14, %h6;
     cvt.f32.bf16 %f15, %h7;
     mov.f32 %f0, %f8;
@@ -64,15 +71,43 @@
     mov.f32 %f5, %f13;
     mov.f32 %f6, %f14;
     mov.f32 %f7, %f15;
+    bra L_ENDIF_2;
+L_ELSE_1:
+    sub.u32 %r18, %r10, %r4;
+    mul.wide.u32 %rd12, %r18, 16384;
+    mad.wide.u32 %rd13, %r12, 16, %rd12;
+    add.u64 %rd14, %rd1, %rd13;
+    ld.global.v4.b32 {%r19, %r20, %r21, %r22}, [%rd14];
+    mov.b32 {%h8, %h9}, %r19;
+    cvt.f32.bf16 %f16, %h8;
+    cvt.f32.bf16 %f17, %h9;
+    mov.b32 {%h10, %h11}, %r20;
+    cvt.f32.bf16 %f18, %h10;
+    cvt.f32.bf16 %f19, %h11;
+    mov.b32 {%h12, %h13}, %r21;
+    cvt.f32.bf16 %f20, %h12;
+    cvt.f32.bf16 %f21, %h13;
+    mov.b32 {%h14, %h15}, %r22;
+    cvt.f32.bf16 %f22, %h14;
+    cvt.f32.bf16 %f23, %h15;
+    mov.f32 %f0, %f16;
+    mov.f32 %f1, %f17;
+    mov.f32 %f2, %f18;
+    mov.f32 %f3, %f19;
+    mov.f32 %f4, %f20;
+    mov.f32 %f5, %f21;
+    mov.f32 %f6, %f22;
+    mov.f32 %f7, %f23;
+L_ENDIF_2:
 L_ENDIF_0:
-    mul.wide.u32 %rd11, %r8, 8192;
-    mad.wide.u32 %rd12, %r7, 16, %rd11;
-    add.u64 %rd13, %rd3, %rd12;
-    cvt.rn.bf16x2.f32 %r14, %f1, %f0;
-    cvt.rn.bf16x2.f32 %r15, %f3, %f2;
-    cvt.rn.bf16x2.f32 %r16, %f5, %f4;
-    cvt.rn.bf16x2.f32 %r17, %f7, %f6;
-    st.global.v4.b32 [%rd13], {%r14, %r15, %r16, %r17};
+    mul.wide.u32 %rd15, %r8, 8192;
+    mad.wide.u32 %rd16, %r7, 16, %rd15;
+    add.u64 %rd17, %rd4, %rd16;
+    cvt.rn.bf16x2.f32 %r23, %f1, %f0;
+    cvt.rn.bf16x2.f32 %r24, %f3, %f2;
+    cvt.rn.bf16x2.f32 %r25, %f5, %f4;
+    cvt.rn.bf16x2.f32 %r26, %f7, %f6;
+    st.global.v4.b32 [%rd17], {%r23, %r24, %r25, %r26};
 L_DONE:
     ret;
 }

@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_conv_commit",
-      "sha256": "ed3a44eaf592d6b347c6c7b81f57c8cc44fc03b736777704e61cc9d19d053c06",
+      "sha256": "afe8da5807148f7117857a103f49280c92196718a9e12372cc39e81a0ab41d27",
       "source": "vk_gdn_conv_commit.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -23,7 +23,7 @@
           "entry": "vk_gdn_conv_commit",
           "grid": [
             {
-              "Param": 4
+              "Param": 5
             },
             {
               "Const": 1
@@ -84,11 +84,13 @@
               }
             },
             {
-              "Dim": {
-                "expr": {
+              "Slice": {
+                "resource": {
                   "Param": 4
                 },
-                "dtype": "U32"
+                "byte_offset": {
+                  "Const": 0
+                }
               }
             },
             {
@@ -103,6 +105,22 @@
               "Dim": {
                 "expr": {
                   "Param": 6
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 7
+                },
+                "dtype": "U32"
+              }
+            },
+            {
+              "Dim": {
+                "expr": {
+                  "Param": 8
                 },
                 "dtype": "U32"
               }

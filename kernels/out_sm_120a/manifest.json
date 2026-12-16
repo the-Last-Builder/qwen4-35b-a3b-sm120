@@ -386,18 +386,20 @@
       "variant": "strided",
       "symbol": "vk_gdn_conv_commit",
       "cubin": "vk_gdn_conv_commit.cubin",
-      "cubin_sha256": "ed3a44eaf592d6b347c6c7b81f57c8cc44fc03b736777704e61cc9d19d053c06",
+      "cubin_sha256": "afe8da5807148f7117857a103f49280c92196718a9e12372cc39e81a0ab41d27",
       "vkcert": "vk_gdn_conv_commit.cubin.vkcert.json",
-      "vkcert_sha256": "42c3411e5a8f7aacb89738a4e3783b18276c02c269fa750c08df11f9a633cc01",
+      "vkcert_sha256": "15621c18c50fb17757757d5d11c22d7e15b6f38c7a56ef016590118eda0c58f5",
       "candidate": "vk_gdn_conv_commit.candidate.json",
       "params": [
-        "rows",
+        "projected",
+        "previous",
         "tail",
         "destinations",
         "history",
         "chunks",
         "seq_slots_m1",
-        "row_cap"
+        "tokens",
+        "hist_cap"
       ],
       "grid": [
         "chunks",
@@ -409,7 +411,7 @@
         1,
         1
       ],
-      "regs": 18,
+      "regs": 21,
       "spills": 0
     },
     {
@@ -504,6 +506,37 @@
       "spills": 0
     },
     {
+      "op_name": "gdn_conv_prefill_direct",
+      "variant": "prefill",
+      "symbol": "vk_gdn_conv_prefill_direct",
+      "cubin": "vk_gdn_conv_prefill_direct.cubin",
+      "cubin_sha256": "93c717ceaa1dd65fff9ad202da95ba9faf9cec93b596b4f078e7c18f13ee5f7d",
+      "vkcert": "vk_gdn_conv_prefill_direct.cubin.vkcert.json",
+      "vkcert_sha256": "b125e4d70b47327b16c52612ba93d1b3c73389e1925c98790e247fa1ddebbdaf",
+      "candidate": "vk_gdn_conv_prefill_direct.candidate.json",
+      "params": [
+        "projected",
+        "previous",
+        "weight",
+        "taps",
+        "conv",
+        "tokens",
+        "hist_cap"
+      ],
+      "grid": [
+        "tokens",
+        "4",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 53,
+      "spills": 0
+    },
+    {
       "op_name": "gdn_conv_prefill_vec",
       "variant": "prefill",
       "symbol": "vk_gdn_conv_prefill_vec",
@@ -568,9 +601,9 @@
       "variant": "stage",
       "symbol": "vk_gdn_log_gates",
       "cubin": "vk_gdn_log_gates.cubin",
-      "cubin_sha256": "53561934d8b0dc07460f1f503c9d3f891996dbd26f693ad777434918e4a82836",
+      "cubin_sha256": "a58d3b29a0b94e05f76f3935f9c76a3ee3c3457f918b51128bb98d93e8cc831f",
       "vkcert": "vk_gdn_log_gates.cubin.vkcert.json",
-      "vkcert_sha256": "0cfcf19ae3770095a13b246fecb23d99344c525fe3e4e342ee00daf42c81dba4",
+      "vkcert_sha256": "d8c03b9fcce72732f3606e93831b3446262439fa13b48d93520f9bd1cea31c7a",
       "candidate": "vk_gdn_log_gates.candidate.json",
       "params": [
         "projected",
@@ -578,7 +611,6 @@
         "dt_bias",
         "g",
         "beta",
-        "raw",
         "tokens"
       ],
       "grid": [
@@ -587,11 +619,11 @@
         "1"
       ],
       "block": [
-        256,
+        32,
         1,
         1
       ],
-      "regs": 26,
+      "regs": 20,
       "spills": 0
     },
     {

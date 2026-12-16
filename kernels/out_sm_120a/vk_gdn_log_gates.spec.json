@@ -68,16 +68,6 @@
       ]
     },
     {
-      "access": "out",
-      "dtype": "bf16",
-      "kind": "buffer",
-      "name": "raw",
-      "shape": [
-        "tokens",
-        "8192"
-      ]
-    },
-    {
       "binds_dim": "tokens",
       "dtype": "u32",
       "kind": "scalar",
@@ -252,14 +242,6 @@
       ],
       "op": "pointwise",
       "out": "beta"
-    },
-    {
-      "axis": 1,
-      "end": "8192",
-      "input": "projected",
-      "op": "slice",
-      "out": "raw",
-      "start": "0"
     }
   ]
 }

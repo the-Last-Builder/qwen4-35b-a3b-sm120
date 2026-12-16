@@ -8,11 +8,12 @@ pub fn kernels() -> Vec<Kernel> {
     vec![
         conv_decode(),
         conv_decode_direct(),
-        conv_prefill(false),
-        conv_prefill(true),
+        conv_prefill(Conv::Scalar),
+        conv_prefill(Conv::Vector),
+        conv_prefill(Conv::Direct),
         conv_silu(),
         conv_history::load("gdn_conv_load", 3),
-        conv_history::commit("gdn_conv_commit", 3),
+        conv_commit(),
         matrix_load(),
         matrix_commit(),
         qk_norm(QkNorm::Standalone),
@@ -216,24 +217,9 @@ pub(super) fn gates(log_decay: bool) -> Kernel {
     let dt_bias = s.bf16(&mut k, "dt_bias", &["32"], "in");
     let decay = s.buffer(&mut k, coefficient, "f32", &shape, "out", None);
     let beta = s.buffer(&mut k, "beta", "f32", &shape, "out", None);
-    let raw = log_decay.then(|| s.bf16(&mut k, "raw", &["tokens", "8192"], "out"));
     s.tokens(&mut k);
     let t = k.ctaid_x();
     let h = k.tid_x();
-    if let Some(raw) = raw {
-        // Prefill's indexed taps require contiguous QKV and history. Copy
-        // just that prefix while computing log gates in the first warp.
-        let src = k.global_addr_2d(projected, t, 24704, h, 16);
-        let dst = k.global_addr_2d(raw, t, 16384, h, 16);
-        let offsets = [0, 4096, 8192, 12288];
-        let tiles = offsets.map(|offset| k.ld_global_v4_b32(src, offset));
-        for (offset, tile) in offsets.into_iter().zip(tiles) {
-            k.st_global_v4_b32(dst, offset, tile);
-        }
-        let limit = k.const_u32(32);
-        let skip = k.setp_ge_u32(h, limit);
-        k.return_if(skip);
-    }
     let i = k.mad_lo_u32_imm(t, 32, h);
     let base = k.global_addr_2d(projected, t, 24704, h, 2);
     let a = k.add_u64_imm(base, 24576);
@@ -291,12 +277,7 @@ pub(super) fn gates(log_decay: bool) -> Kernel {
         s.math.push(pw("decay", "exp", &["minus"]));
     }
     s.math.push(pw("beta", "sigmoid", &["b"]));
-    if log_decay {
-        s.math.push(slice("raw", "projected", 1, 0, 8192));
-        s.finish(k, "stage", ["tokens", "1", "1"], 256)
-    } else {
-        s.finish(k, "stage", ["tokens", "1", "1"], 32)
-    }
+    s.finish(k, "stage", ["tokens", "1", "1"], 32)
 }
 
 pub(super) enum Output {
@@ -509,14 +490,130 @@ fn conv_silu() -> Kernel {
     s.finish(k, "stage", ["tokens", "32", "1"], 256)
 }
 
-fn conv_prefill(vector: bool) -> Kernel {
-    let (mut s, mut k) = OpSpec::new(if vector {
-        "gdn_conv_prefill_vec"
-    } else {
-        "gdn_conv_prefill"
+const MAX_HISTORY_ROWS: u32 = 3 * MAX_BATCH_SEQS + 1;
+
+// The gather table is virtual: only the last hist_cap rows are materialized.
+struct ConvRows {
+    projected: Reg64,
+    history: Reg64,
+    tokens: Reg32,
+    hist_cap: Reg32,
+}
+
+impl ConvRows {
+    fn inputs(s: &mut OpSpec, k: &mut KernelBuilder) -> (Reg64, Reg64) {
+        let projected = s.bf16(k, "projected", &["tokens", "12352"], "in");
+        let history = s.bf16(k, "previous", &["hist_cap", "8192"], "in");
+        s.math.extend([
+            slice("raw", "projected", 1, 0, 8192),
+            json!({"op":"concat","out":"rows","inputs":["raw","previous"],"axis":0}),
+        ]);
+        (projected, history)
+    }
+
+    fn load(&self, k: &mut KernelBuilder, row: Reg32, col: Reg32) -> [RegF32; 8] {
+        let values = [(); 8].map(|_| k.const_f32(0.));
+        let bound = k.add_u32(self.tokens, self.hist_cap);
+        let valid = k.setp_lt_u32(row, bound);
+        k.if_then(valid, |k| {
+            let current = k.setp_lt_u32(row, self.tokens);
+            k.if_else(
+                current,
+                |k| {
+                    let src = k.global_addr_2d(self.projected, row, 24704, col, 16);
+                    for (dst, x) in values.into_iter().zip(load8(k, src, 0)) {
+                        k.assign_f32(dst, x);
+                    }
+                },
+                |k| {
+                    let lag = k.sub_u32(row, self.tokens);
+                    let src = k.global_addr_2d(self.history, lag, 16384, col, 16);
+                    for (dst, x) in values.into_iter().zip(load8(k, src, 0)) {
+                        k.assign_f32(dst, x);
+                    }
+                },
+            );
+        });
+        values
+    }
+}
+
+fn conv_commit() -> Kernel {
+    let (mut s, mut k) = OpSpec::new("gdn_conv_commit");
+    let chunks = conv_history::history_chunks(3);
+    let (projected, history) = ConvRows::inputs(&mut s, &mut k);
+    let tail = s.ids(
+        &mut k,
+        "tail",
+        &["chunks"],
+        2 * (MAX_BATCH_TOKENS + MAX_HISTORY_ROWS),
+    );
+    let ids = s.destinations(&mut k, "destinations", &["chunks"], chunks.max(), true);
+    let state = s.state(
+        &mut k,
+        "history",
+        "bf16",
+        &[&chunks.shape(), "4096"],
+        65536.,
+    );
+    s.dim(&mut k, "chunks", 1, 6 * (MAX_BATCH_SEQS + 1));
+    let bound = chunks.bind(&mut s, &mut k);
+    let tokens = s.dim(&mut k, "tokens", 1, MAX_BATCH_TOKENS);
+    let hist_cap = s.dim(&mut k, "hist_cap", 1, MAX_HISTORY_ROWS);
+    let rows = ConvRows {
+        projected,
+        history,
+        tokens,
+        hist_cap,
+    };
+    let t = k.ctaid_x();
+    let tid = k.tid_x();
+    let slot = id_at(&mut k, ids, t);
+    let null = k.setp_eq_u32_imm(slot, 0);
+    k.return_if(null);
+    let skip = k.setp_ge_u32(slot, bound);
+    k.return_if(skip);
+    let code = id_at(&mut k, tail, t);
+    let row = k.shr_u32_imm(code, 1);
+    let half = k.and_b32_imm(code, 1);
+    let col = k.mad_lo_u32_imm(half, 512, tid);
+    let values = rows.load(&mut k, row, col);
+    let dst = k.global_addr_2d(state, slot, 8192, tid, 16);
+    store8(&mut k, dst, 0, values);
+    s.math.push(reshape(
+        "halves",
+        "rows",
+        &["2 * tokens + 2 * hist_cap", "4096"],
+    ));
+    s.math.extend(padded_table("padded", "halves"));
+    s.math.extend([
+        gather("last", "padded", "tail"),
+        scatter("history", "destinations", "last", true),
+    ]);
+    s.finish(k, "strided", ["chunks", "1", "1"], 512)
+}
+
+enum Conv {
+    Scalar,
+    Vector,
+    Direct,
+}
+
+fn conv_prefill(mode: Conv) -> Kernel {
+    let vector = !matches!(mode, Conv::Scalar);
+    let direct = matches!(mode, Conv::Direct);
+    let (mut s, mut k) = OpSpec::new(match mode {
+        Conv::Direct => "gdn_conv_prefill_direct",
+        Conv::Vector => "gdn_conv_prefill_vec",
+        Conv::Scalar => "gdn_conv_prefill",
     });
     let shape = ["tokens", "8192"];
-    let rows = s.bf16(&mut k, "rows", &["row_cap", "8192"], "in");
+    let (projected, rows) = if direct {
+        let (projected, history) = ConvRows::inputs(&mut s, &mut k);
+        (Some(projected), history)
+    } else {
+        (None, s.bf16(&mut k, "rows", &["row_cap", "8192"], "in"))
+    };
     // One vector spans the four taps of two adjacent channels.
     let weight = if vector {
         s.math.push(reshape("channels", "weight", &["8192", "4"]));
@@ -524,10 +621,30 @@ fn conv_prefill(vector: bool) -> Kernel {
     } else {
         s.bf16(&mut k, "weight", &["8192", "4"], "in")
     };
-    let taps = s.ids(&mut k, "taps", &["tokens", "4"], 2 * MAX_TOKENS);
+    let capacity = if direct {
+        MAX_BATCH_TOKENS + MAX_HISTORY_ROWS
+    } else {
+        2 * MAX_TOKENS
+    };
+    let taps = s.ids(&mut k, "taps", &["tokens", "4"], capacity);
     let out = s.buffer(&mut k, "conv", "f32", &shape, "out", None);
-    s.tokens(&mut k);
-    let row_cap = s.dim(&mut k, "row_cap", 1, 2 * MAX_TOKENS);
+    let tokens = s.dim(
+        &mut k,
+        "tokens",
+        1,
+        if direct { MAX_BATCH_TOKENS } else { MAX_TOKENS },
+    );
+    let row_cap = if direct {
+        s.dim(&mut k, "hist_cap", 1, MAX_HISTORY_ROWS)
+    } else {
+        s.dim(&mut k, "row_cap", 1, 2 * MAX_TOKENS)
+    };
+    let split = projected.map(|projected| ConvRows {
+        projected,
+        history: rows,
+        tokens,
+        hist_cap: row_cap,
+    });
     let t = k.ctaid_x();
     let tile = k.ctaid_y();
     let tid = k.tid_x();
@@ -565,7 +682,11 @@ fn conv_prefill(vector: bool) -> Kernel {
         let coeff: [_; 4] = std::array::from_fn(|i| load8(&mut k, w, 16 * i as i32));
         let mut acc = [k.const_f32(0.); 8];
         for (j, row) in indices.into_iter().enumerate() {
-            let x = guarded_load8(&mut k, rows, row, row_cap, 16384, col);
+            let x = if let Some(split) = &split {
+                split.load(&mut k, row, col)
+            } else {
+                guarded_load8(&mut k, rows, row, row_cap, 16384, col)
+            };
             for i in 0..8 {
                 acc[i] = k.fma_f32(x[i], coeff[i / 2][4 * (i % 2) + j], acc[i]);
             }
@@ -1260,15 +1381,36 @@ mod tests {
     }
 
     #[test]
-    fn log_gates_copies_one_raw_row_before_the_first_warp_computes_gates() {
+    fn log_gates_reads_only_scalar_inputs_and_writes_two_gates() {
         let gates = gates(true);
         assert_eq!(gates.launch.grid, ["tokens", "1", "1"]);
-        assert_eq!(gates.launch.block, [256, 1, 1]);
-        let (copy, gate) = gates.ptx.split_once("bra L_DONE").unwrap();
-        assert_eq!(copy.matches("ld.global.v4.b32").count(), 4);
-        assert_eq!(copy.matches("st.global.v4.b32").count(), 4);
-        assert_eq!(gate.matches("lg2.approx.ftz.f32").count(), 1);
-        assert_eq!(gate.matches("st.global.f32").count(), 2);
+        assert_eq!(gates.launch.block, [32, 1, 1]);
+        assert_eq!(gates.spec.params.len(), 6);
+        assert_eq!(gates.ptx.matches("ld.global.b16").count(), 4);
+        assert_eq!(gates.ptx.matches("lg2.approx.ftz.f32").count(), 1);
+        assert_eq!(gates.ptx.matches("st.global.f32").count(), 2);
+        assert!(!gates.ptx.contains("global.v4"));
+    }
+
+    #[test]
+    fn direct_convolution_and_tail_use_the_same_virtual_rows() {
+        let conv = conv_prefill(Conv::Direct);
+        let commit = conv_commit();
+        let ple = conv_prefill(Conv::Vector);
+        assert_eq!(conv.launch.grid, ple.launch.grid);
+        assert_eq!(conv.launch.block, ple.launch.block);
+        assert_eq!(conv.spec.math[2..], ple.spec.math);
+        assert_eq!(conv.spec.math[..2], commit.spec.math[..2]);
+        assert_eq!(conv.spec.params[..2], commit.spec.params[..2]);
+        assert_eq!(conv.spec.math[1]["inputs"], json!(["raw", "previous"]));
+        assert_eq!(conv.ptx.matches("fma.rn.f32").count(), 32);
+        assert_eq!(conv.ptx.matches("st.global.v4.f32").count(), 2);
+        assert_eq!(commit.ptx.matches("st.global.v4.b32").count(), 1);
+        for (kernel, taps) in [(&conv, 4), (&commit, 1)] {
+            assert_eq!(kernel.ptx.matches("setp.lt.u32").count(), 2 * taps);
+            assert_eq!(kernel.ptx.matches(", 24704;").count(), taps);
+            assert_eq!(kernel.ptx.matches(", 16384;").count(), taps);
+        }
     }
 
     #[test]

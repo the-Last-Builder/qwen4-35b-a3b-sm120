@@ -143,6 +143,7 @@ fn graph_roles_profiles_and_layer_counts() {
                     "seq_slots" => var("seqs").clamp(2, 94) + 2,
                     "max_rows" => 8192u64.into(),
                     "row_cap" => 10_240u64.into(),
+                    "hist_cap" => var("seqs") * 3 + 1,
                     "padded_rows" => {
                         (var("tokens").clamp(0, 32) * 8
                             + var("tokens").clamp(32, 8192 - 32).ceil_div(4))
@@ -179,7 +180,7 @@ fn graph_roles_profiles_and_layer_counts() {
         }
         assert_eq!(count("rope_trig_eval"), 2);
         assert_eq!(count("gdn_conv_prefill"), if prefill { 0 } else { 1 });
-        assert_eq!(count("gdn_conv_prefill_vec"), if prefill { 31 } else { 0 });
+        assert_eq!(count("gdn_conv_prefill_vec"), usize::from(prefill));
         for op in [
             "gdn_conv_decode_direct",
             "fused_gdn_silu_qk_norm",
@@ -191,6 +192,7 @@ fn graph_roles_profiles_and_layer_counts() {
         assert_eq!(count("gdn_output_bf16"), if prefill { 0 } else { 30 });
         assert_eq!(count("gdn_matrix_load"), if prefill { 3 } else { 0 });
         for op in [
+            "gdn_conv_prefill_direct",
             "gdn_conv_commit",
             "fused_gdn_silu_qk_norm_prefill",
             "gdn_wy_matrix_load",
@@ -554,7 +556,7 @@ fn audit_verikernel_certificates() {
             }
         }
     }
-    assert_eq!(kernels.len(), 101);
+    assert_eq!(kernels.len(), 102);
     assert_eq!(graph.modules.len(), kernels.len());
     if strict {
         let deployed: serde_json::Value =
@@ -642,7 +644,8 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
         );
     }
     for (name, rows) in [
-        ("conv_rows_0", 10_240),
+        ("conv_rows_ple", 10_240),
+        ("normalized", 8192 + 3 * 96 + 1),
         ("gdn_qk", 8193),
         ("mixed", 8192),
         ("wy_w_0", 224),
@@ -656,6 +659,11 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
             "{name}"
         );
     }
+    let tokens = DimExpr::var(graph.var_id("tokens").unwrap());
+    assert_eq!(
+        view.buffers[graph.buf_id("conv_rows_0").unwrap().index()].shape,
+        [tokens, 8192u64.into()]
+    );
     for (name, heads) in [
         ("wy_q_0", 16),
         ("wy_k_0", 16),
@@ -1179,10 +1187,10 @@ fn ple_and_gdn_chunk_boundaries_reset_and_advance_history() {
     for (i, row) in [11, 14, 17, 0, 12, 15, 18, 1].into_iter().enumerate() {
         assert_eq!(word(&out, "ple_taps", i), row);
     }
-    for (i, row) in [5, 6, 7, 0, 6, 7, 0, 1].into_iter().enumerate() {
+    for (i, row) in [3, 4, 5, 0, 4, 5, 0, 1].into_iter().enumerate() {
         assert_eq!(word(&out, "gdn_taps", i), row);
     }
-    for (i, row) in [14, 15, 0, 1, 2, 3].into_iter().enumerate() {
+    for (i, row) in [10, 11, 0, 1, 2, 3].into_iter().enumerate() {
         assert_eq!(word(&out, "gdn_tail", 6 + i), row);
     }
     assert_eq!(word(&out, "ple_destinations", 35), 31 * 7880 + 17);
@@ -1339,6 +1347,88 @@ fn qsa_upper_bounds_sparse_selection_and_empty_segment() {
 }
 
 #[test]
+fn gdn_direct_taps_and_tail_resolve_short_mixed_segments() {
+    let pkg = package(Qwen4Config::default());
+    let lengths = [1u32, 2, 3, 0, 4, 1];
+    let bases = [4, 1, 0, 0, 2, 0];
+    let slots = [4, 1, 6, 0, 3, 0];
+    let tokens = lengths.iter().sum::<u32>();
+    let prefix = std::sync::Arc::new(BTreeMap::from([(
+        "prefix_tail_tokens_u32".into(),
+        [u32::MAX.to_le_bytes(), 42u32.to_le_bytes()].concat(),
+    )]));
+    let batch = StepBatch {
+        tokens: vec![42; tokens as usize],
+        positions: lengths
+            .iter()
+            .zip(bases)
+            .flat_map(|(&q, base)| base..base + q)
+            .collect(),
+        token_seq_indices: lengths
+            .iter()
+            .enumerate()
+            .flat_map(|(s, &q)| std::iter::repeat_n(s as u32, q as usize))
+            .collect(),
+        seq_lens: lengths
+            .iter()
+            .zip(bases)
+            .map(|(&q, base)| base + q)
+            .collect(),
+        query_lens: lengths.to_vec(),
+        page_tables: BTreeMap::from([(
+            state::KV.into(),
+            (0..(lengths.len() * default_page_stride()) as u32).collect(),
+        )]),
+        slot_ids: BTreeMap::from([(state::SEQUENCE.into(), slots.to_vec())]),
+        seq_custom_inputs: vec![prefix; lengths.len()],
+        ..Default::default()
+    };
+    let mut out = StepInputs::default();
+    assert_eq!(pkg.plan_step(&batch, &mut out).program_name, "prefill");
+    assert_eq!(word(&out, "gdn_sources", 4), 0);
+    assert_eq!(word(&out, "gdn_sources", 5), 0);
+    let mut start = 0;
+    for (s, len) in lengths.into_iter().enumerate() {
+        // Resolve a virtual row back to a sequence-local position, including
+        // the history suffix. No lag may leak into a neighboring segment.
+        let relative = |row: u32| {
+            if row < tokens {
+                assert!((start..start + len).contains(&row));
+                (row - start) as i32
+            } else {
+                let lag = row - tokens - 1;
+                assert_eq!(lag / 3, s as u32);
+                (lag % 3) as i32 - 3
+            }
+        };
+        for i in 0..len {
+            for tap in 0..4 {
+                let row = word(&out, "gdn_taps", (start + i) as usize * 4 + tap);
+                assert_eq!(relative(row), i as i32 + tap as i32 - 3);
+            }
+        }
+        for chunk in 0..6 {
+            let idx = 6 * (s + 1) + chunk;
+            let code = word(&out, "gdn_tail", idx);
+            let lag = 3 - chunk as u32 / 2;
+            assert_eq!(relative(code / 2), len as i32 - lag as i32);
+            assert_eq!(code % 2, chunk as u32 % 2);
+            let dest = if slots[s] != 0 {
+                slots[s] * 7880 + chunk as u32
+            } else {
+                0
+            };
+            assert_eq!(word(&out, "gdn_destinations", idx), dest);
+            assert_eq!(
+                word(&out, "gdn_sources", idx),
+                if bases[s] >= lag { dest } else { 0 }
+            );
+        }
+        start += len;
+    }
+}
+
+#[test]
 fn wy_mixed_tail_gather_and_absolute_reset() {
     let pkg = package(Qwen4Config::default());
     let mut out = StepInputs::default();
@@ -1438,28 +1528,42 @@ fn wy_full_batch_uses_all_depths() {
     for program in &view.programs {
         let mut count = 0;
         let mut projected = None;
-        for [gates, _, conv, history, activation, _, prefix, pack] in program.calls.array_windows()
+        for [gates, load, conv, history, activation, _, prefix, pack] in
+            program.calls.array_windows()
         {
             if activation.op != fused {
                 continue;
             }
             assert_eq!(gates.op, log_gates);
-            assert_eq!(conv.op, graph.op_id("gdn_conv_prefill_vec").unwrap());
+            assert_eq!(load.op, graph.op_id("gdn_conv_load").unwrap());
+            assert_eq!(conv.op, graph.op_id("gdn_conv_prefill_direct").unwrap());
             assert_eq!(history.op, graph.op_id("gdn_conv_commit").unwrap());
             assert_eq!(prefix.op, graph.op_id("gdn_wy_prefix").unwrap());
             assert_eq!(pack.op, graph.op_id("gdn_wy_pack_chunk_fast").unwrap());
-            assert_eq!(gates.args[5], conv.args[0]);
-            assert_eq!(conv.args[0], history.args[0]);
-            assert_eq!(history.args[0], activation.args[2]);
-            assert_eq!(conv.args[3], activation.args[0]);
-            assert_eq!(
-                activation.args[1],
-                CallArg::Buffer {
-                    buf: graph.buf_id("active").unwrap(),
-                    byte_offset: 0u64.into(),
-                }
-            );
-            assert_eq!(activation.args[4], gates.args[6]);
+            let buf = |name: &str, byte_offset| CallArg::Buffer {
+                buf: graph.buf_id(name).unwrap(),
+                byte_offset,
+            };
+            let tokens = graph.var_id("tokens").unwrap();
+            let hist_cap = graph.var_id("seqs").unwrap() * 3 + 1;
+            assert_eq!(gates.args.len(), 6);
+            assert_eq!(load.args[1], buf("gdn_sources", 16u64.into()));
+            assert_eq!(load.args[2], buf("normalized", tokens * 16384));
+            assert_eq!(load.args[3], CallArg::Dim(hist_cap.clone() * 2));
+            assert_eq!(conv.args[0], gates.args[0]);
+            assert_eq!(conv.args[1], load.args[2]);
+            assert_eq!(conv.args[3], buf("gdn_taps", 0u64.into()));
+            assert_eq!(conv.args[4], activation.args[0]);
+            assert_eq!(conv.args[5], gates.args[5]);
+            assert_eq!(conv.args[6], CallArg::Dim(hist_cap));
+            assert_eq!(history.args[..2], conv.args[..2]);
+            assert_eq!(history.args[2], buf("gdn_tail", 0u64.into()));
+            assert_eq!(history.args[3], buf("gdn_destinations", 0u64.into()));
+            assert_eq!(history.args[4], load.args[0]);
+            assert_eq!(history.args[7..], conv.args[5..]);
+            assert_eq!(activation.args[1], buf("active", 0u64.into()));
+            assert_eq!(activation.args[2], buf("normalized", 0u64.into()));
+            assert_eq!(activation.args[4], gates.args[5]);
             assert_eq!(gates.args[3..5], prefix.args[..2]);
             assert_eq!(activation.args[3], pack.args[0]);
             assert_eq!(activation.args[2], pack.args[1]);
@@ -2001,9 +2105,10 @@ fn packed_capacity_keeps_wy_and_convolution_indices_inside_physical_views() {
         assert!(packed < chunks * 64);
         assert_eq!(word(&out, "gdn_chunk_rows", packed), row as u32);
     }
-    for (prefix, depth) in [("ple", 9), ("gdn", 3)] {
-        let rows = tokens + (seqs + 1) * depth;
-        assert!(rows <= 10_240);
+    for (prefix, rows) in [
+        ("ple", tokens + 9 * (seqs + 1)),
+        ("gdn", tokens + 1 + 3 * seqs),
+    ] {
         for (suffix, bound) in [("taps", rows), ("tail", 2 * rows)] {
             let name = format!("{prefix}_{suffix}");
             for i in 0..out.buffers[&name].len() / 4 {

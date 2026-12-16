@@ -423,7 +423,7 @@ fn segments<'a>(batch: &'a StepBatch, options: RuntimeOptions) -> Option<Vec<Seg
 }
 
 // Reserve compact slot zero. Each state row occupies two 8192-byte chunks.
-// For parallel convolution the immutable history immediately follows packed rows.
+// GDN indexes a virtual concatenation; PLE uses a physical row table.
 fn convolution(
     out: &mut StepInputs,
     segments: &[Segment<'_>],
@@ -455,8 +455,10 @@ fn convolution(
     let mut sources = chunks();
     let mut tail = chunks();
     let mut taps = Vec::with_capacity(t as usize * 4);
+    // GDN loads only the final zero row of the reserved prefix.
+    let prefix_rows = if dilation == 1 { 1 } else { depth };
     for (i, seg) in segments.iter().enumerate() {
-        let compact = (i as u32 + 1) * depth;
+        let compact = prefix_rows + i as u32 * depth;
         // j is shifted by depth, so negative relative indices do not underflow.
         let row = |j: u32| {
             if j < depth {

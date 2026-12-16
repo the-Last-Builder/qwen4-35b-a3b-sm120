@@ -5,7 +5,7 @@ use crate::config::{
 use crate::manifest::KernelManifest;
 use crate::ops::Ops;
 use crate::plan::{
-    Batch, CHUNK, ConvInputs, DECODE, DECODE_GROUPED, MAX_MOE_TILES, PREFILL, PREFILL_GROUPED,
+    Batch, CHUNK, DECODE, DECODE_GROUPED, MAX_MOE_TILES, PREFILL, PREFILL_GROUPED,
     QSA_SPLIT_GROUPS, QSA_SPLITS,
 };
 use crate::state::{self, State};
@@ -15,7 +15,8 @@ use makos::step::{BufId, DType, DimExpr, OpId, ProgramBuilder, StepBuilder, Step
 use makos::weights::WeightBindings;
 
 // PLE history consumes nine rows per sequence, including the reserved prefix.
-const CONV_ROWS: u64 = (MAX_BATCH_TOKENS + 9 * (MAX_BATCH_SEQS as u64 + 1)).next_multiple_of(2048);
+const PLE_CONV_ROWS: u64 =
+    (MAX_BATCH_TOKENS + 9 * (MAX_BATCH_SEQS as u64 + 1)).next_multiple_of(2048);
 const MAX_CHUNKS: u64 = MAX_BATCH_TOKENS.div_ceil(CHUNK as u64) + MAX_BATCH_SEQS as u64;
 const PADDED_ROWS: u64 = MAX_MOE_TILES * 32;
 
@@ -55,9 +56,13 @@ struct ConvWorkspace {
 }
 
 impl ConvWorkspace {
-    fn declare(b: &mut StepBuilder, tokens: VarId, name: &str) -> Self {
+    fn declare(b: &mut StepBuilder, tokens: VarId, name: &str, rows: DimExpr) -> Self {
         Self {
-            rows: b.workspace(format!("conv_rows_{name}"), DType::BF16, [CONV_ROWS, WIDTH]),
+            rows: b.workspace(
+                format!("conv_rows_{name}"),
+                DType::BF16,
+                [rows, WIDTH.into()],
+            ),
             sum: b.workspace(
                 format!("conv_sum_{name}"),
                 DType::F32,
@@ -280,11 +285,19 @@ impl Workspace {
     fn declare(b: &mut StepBuilder, batch: &Batch) -> Self {
         let t = DimExpr::var(batch.tokens);
         let s = DimExpr::var(batch.seqs);
+        let h = b.workspace("streams", DType::BF16, [t.clone(), WIDTH.into()]);
+        // After HC mix, prefill reuses the prefix for activated QKV and the
+        // suffix for raw history. WY pack needs the full 8193-row indexed view.
+        let norm = b.workspace(
+            "normalized",
+            DType::BF16,
+            [MAX_BATCH_TOKENS + 3 * MAX_BATCH_SEQS as u64 + 1, WIDTH],
+        );
         let mut bf16 =
             |name: &str, width: u64| b.workspace(name, DType::BF16, [t.clone(), width.into()]);
         Self {
-            h: bf16("streams", WIDTH),
-            norm: bf16("normalized", WIDTH),
+            h,
+            norm,
             down_inject: bf16("down_inject", 260),
             low_rank: bf16("low_rank", 256),
             up: bf16("mix_up", WIDTH),
@@ -311,9 +324,10 @@ impl Workspace {
             rotated_k: bf16("qsa_rotated_key", 512),
             // Indexed kernels require the entire certified view, even for small batches.
             x: b.workspace("mixed", DType::BF16, [MAX_BATCH_TOKENS, HIDDEN]),
-            ple_conv: ConvWorkspace::declare(b, batch.tokens, "ple"),
+            ple_conv: ConvWorkspace::declare(b, batch.tokens, "ple", PLE_CONV_ROWS.into()),
             gdn_conv: std::array::from_fn(|i| {
-                ConvWorkspace::declare(b, batch.tokens, &i.to_string())
+                // Only decode needs dedicated rows for the activated QKV.
+                ConvWorkspace::declare(b, batch.tokens, &i.to_string(), t.clone())
             }),
             wy: WyWorkspace::declare(b, batch),
             grouped: GroupedWorkspace::declare(b, batch),
@@ -542,39 +556,14 @@ impl Step<'_> {
             b.tokens,
         );
         self.norm(w.ple_gate, p.conv_norm, w.ple_conv.rows);
-        self.convolution(
-            &b.ple,
-            &w.ple_conv,
-            state::PLE_CONV,
-            [ops.ple_conv_load, ops.ple_conv_commit],
-            p.conv,
-        );
-        self.rows(
-            ops.ple_silu_add_bf16,
-            &[w.ple_gate, w.ple_conv.sum, w.h],
-            b.tokens,
-        );
-    }
-
-    fn convolution(
-        &mut self,
-        inputs: &ConvInputs,
-        scratch: &ConvWorkspace,
-        offset: u64,
-        [load, commit]: [OpId; 2],
-        weight: BufId,
-    ) {
-        let (b, ops) = (self.batch, self.ops);
-        // Parallel taps address the raw prefix and the loaded history in one allocation.
-        self.program.call(load, |c| {
-            c.state_at(self.state.sequence, offset)
+        let inputs = &b.ple;
+        let scratch = &w.ple_conv;
+        self.program.call(ops.ple_conv_load, |c| {
+            c.state_at(self.state.sequence, state::PLE_CONV)
                 .buf(inputs.sources)
                 .buf_at(scratch.rows, b.tokens * (WIDTH * 2))
                 .dim(inputs.chunks.clone())
                 .dim(b.per_seq_slots_m1);
-            if load == ops.gdn_conv_load {
-                c.buf(b.slots).buf(b.lengths).buf(b.queries);
-            }
         });
         let conv = if self.decode {
             ops.gdn_conv_prefill
@@ -583,21 +572,26 @@ impl Step<'_> {
         };
         self.program.call(conv, |c| {
             c.buf(scratch.rows)
-                .buf(weight)
+                .buf(p.conv)
                 .buf(inputs.taps)
                 .buf(scratch.sum)
                 .dim(b.tokens)
-                .dim(CONV_ROWS);
+                .dim(PLE_CONV_ROWS);
         });
-        self.program.call(commit, |c| {
+        self.program.call(ops.ple_conv_commit, |c| {
             c.buf(scratch.rows)
                 .buf(inputs.tail)
                 .buf(inputs.destinations)
-                .state_at(self.state.sequence, offset)
+                .state_at(self.state.sequence, state::PLE_CONV)
                 .dim(inputs.chunks.clone())
                 .dim(b.per_seq_slots_m1)
-                .dim(CONV_ROWS);
+                .dim(PLE_CONV_ROWS);
         });
+        self.rows(
+            ops.ple_silu_add_bf16,
+            &[w.ple_gate, scratch.sum, w.h],
+            b.tokens,
+        );
     }
 
     fn gdn(&mut self, g: &Gdn, layer: u64) {
@@ -653,21 +647,46 @@ impl Step<'_> {
         } else {
             self.rows(
                 ops.gdn_log_gates,
-                &[projected, g.a_log, g.dt_bias, w.decay, w.beta, scratch.rows],
+                &[projected, g.a_log, g.dt_bias, w.decay, w.beta],
                 b.tokens,
             );
-            self.convolution(
-                &b.gdn,
-                scratch,
-                conv,
-                [ops.gdn_conv_load, ops.gdn_conv_commit],
-                g.conv,
-            );
-            // Only overwrite raw QKV after history commit. The zero row at
-            // `tokens` still pads WY, which consumes FP32 Q/K and BF16 V.
+            let hist_cap = b.seqs * 3 + 1;
+            let history = b.tokens * (WIDTH * 2);
+            self.program.call(ops.gdn_conv_load, |c| {
+                // Skip four of the six reserved half rows; the remaining two
+                // initialize the zero sentinel at row T for WY pack.
+                c.state_at(self.state.sequence, conv)
+                    .buf_at(b.gdn.sources, 4u64 * 4)
+                    .buf_at(w.norm, history.clone())
+                    .dim(hist_cap.clone() * 2)
+                    .dim(b.per_seq_slots_m1)
+                    .buf(b.slots)
+                    .buf(b.lengths)
+                    .buf(b.queries);
+            });
+            self.program.call(ops.gdn_conv_prefill_direct, |c| {
+                c.buf(projected)
+                    .buf_at(w.norm, history.clone())
+                    .buf(g.conv)
+                    .buf(b.gdn.taps)
+                    .buf(scratch.sum)
+                    .dim(b.tokens)
+                    .dim(hist_cap.clone());
+            });
+            self.program.call(ops.gdn_conv_commit, |c| {
+                c.buf(projected)
+                    .buf_at(w.norm, history)
+                    .buf(b.gdn.tail)
+                    .buf(b.gdn.destinations)
+                    .state_at(self.state.sequence, conv)
+                    .dim(b.gdn.chunks.clone())
+                    .dim(b.per_seq_slots_m1)
+                    .dim(b.tokens)
+                    .dim(hist_cap);
+            });
             self.rows(
                 ops.fused_gdn_silu_qk_norm_prefill,
-                &[scratch.sum, b.active, scratch.rows, w.qk],
+                &[scratch.sum, b.active, w.norm, w.qk],
                 b.tokens,
             );
             self.program.call(ops.gdn_wy_matrix_load, |c| {
@@ -725,7 +744,7 @@ impl Step<'_> {
             ops.gdn_wy_pack_chunk_fast,
             &[
                 w.qk,
-                w.gdn_conv[layer].rows,
+                w.norm,
                 a.chunk_rows,
                 x.prefix,
                 x.beta,
