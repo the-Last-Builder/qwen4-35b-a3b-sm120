@@ -39,6 +39,7 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const DOMAINS: [&str; 5] = ["contract", "memory", "sync", "functional", "numerics"];
+const VERIFY_SOLVER: &str = "z3";
 const FUSION: &str = "fusion_manifest.json";
 const GROUPED: &str = "grouped_moe_manifest.json";
 const QSA_VEC_SMEM: &str = "qsa_vec_smem_manifest.json";
@@ -149,9 +150,9 @@ fn sha256(path: &Path) -> Result<String> {
     Ok(hash.into())
 }
 
-fn check_verdict(report: &Value, symbol: &str) -> Result<()> {
+fn check_verdict(report: &Value, symbol: &str, solver: &str) -> Result<()> {
     if report["verdict"] != "PASS"
-        || report["solver"] != "dual"
+        || report["solver"] != solver
         || report["entry"] != symbol
         || DOMAINS.iter().any(|d| report["domains"][*d] != "pass")
         || report["failures"].as_array().is_none_or(|v| !v.is_empty())
@@ -198,14 +199,15 @@ fn build_one(k: &Kernel, options: &Options, stage: &Path) -> Result<Option<Recor
     write_json(&stage.join(&launch), &k.launch)?;
     let mut command = Command::new(&options.cli);
     command.current_dir(stage);
-    if options.verify_only {
+    let solver = if options.verify_only {
         command.args([
             "verify",
             "--solver",
-            "dual",
+            VERIFY_SOLVER,
             "--require",
             &DOMAINS.join(","),
         ]);
+        VERIFY_SOLVER
     } else {
         command.args([
             "compile",
@@ -218,7 +220,9 @@ fn build_one(k: &Kernel, options: &Options, stage: &Path) -> Result<Option<Recor
             "--out-candidate",
             &candidate,
         ]);
-    }
+        // Native compile has no solver option and issues dual-solver certificates.
+        "dual"
+    };
     let result = command
         .args([
             "--ptx",
@@ -242,7 +246,7 @@ fn build_one(k: &Kernel, options: &Options, stage: &Path) -> Result<Option<Recor
         .into());
     }
     let report: Value = serde_json::from_slice(&result.stdout)?;
-    check_verdict(&report, symbol)?;
+    check_verdict(&report, symbol, solver)?;
     let ms = report["duration_ms"]
         .as_u64()
         .ok_or("missing duration_ms")?;
@@ -775,17 +779,19 @@ mod tests {
     }
 
     #[test]
-    fn verdict_requires_both_solvers_and_every_domain() {
-        let valid = json!({"verdict":"PASS","entry":"vk_test","solver":"dual","failures":[],"domains":{"contract":"pass","memory":"pass","sync":"pass","functional":"pass","numerics":"pass"}});
-        check_verdict(&valid, "vk_test").unwrap();
+    fn verdict_requires_the_requested_solver_and_every_domain() {
+        let valid = json!({"verdict":"PASS","entry":"vk_test","solver":"z3","failures":[],"domains":{"contract":"pass","memory":"pass","sync":"pass","functional":"pass","numerics":"pass"}});
+        check_verdict(&valid, "vk_test", VERIFY_SOLVER).unwrap();
+        assert!(check_verdict(&valid, "vk_test", "dual").is_err());
         for name in DOMAINS {
             let mut report = valid.clone();
             report["domains"][name] = json!("inconclusive");
-            assert!(check_verdict(&report, "vk_test").is_err());
+            assert!(check_verdict(&report, "vk_test", VERIFY_SOLVER).is_err());
         }
         let mut report = valid;
-        report["solver"] = json!("z3");
-        assert!(check_verdict(&report, "vk_test").is_err());
+        report["solver"] = json!("dual");
+        assert!(check_verdict(&report, "vk_test", VERIFY_SOLVER).is_err());
+        check_verdict(&report, "vk_test", "dual").unwrap();
     }
 
     #[test]
@@ -1059,7 +1065,7 @@ mod tests {
         );
         for (kernel, lse) in [(attention, 0), (split, 1)] {
             assert_eq!(kernel.launch.block, [128, 1, 1]);
-            assert_eq!(json!(kernel.launch)["static_smem_bytes"], 16896);
+            assert_eq!(json!(kernel.launch)["static_smem_bytes"], 33_792);
             assert_eq!(
                 kernel.spec.params.last().unwrap()["binds_dim"],
                 "kv_pages_m1"
@@ -1068,20 +1074,35 @@ mod tests {
             let ptx = &kernel.ptx;
             assert!(!ptx.contains("%ctaid.z"));
             assert_eq!(ptx.matches("bar.sync 0;").count(), 2);
-            assert_eq!(ptx.matches("min.u32").count(), 8);
-            assert_eq!(ptx.matches("cp.async.cg.shared.global").count(), 8);
-            assert_eq!(ptx.matches("cp.async.commit_group;").count(), 1);
-            assert_eq!(ptx.matches("cp.async.wait_group 0;").count(), 1);
+            let (prime, body) = ptx.split_once("L_LOOP_").unwrap();
+            for stage in [prime, body] {
+                assert_eq!(stage.matches("min.u32").count(), 8);
+                assert_eq!(stage.matches("cp.async.cg.shared.global").count(), 8);
+                assert_eq!(stage.matches("cp.async.commit_group;").count(), 1);
+            }
+            assert!(!prime.contains("cp.async.wait_group"));
+            let (prefetch, rest) = body.split_once("bar.sync 0;").unwrap();
+            let (compute, reuse) = rest.split_once("bar.sync 0;").unwrap();
+            assert_eq!(prefetch.matches("cp.async.wait_group 1;").count(), 1);
+            assert_eq!(prefetch.matches("cp.async.wait_group 0;").count(), 1);
+            assert!(!compute.contains("cp.async"));
+            assert_eq!(reuse.matches("xor.b32").count(), 1);
+            assert_eq!(reuse.matches("cp.async.wait_group 0;").count(), 1);
             assert_eq!(
-                ptx.matches("ldmatrix.sync.aligned.m8n8.x2.shared").count(),
+                compute
+                    .matches("ldmatrix.sync.aligned.m8n8.x2.shared")
+                    .count(),
                 32
             );
             assert_eq!(
-                ptx.matches("ldmatrix.sync.aligned.m8n8.x2.trans").count(),
+                compute
+                    .matches("ldmatrix.sync.aligned.m8n8.x2.trans")
+                    .count(),
                 8
             );
             assert_eq!(
-                ptx.matches("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32")
+                compute
+                    .matches("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32")
                     .count(),
                 40
             );
