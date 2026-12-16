@@ -1,0 +1,11 @@
+{
+  "cubin_sha256": "f009e55dd53e4fe400af3c4218357706ca21943fd62679d55a0d1fd9098f7cd6",
+  "entry": "vk_gdn_wy_chunked_mma",
+  "format_version": 1,
+  "launch_sha256": "b012003c49e019115d1a07d142692aa2c4cd09e8cecbd66d4348aeadf3b912f6",
+  "multicast_verified": false,
+  "ptx_sha256": "8d746a30b0ed8b850647a9b5caac6a905c85b256171ee95842bbfc462ba30c8a",
+  "solver": "dual",
+  "spec_sha256": "1dbe09230e8c2076960d877b2648b0181817542b4e6fc8127b4f5a7573ac0130",
+  "target_sm": "sm_120a"
+}

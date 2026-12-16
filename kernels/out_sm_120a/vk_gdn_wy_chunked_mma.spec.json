@@ -1,0 +1,213 @@
+{
+  "op_name": "gdn_wy_chunked_mma",
+  "dims": {
+    "chunks": {
+      "max": 256,
+      "min": 1
+    },
+    "seqs": {
+      "max": 96,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "u",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "128"
+      ],
+      "value_range": {
+        "max": 1.0,
+        "min": -1.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "w",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "128"
+      ],
+      "value_range": {
+        "max": 0.001,
+        "min": -0.001
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "q",
+      "shape": [
+        "chunks",
+        "16",
+        "64",
+        "128"
+      ],
+      "value_range": {
+        "max": 1.0,
+        "min": -1.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "a",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "64"
+      ],
+      "value_range": {
+        "max": 1.0,
+        "min": -1.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "kt",
+      "shape": [
+        "chunks",
+        "32",
+        "128",
+        "64"
+      ],
+      "value_range": {
+        "max": 0.001,
+        "min": -0.001
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "p",
+      "shape": [
+        "chunks",
+        "32",
+        "64"
+      ],
+      "value_range": {
+        "max": 0.0,
+        "min": -16.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "decay",
+      "shape": [
+        "chunks",
+        "32"
+      ],
+      "value_range": {
+        "max": 1.01,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "starts",
+      "shape": [
+        "seqs"
+      ],
+      "value_range": {
+        "max": 255.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "counts",
+      "shape": [
+        "seqs"
+      ],
+      "value_range": {
+        "max": 256.0,
+        "min": 1.0
+      }
+    },
+    {
+      "access": "in_out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "state",
+      "shape": [
+        "seqs",
+        "32",
+        "128",
+        "128"
+      ],
+      "value_range": {
+        "max": 1.0,
+        "min": -1.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "out",
+      "shape": [
+        "chunks",
+        "32",
+        "64",
+        "128"
+      ]
+    },
+    {
+      "binds_dim": "chunks",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "chunks",
+      "positive": true
+    },
+    {
+      "binds_dim": "seqs",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "seqs",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "a": "a",
+      "decay": "decay",
+      "k_tail_t": "kt",
+      "op": "chunked_wy",
+      "out": "out",
+      "p": "p",
+      "q": "q",
+      "seq_counts": "counts",
+      "seq_starts": "starts",
+      "state_inout": "state",
+      "u": "u",
+      "w": "w"
+    }
+  ]
+}

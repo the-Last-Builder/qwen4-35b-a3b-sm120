@@ -1,3 +1,4 @@
+mod chunked;
 mod mma;
 use crate::{common::*, gdn};
 use serde_json::{Value, json};
@@ -15,8 +16,7 @@ pub fn kernels() -> Vec<Kernel> {
         pack(false),
         gram(),
         mma::gram(),
-        mma::project(),
-        mma::update(),
+        chunked::chunked(),
         mma::transform(),
         mma::inverse_product(),
         mma::inverse(),
@@ -31,8 +31,6 @@ pub fn kernels() -> Vec<Kernel> {
     }
     kernels.extend([
         transform(),
-        matrix_transfer(false),
-        matrix_transfer(true),
         state_step(StateStage::VNew),
         state_step(StateStage::Output),
         state_step(StateStage::Update),
@@ -1039,95 +1037,6 @@ impl Projection {
     }
 }
 
-// Physical transfers remain 8 KiB row-major chunks. In scratch, transpose
-// once on entry and exit so every recurrent MMA sees a contiguous K axis.
-fn matrix_transfer(commit: bool) -> Kernel {
-    let (mut s, mut k) = OpSpec::new(if commit {
-        "gdn_wy_matrix_commit"
-    } else {
-        "gdn_wy_matrix_load"
-    });
-    let chunks = gdn::MATRIX_CHUNKS;
-    let stride = chunks.shape();
-    let physical = [stride.as_str(), "2048"];
-    let compact = ["heads", "128", "128"];
-    let (state, ids, matrix, mirror) = if commit {
-        let matrix = input(&mut s, &mut k, "matrix", &compact, 65536.);
-        let ids = s.destinations(&mut k, "destinations", &["8*heads"], chunks.max(), true);
-        let state = s.state(&mut k, "state", "f32", &physical, 65536.);
-        (state, ids, matrix, None)
-    } else {
-        let state = input(&mut s, &mut k, "state", &physical, 65536.);
-        let ids = s.ids(&mut k, "sources", &["8*heads"], chunks.max());
-        let matrix = output(&mut s, &mut k, "matrix", &compact);
-        let mirror = s.bf16(&mut k, "matrix_bf16", &compact, "out");
-        (state, ids, matrix, Some(mirror))
-    };
-    s.dim(&mut k, "heads", 1, 32 * (MAX_BATCH_SEQS + 1));
-    let bound = chunks.bind(&mut s, &mut k);
-    let h = k.ctaid_x();
-    let tile = k.ctaid_y();
-    let tid = k.tid_x();
-    let index = k.mad_lo_u32_imm(h, 8, tile);
-    let id = id_at(&mut k, ids, index);
-    let active = k.setp_ne_u32_imm(id, 0);
-    let fits = k.setp_lt_u32(id, bound);
-    let valid = k.and_pred(active, fits);
-    if let Some(mirror) = mirror {
-        let row = k.shr_u32_imm(tid, 2);
-        let lane = k.and_b32_imm(tid, 3);
-        let col = k.mad_lo_u32_imm(tile, 4, lane);
-        let data = [(); 4].map(|_| k.const_f32(0.));
-        k.if_then(valid, |k| {
-            let off = k.mad_lo_u32_imm(lane, 512, row);
-            let src = k.global_addr_2d(state, id, 8192, off, 4);
-            for (i, dst) in data.into_iter().enumerate() {
-                let p = k.add_u64_imm(src, i as u64 * 512);
-                let x = k.ld_global_f32(p);
-                k.assign_f32(dst, x);
-            }
-        });
-        let r = k.mad_lo_u32_imm(h, 128, row);
-        let dst = k.global_addr_2d(matrix, r, 512, col, 16);
-        k.st_global_v4_f32(dst, 0, data);
-        let dst = k.global_addr_2d(mirror, r, 256, col, 8);
-        for i in 0..2 {
-            let pair = k.cvt_rn_bf16x2_f32(data[2 * i + 1], data[2 * i]);
-            let p = k.add_u64_imm(dst, 4 * i as u64);
-            k.st_global_b32(p, pair);
-        }
-        s.math.extend(padded_table("padded", "state"));
-        s.math.extend([
-            gather("prev", "padded", "sources"),
-            reshape("valid", "sources", &["8*heads", "1"]),
-            masked("chunks", "valid", "prev"),
-            reshape("rows", "chunks", &compact),
-            json!({"op":"transpose","input":"rows","out":"matrix","perm":[0,2,1]}),
-            pw("matrix_bf16", "cast_bf16", &["matrix"]),
-        ]);
-    } else {
-        k.if_then(valid, |k| {
-            let row = k.shr_u32_imm(tid, 5);
-            let row = k.mad_lo_u32_imm(tile, 16, row);
-            let lane = k.and_b32_imm(tid, 31);
-            let r = k.mad_lo_u32_imm(h, 32, lane);
-            let src = k.global_addr_2d(matrix, r, 2048, row, 4);
-            let data = std::array::from_fn(|i| {
-                let p = k.add_u64_imm(src, 512 * i as u64);
-                k.ld_global_f32(p)
-            });
-            let dst = k.global_addr_2d(state, id, 8192, tid, 16);
-            k.st_global_v4_f32(dst, 0, data);
-        });
-        s.math.extend([
-            json!({"op":"transpose","input":"matrix","out":"rows","perm":[0,2,1]}),
-            reshape("updates", "rows", &["8*heads", "2048"]),
-            scatter("state", "destinations", "updates", true),
-        ]);
-    }
-    s.finish(k, "strided", ["heads", "8", "1"], 512)
-}
-
 fn update_state(
     k: &mut KernelBuilder,
     [x, y, v, entry]: [Reg64; 4],
@@ -1743,13 +1652,11 @@ mod tests {
     }
 
     #[test]
-    fn gdn_wy_mma_keeps_fp32_state_and_refreshes_the_projection_mirror() {
+    fn gdn_wy_gram_and_transform_stage_two_copy_groups() {
         use super::mma;
         for (kernel, grid, count) in [
             (mma::gram(), ["32*chunks", "2", "2"], 32),
             (mma::transform(), ["64*chunks", "4", "1"], 16),
-            (mma::project(), ["128*seqs", "2", "1"], 32),
-            (mma::update(), ["128*seqs", "2", "1"], 24),
         ] {
             assert_eq!(kernel.launch.grid, grid);
             assert_eq!(kernel.launch.block, [128, 1, 1]);
@@ -1766,25 +1673,23 @@ mod tests {
             assert!(kernel.ptx.contains("cp.async.wait_group 1;"));
             assert!(kernel.ptx.contains("cp.async.wait_group 0;"));
         }
-        let project = mma::project();
-        assert_eq!(project.spec.params[1]["shape"][0], "1024*seqs");
-        assert_eq!(project.spec.params[2]["dtype"], "bf16");
-        assert_eq!(project.spec.params[6]["dtype"], "bf16");
-        let update = mma::update();
-        assert_eq!(update.spec.params[5]["access"], "in_out");
-        assert_eq!(update.spec.params[5]["dtype"], "f32");
-        assert_eq!(update.spec.params[6]["dtype"], "bf16");
-        assert_eq!(update.spec.params[7]["dtype"], "bf16");
-        assert!(
-            update
-                .spec
-                .math
-                .contains(&super::pw("rounded", "cast_bf16", &["next"]))
-        );
     }
 
     #[test]
-    fn gdn_wy_update_mma_covers_state_and_contiguous_gather_rows() {
+    fn gdn_wy_chunked_mma_keeps_fp32_state_and_contiguous_gather_rows() {
+        let recurrent = super::chunked::chunked();
+        assert_eq!(recurrent.launch.grid, ["seqs", "32", "8"]);
+        assert_eq!(recurrent.launch.block, [128, 1, 1]);
+        assert_eq!(recurrent.spec.params[9]["access"], "in_out");
+        assert_eq!(recurrent.spec.params[9]["dtype"], "f32");
+        assert_eq!(
+            recurrent
+                .ptx
+                .matches("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32")
+                .count(),
+            56
+        );
+        assert_eq!(recurrent.ptx.matches("st.global.f32").count(), 16);
         let gather = super::gdn::output(super::gdn::Output::Wy);
         assert_eq!(gather.launch.block, [128, 1, 1]);
         assert_eq!(gather.spec.params[0]["dtype"], "bf16");
@@ -1793,25 +1698,16 @@ mod tests {
         assert!(gather.spec.math.iter().any(|op| op["func"] == "sigmoid"));
         let mut seen = vec![false; D * D];
         let mut output = vec![false; C * D];
-        for m in 0..4 {
-            for n in 0..2 {
-                for tid in 0..128 {
-                    let lane = tid % 32;
-                    let warp = tid / 32;
-                    for part in 0..2 {
-                        for reg in 0..4 {
-                            let row = 16 * (warp / 2) + lane / 4 + 8 * (reg / 2);
-                            let col = 16 * (warp % 2) + 2 * (lane % 4) + part * 8 + reg % 2;
-                            for c in [col, col + 32] {
-                                assert!(!std::mem::replace(
-                                    &mut seen[(32 * m + row) * D + 64 * n + c],
-                                    true
-                                ));
-                            }
-                            let token = 32 * n + row;
-                            let channel = 32 * m + col;
-                            assert!(!std::mem::replace(&mut output[token * D + channel], true));
+        for strip in 0..8 {
+            for tid in 0..128 {
+                for part in 0..2 {
+                    for reg in 0..4 {
+                        let row = 16 * (tid / 32) + tid % 32 / 4 + 8 * (reg / 2);
+                        let col = 16 * strip + 2 * (tid % 4) + part * 8 + reg % 2;
+                        for r in [row, row + 64] {
+                            assert!(!std::mem::replace(&mut seen[r * D + col], true));
                         }
+                        assert!(!std::mem::replace(&mut output[row * D + col], true));
                     }
                 }
             }

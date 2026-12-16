@@ -421,15 +421,12 @@ fn inventory(name: &str) -> &'static str {
         "moe_pad_experts_16" => PAD16,
         "qsa_index_score_fast"
         | "gdn_wy_pack_chunk_fast"
-        | "gdn_wy_project_mma"
-        | "gdn_wy_update_mma"
+        | "gdn_wy_chunked_mma"
         | "gdn_wy_gram_mma"
         | "gdn_wy_transform_mma"
         | "gdn_wy_inverse_product"
         | "gdn_wy_inverse"
-        | "gdn_wy_gather_out"
-        | "gdn_wy_matrix_load"
-        | "gdn_wy_matrix_commit" => QSA_SCORE_WY,
+        | "gdn_wy_gather_out" => QSA_SCORE_WY,
         op if op.starts_with("decode_gemv_bf16_") && op.ends_with("_1r") => SMALL_N,
         op if op.starts_with("moe_group_") => GROUPED,
         "moe_pack_e4m3"
@@ -524,7 +521,6 @@ fn included(name: &str, op: &str) -> bool {
                 | "gdn_wy_unpack_out"
                 | "gdn_wy_vnew"
                 | "gdn_wy_out"
-                | "gdn_matrix_commit"
                 | "gdn_wy_state_update"
                 | "qsa_index_score"
                 | "logits_argmax"
@@ -912,8 +908,6 @@ mod tests {
             ("ple_conv_commit", "history", 8192, 147_456),
             ("gdn_matrix_load", "state", 8192, 2_097_152),
             ("gdn_matrix_commit", "state", 8192, 2_097_152),
-            ("gdn_wy_matrix_load", "state", 8192, 2_097_152),
-            ("gdn_wy_matrix_commit", "state", 8192, 2_097_152),
             ("gdn_recurrent_decode_direct", "matrix", 65536, 2_097_152),
             ("qsa_index_decode", "tail", 512, 512),
             ("qsa_index_prefill", "tail", 512, 512),

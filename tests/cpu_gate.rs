@@ -139,7 +139,7 @@ fn graph_roles_profiles_and_layer_counts() {
                 let expected = match param.name.as_str() {
                     "kv_pages_m1" => var("kv_pool_pages_m1"),
                     "seq_slots_m1" => var("per_seq_slots_m1"),
-                    "heads" if op.name.starts_with("gdn_wy_matrix_") => (var("seqs") + 1) * 32,
+                    "chunks" if op.name.starts_with("gdn_wy_") => var("gdn_chunks"),
                     "seq_slots" => var("seqs").clamp(2, 94) + 2,
                     "max_rows" => 8192u64.into(),
                     "row_cap" => 10_240u64.into(),
@@ -161,8 +161,8 @@ fn graph_roles_profiles_and_layer_counts() {
         let prefill = matches!(program.name.as_str(), "prefill" | "prefill_grouped");
         let grouped = matches!(program.name.as_str(), "decode_grouped" | "prefill_grouped");
         let calls = match program.name.as_str() {
-            "prefill" => 9355,
-            "prefill_grouped" => 9755,
+            "prefill" => 1705,
+            "prefill_grouped" => 2105,
             "decode" => 1221,
             "decode_grouped" => 1661,
             name => panic!("unexpected program {name}"),
@@ -190,13 +190,13 @@ fn graph_roles_profiles_and_layer_counts() {
             assert_eq!(count(op), if prefill { 0 } else { 30 }, "{op}");
         }
         assert_eq!(count("gdn_output_bf16"), if prefill { 0 } else { 30 });
-        assert_eq!(count("gdn_matrix_load"), if prefill { 3 } else { 0 });
+        assert_eq!(count("gdn_matrix_load"), if prefill { 33 } else { 0 });
         for op in [
             "gdn_conv_prefill_direct",
             "gdn_conv_commit",
             "fused_gdn_silu_qk_norm_prefill",
-            "gdn_wy_matrix_load",
-            "gdn_wy_matrix_commit",
+            "gdn_matrix_commit",
+            "gdn_wy_chunked_mma",
             "gdn_conv_load",
             "gdn_log_gates",
             "gdn_wy_prefix",
@@ -214,9 +214,6 @@ fn graph_roles_profiles_and_layer_counts() {
             "gdn_wy_transform_mma",
         ] {
             assert_eq!(count(op), if prefill { 30 } else { 0 }, "{op}");
-        }
-        for op in ["gdn_wy_project_mma", "gdn_wy_update_mma"] {
-            assert_eq!(count(op), if prefill { 30 * 128 } else { 0 }, "{op}");
         }
         for op in [
             "qsa_q_rope",
@@ -556,7 +553,7 @@ fn audit_verikernel_certificates() {
             }
         }
     }
-    assert_eq!(kernels.len(), 102);
+    assert_eq!(kernels.len(), 100);
     assert_eq!(graph.modules.len(), kernels.len());
     if strict {
         let deployed: serde_json::Value =
@@ -626,10 +623,9 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
     let verified = verify(pkg.reference_graph()).unwrap();
     let graph = verified.graph();
     let view = inspect(graph);
-    let depth_calls = opts.max_batch_tokens.div_ceil(64) * 30 * 2;
     for (name, calls) in [
-        ("prefill", 1675 + depth_calls),
-        ("prefill_grouped", 2075 + depth_calls),
+        ("prefill", 1705),
+        ("prefill_grouped", 2105),
         ("decode", 1221),
         ("decode_grouped", 1661),
     ] {
@@ -648,7 +644,7 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
         ("normalized", 8192 + 3 * 96 + 1),
         ("gdn_qk", 8193),
         ("mixed", 8192),
-        ("wy_w_0", 224),
+        ("wy_o_chunk_0", 224),
         ("moe_down_0", 73_728),
         ("moe_sorted", 73_728),
         ("moe_sorted_scales", 73_728),
@@ -664,15 +660,35 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
         view.buffers[graph.buf_id("conv_rows_0").unwrap().index()].shape,
         [tokens, 8192u64.into()]
     );
-    for (name, heads) in [
-        ("wy_q_0", 16),
-        ("wy_k_0", 16),
-        ("wy_w_0", 32),
-        ("wy_u_0", 32),
-        ("wy_o_chunk_0", 32),
+    let chunks = DimExpr::var(graph.var_id("gdn_chunks").unwrap());
+    let seqs = DimExpr::var(graph.var_id("seqs").unwrap());
+    for (name, heads, rows, cols) in [
+        ("wy_q_0", 16u64, 64u64, 128u64),
+        ("wy_k_0", 16, 64, 128),
+        ("wy_w_0", 32, 64, 128),
+        ("wy_u_0", 32, 64, 128),
+        ("wy_a_qk_0", 32, 64, 64),
+        ("wy_k_scaled_t_0", 32, 128, 64),
     ] {
         let shape = &view.buffers[graph.buf_id(name).unwrap().index()].shape;
-        assert_eq!(*shape, [224, heads, 64, 128].map(DimExpr::Const), "{name}");
+        assert_eq!(
+            *shape,
+            [chunks.clone(), heads.into(), rows.into(), cols.into()],
+            "{name}"
+        );
+    }
+    assert_eq!(
+        view.buffers[graph.buf_id("compact_matrix").unwrap().index()].shape,
+        [seqs.clone(), 32.into(), 128.into(), 128.into()]
+    );
+    for name in ["wy_seq_starts", "wy_seq_counts"] {
+        assert_eq!(
+            view.buffers[graph.buf_id(name).unwrap().index()].shape,
+            std::slice::from_ref(&seqs)
+        );
+    }
+    for name in ["wy_matrix_bf16", "wy_v_new", "wy_prior"] {
+        assert!(graph.buf_id(name).is_none());
     }
     // Only the CLI exports the planner's arena size. The offline graph-only
     // harness can omit the production manifest, but the CLI cannot.
@@ -786,7 +802,7 @@ fn packed_chunk_mixed_and_decode_dispatch() {
             );
         }
         let decode = expected == "decode";
-        assert_eq!(inputs.buffers.len(), if decode { 29 } else { 40 });
+        assert_eq!(inputs.buffers.len(), if decode { 29 } else { 42 });
         assert_eq!(word(&inputs, "kv_rows", 0), 42 * 660 + 31);
         assert_eq!(word(&inputs, "kv_rows", 1), 42 * 660 + 63);
         assert_eq!(word(&inputs, "tail_rows", 0), 126080 * 2);
@@ -819,7 +835,7 @@ fn packed_chunk_mixed_and_decode_dispatch() {
             assert_eq!(word(&inputs, "gdn_sources", 11), 2 * 7880 + 5);
             assert_eq!(word(&inputs, "gdn_chunk_rows", 64), second as u32);
             assert_eq!(inputs.vars["gdn_chunks"], 2);
-            assert_eq!(inputs.vars["gdn_num_chunks"], 1);
+            assert_wy_partition(&inputs, &[1, 1]);
         }
         assert_eq!(
             word(&inputs, "in_rope_angles", 0),
@@ -1428,6 +1444,23 @@ fn gdn_direct_taps_and_tail_resolve_short_mixed_segments() {
     }
 }
 
+fn assert_wy_partition(inputs: &StepInputs, counts: &[u32]) {
+    assert_eq!(inputs.buffers["wy_seq_starts"].len(), 4 * counts.len());
+    assert_eq!(inputs.buffers["wy_seq_counts"].len(), 4 * counts.len());
+    let mut start = 0;
+    for (s, &count) in counts.iter().enumerate() {
+        assert!(count > 0);
+        assert_eq!(word(inputs, "wy_seq_starts", s), start);
+        assert_eq!(word(inputs, "wy_seq_counts", s), count);
+        start += count;
+    }
+    assert_eq!(inputs.vars["gdn_chunks"], u64::from(start));
+    assert_eq!(
+        inputs.buffers["gdn_chunk_rows"].len(),
+        start as usize * 64 * 4
+    );
+}
+
 #[test]
 fn wy_mixed_tail_gather_and_absolute_reset() {
     let pkg = package(Qwen4Config::default());
@@ -1454,22 +1487,26 @@ fn wy_mixed_tail_gather_and_absolute_reset() {
         pkg.plan_step(&batch, &mut out).program_name,
         "prefill_grouped"
     );
-    assert_eq!(out.vars["gdn_chunks"], 5);
-    assert_eq!(out.vars["gdn_num_chunks"], 3);
+    assert_wy_partition(&out, &[2, 1, 3]);
     assert_eq!(word(&out, "gdn_sentinel", 0), 195);
-    // Only the WY working set is sorted: the 130-token continuation is the
-    // first matrix, and survives after the 65-token fresh sequence stops.
-    for (d, (seqs, offset)) in [(2, 0), (2, 2), (1, 4)].into_iter().enumerate() {
-        assert_eq!(out.vars[&format!("gdn_seqs_{d}")], seqs);
-        assert_eq!(out.vars[&format!("gdn_offset_{d}")], offset);
+    // Fresh, empty, then continued. Empty queries keep their own all-padding
+    // interval but can neither read nor commit a physical matrix.
+    for i in 0..256 {
+        assert_eq!(word(&out, "matrix_sources", 256 + i), 0);
+        assert_eq!(
+            word(&out, "matrix_destinations", 256 + i),
+            31 * 7880 + i as u32
+        );
+        assert_eq!(word(&out, "matrix_sources", 512 + i), 0);
+        assert_eq!(word(&out, "matrix_destinations", 512 + i), 0);
+        assert_eq!(word(&out, "matrix_sources", 768 + i), 7 * 7880 + i as u32);
+        assert_eq!(
+            word(&out, "matrix_destinations", 768 + i),
+            7 * 7880 + i as u32
+        );
     }
-    assert_eq!(word(&out, "matrix_sources", 256), 7 * 7880);
-    assert_eq!(word(&out, "matrix_destinations", 256), 7 * 7880);
-    assert_eq!(word(&out, "matrix_sources", 512), 0);
-    assert_ne!(word(&out, "matrix_destinations", 512), 0);
-    assert_eq!(word(&out, "matrix_destinations", 768), 0);
     let mut seen = BTreeSet::new();
-    for (chunk, (start, len)) in [(65, 64), (0, 64), (129, 64), (64, 1), (193, 2)]
+    for (chunk, (start, len)) in [(0, 64), (64, 1), (0, 0), (65, 64), (129, 64), (193, 2)]
         .into_iter()
         .enumerate()
     {
@@ -1496,7 +1533,7 @@ fn wy_mixed_tail_gather_and_absolute_reset() {
 }
 
 #[test]
-fn wy_full_batch_uses_all_depths() {
+fn wy_full_batch_runs_one_persistent_launch_per_layer() {
     let pkg = package(Qwen4Config::default());
     let graph = pkg.reference_graph();
     let view = inspect(&graph);
@@ -1506,29 +1543,28 @@ fn wy_full_batch_uses_all_depths() {
         pkg.plan_step(&batch, &mut out).program_name,
         "prefill_grouped"
     );
-    assert_eq!(out.vars["gdn_chunks"], 128);
-    assert_eq!(out.vars["gdn_num_chunks"], 128);
+    assert_wy_partition(&out, &[128]);
     assert_eq!(word(&out, "gdn_chunk_rows", 8191), 8191);
     assert_eq!(word(&out, "gdn_source_rows", 8191), 8191);
-    assert_eq!(out.vars["gdn_offset_127"], 127);
-    let [project, update] = ["gdn_wy_project_mma", "gdn_wy_update_mma"].map(|name| {
-        let id = graph.op_id(name).unwrap();
-        let op = &view.ops[id.index()];
-        let when = op.launches[0].when.unwrap();
-        assert_eq!(op.params[when.param.index()].name, "depth_active");
-        assert_eq!((when.min, when.max), (1, 1));
-        id
-    });
-    let depths = graph.var_id("gdn_num_chunks").unwrap();
+    let recurrent = graph.op_id("gdn_wy_chunked_mma").unwrap();
+    let launches = &view.ops[recurrent.index()].launches;
+    assert_eq!(launches.len(), 1);
+    assert!(launches[0].when.is_none());
+    let seqs = graph.var_id("seqs").unwrap();
+    let chunks = graph.var_id("gdn_chunks").unwrap();
+    let buf = |name: &str, byte_offset| CallArg::Buffer {
+        buf: graph.buf_id(name).unwrap(),
+        byte_offset,
+    };
     let input = graph.op_id("gemm_bf16_k2048").unwrap();
     let log_gates = graph.op_id("gdn_log_gates").unwrap();
     let fused = graph.op_id("fused_gdn_silu_qk_norm_prefill").unwrap();
     let gather = graph.op_id("gdn_wy_gather_out").unwrap();
-    let commit = graph.op_id("gdn_wy_matrix_commit").unwrap();
+    let commit = graph.op_id("gdn_matrix_commit").unwrap();
     for program in &view.programs {
         let mut count = 0;
         let mut projected = None;
-        for [gates, load, conv, history, activation, _, prefix, pack] in
+        for [gates, load, conv, history, activation, matrix, prefix, pack] in
             program.calls.array_windows()
         {
             if activation.op != fused {
@@ -1540,10 +1576,10 @@ fn wy_full_batch_uses_all_depths() {
             assert_eq!(history.op, graph.op_id("gdn_conv_commit").unwrap());
             assert_eq!(prefix.op, graph.op_id("gdn_wy_prefix").unwrap());
             assert_eq!(pack.op, graph.op_id("gdn_wy_pack_chunk_fast").unwrap());
-            let buf = |name: &str, byte_offset| CallArg::Buffer {
-                buf: graph.buf_id(name).unwrap(),
-                byte_offset,
-            };
+            assert_eq!(matrix.op, graph.op_id("gdn_matrix_load").unwrap());
+            assert_eq!(matrix.args[1], buf("matrix_sources", 1024u64.into()));
+            assert_eq!(matrix.args[2], buf("compact_matrix", 0u64.into()));
+            assert_eq!(matrix.args[3], CallArg::Dim(seqs * 256));
             let tokens = graph.var_id("tokens").unwrap();
             let hist_cap = graph.var_id("seqs").unwrap() * 3 + 1;
             assert_eq!(gates.args.len(), 6);
@@ -1580,50 +1616,42 @@ fn wy_full_batch_uses_all_depths() {
                 assert_eq!(Some(&first.args[2]), projected.take());
                 assert_eq!(after.args[0], first.args[4]);
             }
-            if first.op != project {
+            if first.op != recurrent {
                 continue;
             }
-            assert_eq!(second.op, update);
-            let depth = count % 128;
-            let offset = graph.var_id(&format!("gdn_offset_{depth}")).unwrap();
-            let active = CallArg::Dim(DimExpr::var(depths).clamp(depth, 1));
-            assert_eq!(first.args[8], active);
-            assert_eq!(second.args[9], active);
-            assert_eq!(first.args[7], second.args[8]);
-            assert_eq!(first.args[4], second.args[6]);
-            assert_eq!(first.args[5..7], second.args[..2]);
-            let buf = |name: &str, byte_offset| CallArg::Buffer {
-                buf: graph.buf_id(name).unwrap(),
-                byte_offset,
-            };
-            let layer = count / 128;
+            assert_eq!(second.op, gather);
+            assert_eq!(after.op, commit);
+            for (i, name) in ["u", "w", "q", "a_qk", "k_scaled_t"]
+                .into_iter()
+                .enumerate()
+            {
+                assert_eq!(
+                    first.args[i],
+                    buf(&format!("wy_{name}_{count}"), 0u64.into())
+                );
+            }
+            for (i, name) in [
+                "wy_prefix",
+                "wy_decay",
+                "wy_seq_starts",
+                "wy_seq_counts",
+                "compact_matrix",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                assert_eq!(first.args[5 + i], buf(name, 0u64.into()));
+            }
             assert_eq!(
-                first.args[0],
-                buf(&format!("wy_w_{layer}"), offset * 524288)
+                first.args[10],
+                buf(&format!("wy_o_chunk_{count}"), 0u64.into())
             );
-            assert_eq!(
-                first.args[1],
-                buf(&format!("wy_q_{layer}"), offset * 262144)
-            );
-            assert_eq!(
-                first.args[2],
-                buf(&format!("wy_u_{layer}"), offset * 524288)
-            );
-            assert_eq!(
-                second.args[2],
-                buf(&format!("wy_a_qk_{layer}"), offset * 262144)
-            );
-            assert_eq!(
-                second.args[3],
-                buf(&format!("wy_k_scaled_t_{layer}"), offset * 524288)
-            );
-            assert_eq!(second.args[5], buf("compact_matrix", 2097152u64.into()));
-            assert_eq!(second.args[6], buf("wy_matrix_bf16", 1048576u64.into()));
-            assert_eq!(
-                second.args[7],
-                buf(&format!("wy_o_chunk_{layer}"), offset * 524288)
-            );
-            assert_eq!(after.op, if depth == 127 { gather } else { project });
+            assert_eq!(first.args[11], CallArg::Dim(chunks.into()));
+            assert_eq!(first.args[12], CallArg::Dim(seqs.into()));
+            assert_eq!(second.args[0], first.args[10]);
+            assert_eq!(after.args[0], first.args[9]);
+            assert_eq!(after.args[1], buf("matrix_destinations", 1024u64.into()));
+            assert_eq!(after.args[3], CallArg::Dim(seqs * 256));
             count += 1;
         }
         assert_eq!(
@@ -1631,7 +1659,7 @@ fn wy_full_batch_uses_all_depths() {
             if program.name.starts_with("decode") {
                 0
             } else {
-                30 * 128
+                30
             }
         );
     }
@@ -2041,7 +2069,7 @@ fn grouped_prefill_dispatch_and_immutable_routing_tables() {
         let batch = one_slot(0, &vec![42; tokens]);
         assert_eq!(pkg.plan_step(&batch, &mut out).program_name, program);
         if program == "prefill_grouped" {
-            assert_eq!(out.buffers.len(), 42);
+            assert_eq!(out.buffers.len(), 44);
             assert_eq!(out.buffers["moe_ids"].len(), 2304 * 4);
             assert_eq!(out.buffers["ceil_tiles"].len(), 65537 * 4);
             for i in 0..2304 {
@@ -2089,12 +2117,11 @@ fn packed_capacity_keeps_wy_and_convolution_indices_inside_physical_views() {
         pkg.plan_step(&batch, &mut out).program_name,
         "prefill_grouped"
     );
-    let depths = first.div_ceil(64);
-    let chunks = depths + seqs - 1;
+    let mut counts = vec![1; seqs];
+    counts[0] = first.div_ceil(64) as u32;
+    assert_wy_partition(&out, &counts);
+    let chunks = out.vars["gdn_chunks"] as usize;
     assert!(chunks <= 224);
-    assert_eq!(out.vars["gdn_chunks"], chunks as u64);
-    assert_eq!(out.vars["gdn_num_chunks"], depths as u64);
-    assert_eq!(out.vars["gdn_seqs_0"], seqs as u64);
     assert_eq!(
         out.buffers["matrix_destinations"].len(),
         (seqs + 1) * 256 * 4

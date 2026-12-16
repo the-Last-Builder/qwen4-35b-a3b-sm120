@@ -52,7 +52,8 @@ const ROW_STRIDE: u32 = (SEQUENCE_BYTES / 512) as u32;
 const HEAD_STRIDE: u32 = (SEQUENCE_BYTES / MATRIX_HEAD) as u32;
 const ZERO_ROW: u32 = MAX_BATCH_TOKENS as u32;
 const CHUNKS: &str = "gdn_chunks";
-const DEPTHS: &str = "gdn_num_chunks";
+const WY_SEQ_STARTS: &str = "wy_seq_starts";
+const WY_SEQ_COUNTS: &str = "wy_seq_counts";
 pub const CHUNK: usize = 64;
 const INVERSE_INDICES: usize = 32 * (1 + 2 + 4 + 8 + 16);
 // The one-past-end row of the largest certified K/V plane can never be written.
@@ -60,8 +61,8 @@ const NULL_KV_ROW: u32 = (MAX_KV_PAGES - 1) * 660 + 64;
 
 pub struct WyInputs {
     pub chunks: VarId,
-    pub depths: VarId,
-    pub counts: Vec<(VarId, VarId)>,
+    pub seq_starts: BufId,
+    pub seq_counts: BufId,
     pub chunk_rows: BufId,
     pub sentinel: BufId,
     pub tril: BufId,
@@ -70,23 +71,15 @@ pub struct WyInputs {
 }
 
 impl WyInputs {
-    fn declare(b: &mut StepBuilder, options: RuntimeOptions, tokens: VarId) -> Self {
+    fn declare(b: &mut StepBuilder, options: RuntimeOptions, tokens: VarId, seqs: VarId) -> Self {
         use DType::{F32, U32};
         let limit = options.max_batch_tokens.div_ceil(CHUNK) as u64;
-        let seqs = options.max_batch_seqs as u64;
         // Each additional segment can contribute at most one partially filled chunk.
-        let chunks = b.var(CHUNKS, limit + seqs - 1);
+        let chunks = b.var(CHUNKS, limit + options.max_batch_seqs as u64 - 1);
         Self {
             chunks,
-            depths: b.var(DEPTHS, limit),
-            counts: (0..limit)
-                .map(|d| {
-                    (
-                        b.var(format!("gdn_seqs_{d}"), seqs),
-                        b.var_from_zero(format!("gdn_offset_{d}"), limit + seqs - 2),
-                    )
-                })
-                .collect(),
+            seq_starts: b.input(WY_SEQ_STARTS, U32, [seqs]),
+            seq_counts: b.input(WY_SEQ_COUNTS, U32, [seqs]),
             chunk_rows: b.input(
                 "gdn_chunk_rows",
                 U32,
@@ -212,7 +205,7 @@ impl Batch {
             indices: b.input(INDICES, U32, [tokens]),
             lengths: b.input(LENGTHS, U32, [seqs]),
             queries: b.input(QUERIES, U32, [seqs]),
-            wy: WyInputs::declare(b, options, tokens),
+            wy: WyInputs::declare(b, options, tokens, seqs),
             tail_indices: b.input("tail_indices", U32, [seqs]),
             ple_rows: b.input("in_ple_rows", U32, [t.clone(), 16.into()]),
             ple: ConvInputs::declare(b, "ple", tokens, seqs, 9),
@@ -275,6 +268,8 @@ pub fn bindings() -> ServingBindings {
     for name in [
         MOE_IDS,
         CEIL_TILES,
+        WY_SEQ_STARTS,
+        WY_SEQ_COUNTS,
         "gdn_chunk_rows",
         "gdn_sentinel",
         "gdn_tril",
@@ -562,18 +557,26 @@ fn wy_tables() -> &'static (Vec<f32>, Vec<u32>) {
     })
 }
 
-fn wy_inputs(out: &mut StepInputs, segments: &[Segment<'_>], tokens: u32, max_tokens: usize) {
-    let limit = max_tokens.div_ceil(CHUNK);
-    // Only WY is reordered. The longest sequences keep the first compact
-    // slots, so every later launch updates a prefix, never a permutation.
-    let mut ordered: Vec<_> = segments.iter().collect();
-    ordered.sort_by_key(|seg| std::cmp::Reverse((seg.len as usize).div_ceil(CHUNK)));
-    let depths = ordered
-        .first()
-        .map_or(0, |seg| (seg.len as usize).div_ceil(CHUNK));
+fn wy_inputs(out: &mut StepInputs, segments: &[Segment<'_>], tokens: u32) {
+    let mut starts = Vec::with_capacity(segments.len());
+    let mut counts = Vec::with_capacity(segments.len());
+    let mut chunk_rows = Vec::new();
+    let mut source_rows = vec![0; tokens as usize];
     let mut destinations = vec![0; (segments.len() + 1) * 256];
     let mut sources = vec![0; destinations.len()];
-    for (i, seg) in ordered.iter().enumerate() {
+    for (i, seg) in segments.iter().enumerate() {
+        // A null, empty segment gets one all-sentinel chunk. Every CTA then
+        // owns a nonempty interval, even when the batch contains empty queries.
+        let first = chunk_rows.len();
+        let count = (seg.len as usize).div_ceil(CHUNK).max(1);
+        starts.push((first / CHUNK) as u32);
+        counts.push(count as u32);
+        for row in seg.start..seg.start + seg.len {
+            source_rows[row as usize] = chunk_rows.len() as u32;
+            chunk_rows.push(row);
+        }
+        chunk_rows.resize(first + count * CHUNK, tokens);
+
         if seg.slot != 0 {
             let start = (i + 1) * 256;
             let row = &mut destinations[start..start + 256];
@@ -587,32 +590,9 @@ fn wy_inputs(out: &mut StepInputs, segments: &[Segment<'_>], tokens: u32, max_to
     }
     out.set_u32_slice("matrix_sources", &sources);
     out.set_u32_slice("matrix_destinations", &destinations);
-    let mut chunk_rows = Vec::new();
-    let mut source_rows = vec![0; tokens as usize];
-    for d in 0..limit {
-        let first = chunk_rows.len() / CHUNK;
-        let offset = d * CHUNK;
-        for seg in &ordered {
-            let len = (seg.len as usize).saturating_sub(offset).min(CHUNK);
-            if len == 0 {
-                break;
-            }
-            for t in 0..len {
-                let row = seg.start + (offset + t) as u32;
-                source_rows[row as usize] = chunk_rows.len() as u32;
-                chunk_rows.push(row);
-            }
-            chunk_rows.resize(chunk_rows.len() + CHUNK - len, tokens);
-        }
-        let seqs = chunk_rows.len() / CHUNK - first;
-        out.set_var(format!("gdn_seqs_{d}"), seqs.max(1) as u64);
-        out.set_var(
-            format!("gdn_offset_{d}"),
-            if seqs == 0 { 0 } else { first as u64 },
-        );
-    }
+    out.set_u32_slice(WY_SEQ_STARTS, &starts);
+    out.set_u32_slice(WY_SEQ_COUNTS, &counts);
     let (tril, indices) = wy_tables();
-    out.set_var(DEPTHS, depths as u64);
     out.set_var(CHUNKS, (chunk_rows.len() / CHUNK) as u64);
     out.set_f32_slice("gdn_tril", tril);
     out.set_u32_slice("gdn_indices", indices);
@@ -872,12 +852,7 @@ pub fn plan_step(
     out.set_u32_slice("in_ple_rows", &rows);
     recurrent(out, &segments, batch.tokens.len() as u32, decode);
     if !decode {
-        wy_inputs(
-            out,
-            &segments,
-            batch.tokens.len() as u32,
-            config.runtime.max_batch_tokens,
-        );
+        wy_inputs(out, &segments, batch.tokens.len() as u32);
     }
     // Select the whole projection chain before capture. Small decode steps
     // need neither the grouped metadata launches nor their immutable tables.

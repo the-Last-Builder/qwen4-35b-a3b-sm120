@@ -627,6 +627,35 @@
       "spills": 0
     },
     {
+      "op_name": "gdn_matrix_commit",
+      "variant": "strided",
+      "symbol": "vk_gdn_matrix_commit",
+      "cubin": "vk_gdn_matrix_commit.cubin",
+      "cubin_sha256": "087c0571eb704496158ab2eac36a184d7b6bd6221eaaf6a2ddf3150e677f3e93",
+      "vkcert": "vk_gdn_matrix_commit.cubin.vkcert.json",
+      "vkcert_sha256": "f4f6497480841fb05e85706cbd4e7b805ba1500e879822ff4747f2504bc6c2c5",
+      "candidate": "vk_gdn_matrix_commit.candidate.json",
+      "params": [
+        "matrix",
+        "destinations",
+        "state",
+        "chunks",
+        "seq_slots_m1"
+      ],
+      "grid": [
+        "chunks",
+        "1",
+        "1"
+      ],
+      "block": [
+        512,
+        1,
+        1
+      ],
+      "regs": 14,
+      "spills": 0
+    },
+    {
       "op_name": "gdn_matrix_load",
       "variant": "strided",
       "symbol": "vk_gdn_matrix_load",
@@ -716,6 +745,43 @@
         1
       ],
       "regs": 40,
+      "spills": 0
+    },
+    {
+      "op_name": "gdn_wy_chunked_mma",
+      "variant": "fused",
+      "symbol": "vk_gdn_wy_chunked_mma",
+      "cubin": "vk_gdn_wy_chunked_mma.cubin",
+      "cubin_sha256": "f009e55dd53e4fe400af3c4218357706ca21943fd62679d55a0d1fd9098f7cd6",
+      "vkcert": "vk_gdn_wy_chunked_mma.cubin.vkcert.json",
+      "vkcert_sha256": "a449c74b48aba47295c34db82921cf4702fe5d35dc2e918419f2afd1410b7e56",
+      "candidate": "vk_gdn_wy_chunked_mma.candidate.json",
+      "params": [
+        "u",
+        "w",
+        "q",
+        "a",
+        "kt",
+        "p",
+        "decay",
+        "starts",
+        "counts",
+        "state",
+        "out",
+        "chunks",
+        "seqs"
+      ],
+      "grid": [
+        "seqs",
+        "32",
+        "8"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 76,
       "spills": 0
     },
     {
@@ -840,65 +906,6 @@
       "spills": 0
     },
     {
-      "op_name": "gdn_wy_matrix_commit",
-      "variant": "strided",
-      "symbol": "vk_gdn_wy_matrix_commit",
-      "cubin": "vk_gdn_wy_matrix_commit.cubin",
-      "cubin_sha256": "ebec6188282fcf0b6cee31008047d30186ecc994535a981e9f587396a3a3719b",
-      "vkcert": "vk_gdn_wy_matrix_commit.cubin.vkcert.json",
-      "vkcert_sha256": "75321a3c56a7230c436ccc50e75bb0ee1ebb27074e2e40629098d4271fa2be83",
-      "candidate": "vk_gdn_wy_matrix_commit.candidate.json",
-      "params": [
-        "matrix",
-        "destinations",
-        "state",
-        "heads",
-        "seq_slots_m1"
-      ],
-      "grid": [
-        "heads",
-        "8",
-        "1"
-      ],
-      "block": [
-        512,
-        1,
-        1
-      ],
-      "regs": 14,
-      "spills": 0
-    },
-    {
-      "op_name": "gdn_wy_matrix_load",
-      "variant": "strided",
-      "symbol": "vk_gdn_wy_matrix_load",
-      "cubin": "vk_gdn_wy_matrix_load.cubin",
-      "cubin_sha256": "bef8778eabb99678a329d4d0a70038cb2e004db1d629efe32421c1de50ea0a1c",
-      "vkcert": "vk_gdn_wy_matrix_load.cubin.vkcert.json",
-      "vkcert_sha256": "96cc39a1fd179ddc6547e490813b64692bc9afcbfdfbbd24b6ca227c65a6cff6",
-      "candidate": "vk_gdn_wy_matrix_load.candidate.json",
-      "params": [
-        "state",
-        "sources",
-        "matrix",
-        "matrix_bf16",
-        "heads",
-        "seq_slots_m1"
-      ],
-      "grid": [
-        "heads",
-        "8",
-        "1"
-      ],
-      "block": [
-        512,
-        1,
-        1
-      ],
-      "regs": 16,
-      "spills": 0
-    },
-    {
       "op_name": "gdn_wy_pack_chunk_fast",
       "variant": "prefill",
       "symbol": "vk_gdn_wy_pack_chunk_fast",
@@ -966,38 +973,6 @@
         1
       ],
       "regs": 26,
-      "spills": 0
-    },
-    {
-      "op_name": "gdn_wy_project_mma",
-      "variant": "fused",
-      "symbol": "vk_gdn_wy_project_mma",
-      "cubin": "vk_gdn_wy_project_mma.cubin",
-      "cubin_sha256": "f9868eba7dafc420a2011aae40a8d73158271b5332d4c32a50838c33f3dafeb6",
-      "vkcert": "vk_gdn_wy_project_mma.cubin.vkcert.json",
-      "vkcert_sha256": "e856d843ca4061e90c91807adbb32b53cd493d2a67876c6b8fbcd0b031bff1f0",
-      "candidate": "vk_gdn_wy_project_mma.candidate.json",
-      "params": [
-        "w",
-        "q_chunk",
-        "u",
-        "prefix",
-        "matrix_bf16",
-        "v_new",
-        "prior",
-        "seqs"
-      ],
-      "grid": [
-        "128*seqs",
-        "2",
-        "1"
-      ],
-      "block": [
-        128,
-        1,
-        1
-      ],
-      "regs": 44,
       "spills": 0
     },
     {
@@ -1203,39 +1178,6 @@
         1
       ],
       "regs": 35,
-      "spills": 0
-    },
-    {
-      "op_name": "gdn_wy_update_mma",
-      "variant": "fused",
-      "symbol": "vk_gdn_wy_update_mma",
-      "cubin": "vk_gdn_wy_update_mma.cubin",
-      "cubin_sha256": "d0d3af69f8601e92e289567d4d08877e322e06a0367d5544c05ec0d10e71533e",
-      "vkcert": "vk_gdn_wy_update_mma.cubin.vkcert.json",
-      "vkcert_sha256": "719ea6637bad8e4632fea0e03d05c227b631cbd9cc48813648e4d507b0513b30",
-      "candidate": "vk_gdn_wy_update_mma.candidate.json",
-      "params": [
-        "v_new",
-        "prior",
-        "a_qk",
-        "k_scaled_t",
-        "chunk_decay",
-        "matrix",
-        "matrix_bf16",
-        "o_chunk",
-        "seqs"
-      ],
-      "grid": [
-        "128*seqs",
-        "2",
-        "1"
-      ],
-      "block": [
-        128,
-        1,
-        1
-      ],
-      "regs": 56,
       "spills": 0
     },
     {

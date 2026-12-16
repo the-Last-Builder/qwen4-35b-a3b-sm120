@@ -94,9 +94,6 @@ struct WyWorkspace {
     left: BufId,
     right: BufId,
     mid: BufId,
-    matrix_bf16: BufId,
-    v_new: BufId,
-    prior: BufId,
 }
 
 impl WyWorkspace {
@@ -110,6 +107,8 @@ impl WyWorkspace {
             )
         };
         Self {
+            prefix: chunk("wy_prefix", F32, 64),
+            decay: chunk("wy_decay", F32, 1),
             beta: chunk("wy_beta", F32, 64),
             w_raw: chunk("wy_w_raw", BF16, 64 * 128),
             u_raw: chunk("wy_u_raw", BF16, 64 * 128),
@@ -125,11 +124,16 @@ impl WyWorkspace {
             right: chunk("wy_right", F32, 32 * 32),
             mid: chunk("wy_mid", F32, 32 * 32),
             views: std::array::from_fn(|i| {
-                let mut view = |name: &str, heads, rows, cols| {
+                let mut view = |name: &str, heads: u64, rows: u64, cols: u64| {
                     b.workspace(
                         format!("wy_{name}_{i}"),
                         BF16,
-                        [MAX_CHUNKS, heads, rows, cols],
+                        [
+                            DimExpr::var(batch.wy.chunks),
+                            heads.into(),
+                            rows.into(),
+                            cols.into(),
+                        ],
                     )
                 };
                 WyViews {
@@ -139,18 +143,14 @@ impl WyWorkspace {
                     a_qk: view("a_qk", 32, 64, 64),
                     w: view("w", 32, 64, 128),
                     u: view("u", 32, 64, 128),
-                    o_chunk: view("o_chunk", 32, 64, 128),
+                    // Indexed gather still requires its full certified table.
+                    o_chunk: b.workspace(
+                        format!("wy_o_chunk_{i}"),
+                        BF16,
+                        [MAX_CHUNKS, 32, 64, 128],
+                    ),
                 }
             }),
-            prefix: b.workspace("wy_prefix", F32, [MAX_CHUNKS, 32, 64]),
-            decay: b.workspace("wy_decay", F32, [MAX_CHUNKS, 32]),
-            matrix_bf16: b.workspace(
-                "wy_matrix_bf16",
-                BF16,
-                [batch.seqs + 1, 32.into(), 128.into(), 128.into()],
-            ),
-            v_new: b.workspace("wy_v_new", BF16, [MAX_BATCH_SEQS as u64, 32, 128, 64]),
-            prior: b.workspace("wy_prior", BF16, [MAX_BATCH_SEQS as u64, 32, 128, 64]),
         }
     }
 }
@@ -338,7 +338,7 @@ impl Workspace {
             matrix: b.workspace(
                 "compact_matrix",
                 DType::F32,
-                [batch.seqs + 1, 32.into(), 128.into(), 128.into()],
+                [s.clone(), 32.into(), 128.into(), 128.into()],
             ),
             o: b.workspace(
                 "attention_accumulator",
@@ -689,20 +689,22 @@ impl Step<'_> {
                 &[scratch.sum, b.active, w.norm, w.qk],
                 b.tokens,
             );
-            self.program.call(ops.gdn_wy_matrix_load, |c| {
+            // Skip the zero source/destination IDs used by wy_sentinels.
+            // Physical and compact matrices both store [key, value] row-major.
+            const RESERVED_IDS_BYTES: u64 = 256 * 4;
+            self.program.call(ops.gdn_matrix_load, |c| {
                 c.state_at(self.state.sequence, matrix)
-                    .buf(b.matrix_sources)
+                    .buf_at(b.matrix_sources, RESERVED_IDS_BYTES)
                     .buf(w.matrix)
-                    .buf(w.wy.matrix_bf16)
-                    .dim((b.seqs + 1) * 32)
+                    .dim(b.seqs * 256)
                     .dim(b.per_seq_slots_m1);
             });
             self.wy_prefill(layer as usize, g.norm);
-            self.program.call(ops.gdn_wy_matrix_commit, |c| {
+            self.program.call(ops.gdn_matrix_commit, |c| {
                 c.buf(w.matrix)
-                    .buf(b.matrix_destinations)
+                    .buf_at(b.matrix_destinations, RESERVED_IDS_BYTES)
                     .state_at(self.state.sequence, matrix)
-                    .dim((b.seqs + 1) * 32)
+                    .dim(b.seqs * 256)
                     .dim(b.per_seq_slots_m1);
             });
         }
@@ -810,36 +812,21 @@ impl Step<'_> {
             &[x.inverses[5], x.w_raw, x.u_raw, v.w, v.u],
             chunks,
         );
-        // The matrix adapters reserve slot zero. Every active prefix starts
-        // at slot one; shrinking the prefix preserves completed sequences.
-        const MATRIX_BYTES: u64 = 32 * 128 * 128 * 4;
-        const VECTOR_BYTES: u64 = 32 * 64 * 128 * 2;
-        for (d, &(seqs, offset)) in a.counts.iter().enumerate() {
-            let active = DimExpr::var(a.depths).clamp(d as u64, 1);
-            self.program.call(ops.gdn_wy_project_mma, |c| {
-                c.buf_at(v.w, offset * VECTOR_BYTES)
-                    .buf_at(v.q, offset * (VECTOR_BYTES / 2))
-                    .buf_at(v.u, offset * VECTOR_BYTES)
-                    .buf_at(x.prefix, offset * (32 * 64 * 4))
-                    .buf_at(x.matrix_bf16, MATRIX_BYTES / 2)
-                    .buf(x.v_new)
-                    .buf(x.prior)
-                    .dim(seqs)
-                    .dim(active.clone());
-            });
-            self.program.call(ops.gdn_wy_update_mma, |c| {
-                c.buf(x.v_new)
-                    .buf(x.prior)
-                    .buf_at(v.a_qk, offset * (32 * 64 * 64 * 2))
-                    .buf_at(v.k_scaled_t, offset * VECTOR_BYTES)
-                    .buf_at(x.decay, offset * (32 * 4))
-                    .buf_at(w.matrix, MATRIX_BYTES)
-                    .buf_at(x.matrix_bf16, MATRIX_BYTES / 2)
-                    .buf_at(v.o_chunk, offset * VECTOR_BYTES)
-                    .dim(seqs)
-                    .dim(active);
-            });
-        }
+        self.program.call(ops.gdn_wy_chunked_mma, |c| {
+            c.buf(v.u)
+                .buf(v.w)
+                .buf(v.q)
+                .buf(v.a_qk)
+                .buf(v.k_scaled_t)
+                .buf(x.prefix)
+                .buf(x.decay)
+                .buf(a.seq_starts)
+                .buf(a.seq_counts)
+                .buf(w.matrix)
+                .buf(v.o_chunk)
+                .dim(chunks)
+                .dim(batch.seqs);
+        });
         self.rows(
             ops.gdn_wy_gather_out,
             &[v.o_chunk, a.source_rows, w.gdn_input[layer], norm, w.heads],

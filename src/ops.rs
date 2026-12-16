@@ -121,9 +121,6 @@ fn kernel(
             op.buf("seq_lens", U32, Access::In);
             op.buf("query_lens", U32, Access::In);
         }
-        // The op-local guard is not part of the certified native signature.
-        let depth_active = matches!(name, "gdn_wy_project_mma" | "gdn_wy_update_mma")
-            .then(|| op.dim("depth_active"));
         if !selectors.is_empty() {
             // Selection requires exact widths. The gather has a static table stride
             // rounded up to the next bucket; its guard is not a native argument.
@@ -151,9 +148,7 @@ fn kernel(
             return;
         }
         let mut launch = op.kernel(module, symbol, grid, [threads, 1, 1], args);
-        if let Some(active) = depth_active {
-            launch.when(active, 1, 1);
-        } else if name == "qsa_ik_scatter" {
+        if name == "qsa_ik_scatter" {
             launch.when(ParamIdx(4), 1, crate::config::MAX_BATCH_TOKENS);
         }
     }))
@@ -312,11 +307,9 @@ declare_ops! {
     gdn_wy_inverse_product ["32*chunks", "1", "1"; 256] (a_kk: Read(F32), diag: Read(F32), left_rows: Write(F32), right_rows: Write(F32), mid: Write(F32), chunks: Dim);
     gdn_wy_inverse ["32*chunks", "4", "2"; 256] (mid: Read(F32), left_rows: Read(F32), right_rows: Read(F32), inverse: Write(BF16), chunks: Dim);
     gdn_wy_transform_mma ["64*chunks", "4", "1"; 128] (inverse: Read(BF16), w_raw: Read(BF16), u_raw: Read(BF16), w: Write(BF16), u: Write(BF16), chunks: Dim);
-    gdn_wy_matrix_load ["heads", "8", "1"; 512] (state: State(F32), sources: Read(U32), matrix: Write(F32), matrix_bf16: Write(BF16), heads: Dim, seq_slots_m1: Dim);
-    gdn_wy_project_mma ["128*seqs", "2", "1"; 128] (w: Read(BF16), q_chunk: Read(BF16), u: Read(BF16), prefix: Read(F32), matrix_bf16: Read(BF16), v_new: Write(BF16), prior: Write(BF16), seqs: Dim);
-    gdn_wy_update_mma ["128*seqs", "2", "1"; 128] (v_new: Read(BF16), prior: Read(BF16), a_qk: Read(BF16), k_scaled_t: Read(BF16), chunk_decay: Read(F32), matrix: Update(F32), matrix_bf16: Write(BF16), o_chunk: Write(BF16), seqs: Dim);
+    gdn_wy_chunked_mma ["seqs", "32", "8"; 128] (u: Read(BF16), w: Read(BF16), q: Read(BF16), a: Read(BF16), kt: Read(BF16), p: Read(F32), decay: Read(F32), starts: Read(U32), counts: Read(U32), state: Update(F32), out: Write(BF16), chunks: Dim, seqs: Dim);
     gdn_wy_gather_out ["32", "tokens", "1"; 128] (o_chunk: Read(BF16), source_rows: Read(U32), projected: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
-    gdn_wy_matrix_commit ["heads", "8", "1"; 512] (matrix: Read(F32), destinations: Read(U32), state: MutState(F32), heads: Dim, seq_slots_m1: Dim);
+    gdn_matrix_commit ["chunks", "1", "1"; 512] (matrix: Read(F32), destinations: Read(U32), state: MutState(F32), chunks: Dim, seq_slots_m1: Dim);
     gdn_output_bf16 ["32", "tokens", "1"; 128] (o: Read(F32), projected: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
 
     rope_trig_eval ["tokens", "1", "1"; 32] (angles_rad: Read(F32), trig: Write(F32), tokens: Dim);
