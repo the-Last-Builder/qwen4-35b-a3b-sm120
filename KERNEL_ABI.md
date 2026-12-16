@@ -1,6 +1,6 @@
 # Qwen4 text kernel ABI · sm_120a
 
-The package requires **99 custom entries** and cuBLASLt. Each entry uses its own module. Only a complete, validated `kernels/out_sm_120a/manifest.json` enables the CLI. The canonical manifest includes only graph-reachable symbols, including direct and grouped FP8 expert projections and four BF16 boundary variants.
+The package requires **98 custom entries** and cuBLASLt. Each entry uses its own module. Only a complete, validated `kernels/out_sm_120a/manifest.json` enables the CLI. The canonical manifest includes only graph-reachable symbols, including direct and grouped FP8 expert projections and four BF16 boundary variants.
 
 ## Artifact contract
 
@@ -234,7 +234,7 @@ For decode, fuse convolution SiLU with Q/K normalization, attention residual add
 
 For `16 <= T <= 4096`, use `chunks=ceil(T/16)`, `tiles=min(8*T, 248+ceil(T/4))` and `R=32*tiles`. For single-query batches, `plan_step` selects the captured `decode` program through 15 tokens and `decode_grouped` from 16. The former omits the grouped tables. Both grouped prefill and decode bind immutable iota prefixes from `moe_ids` and `ceil_tiles[n]=ceil(n/32)`.
 
-Pad `[T,8]` to `[chunks,128]` with expert 256. Histogram and sort consume the padded IDs. Empty experts own zero tiles. Surplus tile IDs are 256, so both projections bypass the K loop and write zero rows. Clear `R` rows of codes and scales before scatter, then run separate gate/up projections. SwiGLU rounds to BF16 before quantizing four 512-wide rows per 2048-wide quantizer row. Only the first `8*T` destinations reach pack, decode unpack or the [grouped prefill merge](kernels/MOE_TURBO_REPORT.md). Each destination must be distinct and below `R`. Bind `padded_rows=40960` on pack and allocate the same fixed number of rows for the BF16 down view. No computation reads the inactive suffix.
+Pad `[T,8]` to `[chunks,128]` with expert 256. Histogram and sort consume the padded IDs. Empty experts own zero tiles. Surplus tile IDs are 256, so both projections bypass the K loop and write zero rows. Clear `R` rows of codes and scales before scatter. One CTA per token copies all eight routes. The [paired projection](kernels/WAVE8B_MOE_FUSED_REPORT.md) stages each input tile once and uses separate gate/up weights and scales. Round each projection to BF16, compute SwiGLU and round the product to BF16. Call `vk_moe_fp8_quant_act_e4m3` with `tokens=T` for input and `tokens=8*tiles` for the product: four 512-wide rows form a 2048-wide quantizer row, preserving 128-column scale boundaries. Only the first `8*T` destinations reach pack, decode unpack or the [grouped prefill merge](kernels/MOE_TURBO_REPORT.md). Each destination must be distinct and below `R`. Bind `padded_rows=40960` on pack and allocate the same fixed number of rows for the BF16 down view. No computation reads the inactive suffix.
 
 * **`vk_moe_fp8_quant_act_e4m3` · `vk_moe_fp8_quant_act_e4m3.cubin` · grid `[tokens,4,1]` · 128 threads**
   `x:bf16[tokens,16,128], out x_q:e4m3[tokens,16,128], out x_scale:f32[tokens,16,1], tokens:u32`
@@ -256,13 +256,11 @@ Pad `[T,8]` to `[chunks,128]` with expert 256. Histogram and sort consume the pa
   `ends:f32[256], tile_ids:u32[tiles], out tile_expert_ids:u32[tiles], tiles:u32`
 * **`vk_moe_group_clear` · `vk_moe_group_clear.cubin` · grid `[tiles,32,1]` · 256 threads**
   `tile_ids:u32[tiles,1,1], row_ids:u32[1,32,1], column_ids:u32[1,1,2048], out sorted:e4m3[tiles,32,2048], out scales:f32[32*tiles,16], tiles:u32`
-* **`vk_moe_pack_e4m3` · `vk_moe_pack_e4m3.cubin` · grid `[tokens,8,1]` · 128 threads**
+* **`vk_moe_pack_e4m3` · `vk_moe_pack_e4m3.cubin` · grid `[tokens,1,1]` · 256 threads**
   `x:e4m3[tokens,1,2048], scale:f32[tokens,1,16], destinations:u32[tokens,8], io sorted:e4m3[padded_rows,2048], io scales:f32[padded_rows,16], tokens:u32, padded_rows:u32`
-* **`vk_moe_fp8_grouped_gate_up_mma` · `vk_moe_fp8_grouped_gate_up_mma.cubin` · grid `[4,tiles,1]` · 128 threads**
-  `x:e4m3[tiles*32,2048], tile_expert_ids:u32[tiles], x_scale:f32[tiles*32,16], w:e4m3[131072,2048], w_scale:f32[256,4,16], out y:bf16[tiles*32,512], tiles:u32`
-* **`vk_moe_group_swiglu` · `vk_moe_group_swiglu.cubin` · grid `[8*tiles,4,1]` · 128 threads**
-  `gate:bf16[8*tiles,16,128], up:bf16[8*tiles,16,128], out x_q:e4m3[8*tiles,16,128], out x_scale:f32[8*tiles,16,1], tiles:u32`
-* **`vk_moe_fp8_grouped_down_mma` · `vk_moe_fp8_grouped_down_mma.cubin` · grid `[16,tiles,1]` · 128 threads**
+* **`vk_moe_fp8_grouped_gate_up_swiglu_mma` · `vk_moe_fp8_grouped_gate_up_swiglu_mma.cubin` · grid `[4,tiles,1]` · 256 threads**
+  `x:e4m3[tiles*32,2048], tile_expert_ids:u32[tiles], x_scale:f32[tiles*32,16], gate_w:e4m3[131072,2048], gate_w_scale:f32[256,4,16], up_w:e4m3[131072,2048], up_w_scale:f32[256,4,16], out y:bf16[tiles*32,512], tiles:u32`
+* **`vk_moe_fp8_grouped_down_mma` · `vk_moe_fp8_grouped_down_mma.cubin` · grid `[16,tiles,1]` · 512 threads**
   `x:e4m3[tiles*32,512], tile_expert_ids:u32[tiles], x_scale:f32[tiles*32,4], w:e4m3[524288,512], w_scale:f32[256,16,4], out y:bf16[tiles*32,2048], tiles:u32`
 * **`vk_moe_unpack_bf16` · `vk_moe_unpack_bf16.cubin` · grid `[tokens,8,1]` · 256 threads**
   `sorted:bf16[40960,2048], destinations:u32[tokens,8], out routed:bf16[tokens,8,2048], tokens:u32`

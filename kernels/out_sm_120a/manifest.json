@@ -1433,9 +1433,9 @@
       "variant": "stage",
       "symbol": "vk_moe_fp8_grouped_down_mma",
       "cubin": "vk_moe_fp8_grouped_down_mma.cubin",
-      "cubin_sha256": "7cc4cb93b3404ad8217e3f91eeac275f392e58292b25ea0f1773b172065990d3",
+      "cubin_sha256": "83d952f98553f29ceb812393f996a08b6ed367c84e09d59f560cf24e6b454ba3",
       "vkcert": "vk_moe_fp8_grouped_down_mma.cubin.vkcert.json",
-      "vkcert_sha256": "41c23d1e2946837ae1a9a21bd87840e863328293f38896f97c0ba36f1a586eff",
+      "vkcert_sha256": "776932c9c78b976470fa0fce1b0b4ad1676ee6f5389037aea6df5ccde54af5ab",
       "candidate": "vk_moe_fp8_grouped_down_mma.candidate.json",
       "params": [
         "x",
@@ -1452,28 +1452,30 @@
         "1"
       ],
       "block": [
-        128,
+        512,
         1,
         1
       ],
-      "regs": 128,
+      "regs": 64,
       "spills": 0
     },
     {
-      "op_name": "moe_fp8_grouped_gate_up_mma",
+      "op_name": "moe_fp8_grouped_gate_up_swiglu_mma",
       "variant": "stage",
-      "symbol": "vk_moe_fp8_grouped_gate_up_mma",
-      "cubin": "vk_moe_fp8_grouped_gate_up_mma.cubin",
-      "cubin_sha256": "4622e8a8599637fa6625f66f30e83519734cead4c6b27719dae3865a0f4a5c0f",
-      "vkcert": "vk_moe_fp8_grouped_gate_up_mma.cubin.vkcert.json",
-      "vkcert_sha256": "a9778c17e151e675949cf4758f78b435fbc5b003f1886b8159de63400dbf8041",
-      "candidate": "vk_moe_fp8_grouped_gate_up_mma.candidate.json",
+      "symbol": "vk_moe_fp8_grouped_gate_up_swiglu_mma",
+      "cubin": "vk_moe_fp8_grouped_gate_up_swiglu_mma.cubin",
+      "cubin_sha256": "e3b7a8e4f8efb4a58f6e4f78ed80bfe7fd41ac9f2ce80b8e6e263fab720d9cff",
+      "vkcert": "vk_moe_fp8_grouped_gate_up_swiglu_mma.cubin.vkcert.json",
+      "vkcert_sha256": "06ae52f64806d7816dff0606acc3c66bf199144bffb8714cb8009f7fa15ed419",
+      "candidate": "vk_moe_fp8_grouped_gate_up_swiglu_mma.candidate.json",
       "params": [
         "x",
         "tile_expert_ids",
         "x_scale",
-        "w",
-        "w_scale",
+        "gate_w",
+        "gate_w_scale",
+        "up_w",
+        "up_w_scale",
         "y",
         "tiles"
       ],
@@ -1483,7 +1485,7 @@
         "1"
       ],
       "block": [
-        128,
+        256,
         1,
         1
       ],
@@ -1525,7 +1527,7 @@
       "cubin": "vk_moe_fp8_quant_act_e4m3.cubin",
       "cubin_sha256": "8877a9980a6f3b549f2af2f584c38a2245e03b8749bee9dd1875b89ba7c7cf22",
       "vkcert": "vk_moe_fp8_quant_act_e4m3.cubin.vkcert.json",
-      "vkcert_sha256": "f375e05b22fe7f8ebdbdb9f634a8c12fe635bdc28a1fbb4cf59a3aa429a1c408",
+      "vkcert_sha256": "412ddd0251ba86419a2f566e95fd8bbaade2f6d94498ec093153c7a2624f3e6a",
       "candidate": "vk_moe_fp8_quant_act_e4m3.candidate.json",
       "params": [
         "x",
@@ -1776,35 +1778,6 @@
       "spills": 0
     },
     {
-      "op_name": "moe_group_swiglu",
-      "variant": "stage",
-      "symbol": "vk_moe_group_swiglu",
-      "cubin": "vk_moe_group_swiglu.cubin",
-      "cubin_sha256": "af3ded5addab248efd3e2e03823da6cafedb54bcc1b571bd8b75cd6726f52c52",
-      "vkcert": "vk_moe_group_swiglu.cubin.vkcert.json",
-      "vkcert_sha256": "a209feb4b27c29a1e297c6106941f9465a32fec532adb55e76ffd94d2c27413b",
-      "candidate": "vk_moe_group_swiglu.candidate.json",
-      "params": [
-        "gate",
-        "up",
-        "x_q",
-        "x_scale",
-        "tiles"
-      ],
-      "grid": [
-        "8*tiles",
-        "4",
-        "1"
-      ],
-      "block": [
-        128,
-        1,
-        1
-      ],
-      "regs": 24,
-      "spills": 0
-    },
-    {
       "op_name": "moe_group_tiles",
       "variant": "stage",
       "symbol": "vk_moe_group_tiles",
@@ -1867,9 +1840,9 @@
       "variant": "stage",
       "symbol": "vk_moe_pack_e4m3",
       "cubin": "vk_moe_pack_e4m3.cubin",
-      "cubin_sha256": "19f1b7215827556b016aa141996bef092666b8f8265799f9c0d3042a446d63d5",
+      "cubin_sha256": "6e8fcccb9e70d2d4ec863f17b27e7984b1bc89e1c7e3fd25850cd4d258aab224",
       "vkcert": "vk_moe_pack_e4m3.cubin.vkcert.json",
-      "vkcert_sha256": "2792e7c17a108e0b632fb93eb1f18901a0602ffa16866148af472313cb83223b",
+      "vkcert_sha256": "e7d5d6b2e0be0f0c8743c293fb6d264db53f43966180f90e85d0449c4b03e642",
       "candidate": "vk_moe_pack_e4m3.candidate.json",
       "params": [
         "x",
@@ -1882,15 +1855,15 @@
       ],
       "grid": [
         "tokens",
-        "8",
+        "1",
         "1"
       ],
       "block": [
-        128,
+        256,
         1,
         1
       ],
-      "regs": 26,
+      "regs": 40,
       "spills": 0
     },
     {

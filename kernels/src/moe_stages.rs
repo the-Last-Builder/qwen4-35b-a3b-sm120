@@ -5,7 +5,6 @@ pub fn kernels() -> Vec<Kernel> {
     vec![
         quantize(Quantize::Direct),
         quantize(Quantize::Packed),
-        quantize(Quantize::SwiGlu),
         reduce(),
         merge(),
     ]
@@ -15,23 +14,19 @@ pub fn kernels() -> Vec<Kernel> {
 enum Quantize {
     Direct,
     Packed,
-    SwiGlu,
 }
 
 // Dynamic per-token, per-K-block scaling, not MXFP8. Both workspaces
 // contain identical E4M3 values; only the scalar path widens them to BF16.
 fn quantize(mode: Quantize) -> Kernel {
     let packed = mode != Quantize::Direct;
-    let fused = mode == Quantize::SwiGlu;
     let (mut s, mut k) = OpSpec::new(match mode {
         Quantize::Direct => "moe_fp8_quant_act_bf16",
         Quantize::Packed => "moe_fp8_quant_act_e4m3",
-        Quantize::SwiGlu => "moe_group_swiglu",
     });
-    let rows = if fused { "8*tiles" } else { "tokens" };
+    let rows = "tokens";
     let shape = [rows, "16", "128"];
-    let x = s.bf16(&mut k, if fused { "gate" } else { "x" }, &shape, "in");
-    let up = fused.then(|| s.bf16(&mut k, "up", &shape, "in"));
+    let x = s.bf16(&mut k, "x", &shape, "in");
     let q = s.buffer(
         &mut k,
         "x_q",
@@ -41,10 +36,8 @@ fn quantize(mode: Quantize) -> Kernel {
         None,
     );
     let scales = s.buffer(&mut k, "x_scale", "f32", &[rows, "16", "1"], "out", None);
-    if fused {
-        s.dim(&mut k, "tiles", 1, crate::moe_mma::MAX_TILES);
-    } else if packed {
-        s.dim(&mut k, "tokens", 1, MAX_BATCH_TOKENS);
+    if packed {
+        s.dim(&mut k, "tokens", 1, 8 * crate::moe_mma::MAX_TILES);
     } else {
         s.tokens(&mut k);
     }
@@ -62,26 +55,14 @@ fn quantize(mode: Quantize) -> Kernel {
     let start = k.mad_lo_u32_imm(row, 128, col);
     let indices = [0, 1, 2, 3].map(|offset| k.add_u32_imm(start, offset));
     let vals = if packed {
-        let mut pair = |base, i| {
-            let p = k.global_addr_1d(base, i, 2);
+        let mut pair = |i| {
+            let p = k.global_addr_1d(x, i, 2);
             let word = k.ld_global_u32(p);
             k.unpack_bf16x2_to_f32(word)
         };
-        let (a, b) = pair(x, indices[0]);
-        let (c, d) = pair(x, indices[2]);
-        let values = [a, b, c, d];
-        if let Some(up) = up {
-            let (a, b) = pair(up, indices[0]);
-            let (c, d) = pair(up, indices[2]);
-            let up = [a, b, c, d];
-            std::array::from_fn(|i| {
-                let g = silu(&mut k, values[i]);
-                let v = k.mul_f32(g, up[i]);
-                round_bf16(&mut k, v)
-            })
-        } else {
-            values
-        }
+        let (a, b) = pair(indices[0]);
+        let (c, d) = pair(indices[2]);
+        [a, b, c, d]
     } else {
         indices.map(|i| load(&mut k, x, i))
     };
@@ -121,13 +102,6 @@ fn quantize(mode: Quantize) -> Kernel {
         k.st_global_f32(p, scale);
     });
     // Factor max over 128 columns into max over 32 groups of four.
-    if fused {
-        s.math.extend([
-            pw("activated", "silu", &["gate"]),
-            pw("product", "mul", &["activated", "up"]),
-            pw("x", "cast_bf16", &["product"]),
-        ]);
-    }
     s.math.extend([
         reshape("groups", "x", &[rows, "16", "32", "4"]),
         pw("magnitudes", "abs", &["groups"]),
