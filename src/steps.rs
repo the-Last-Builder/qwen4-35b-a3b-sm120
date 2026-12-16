@@ -639,13 +639,13 @@ impl Step<'_> {
                 [ops.gdn_conv_load, ops.gdn_conv_commit],
                 g.conv,
             );
-            // Reuse committed history for QKV. Its first zero row pads WY.
+            // Only overwrite raw QKV after history commit. The zero row at
+            // `tokens` still pads WY, which consumes FP32 Q/K and BF16 V.
             self.rows(
-                ops.gdn_conv_silu,
-                &[scratch.sum, b.active, scratch.rows],
+                ops.fused_gdn_silu_qk_norm_prefill,
+                &[scratch.sum, b.active, scratch.rows, w.qk],
                 b.tokens,
             );
-            self.rows(ops.gdn_qk_norm, &[scratch.rows, w.qk], b.tokens);
             self.program.call(ops.gdn_wy_matrix_load, |c| {
                 c.state_at(self.state.sequence, matrix)
                     .buf(b.matrix_sources)

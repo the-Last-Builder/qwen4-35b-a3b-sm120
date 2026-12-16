@@ -531,9 +531,9 @@
       "variant": "stage",
       "symbol": "vk_gdn_log_gates",
       "cubin": "vk_gdn_log_gates.cubin",
-      "cubin_sha256": "a80e73b8297698433962f4b9b5fd2cbe745a45d844ed8f9764ca5746dfc534e4",
+      "cubin_sha256": "53561934d8b0dc07460f1f503c9d3f891996dbd26f693ad777434918e4a82836",
       "vkcert": "vk_gdn_log_gates.cubin.vkcert.json",
-      "vkcert_sha256": "548223614bc196dd4944aa316fc6e345295b32c433c0543a1ab595c106b2fe0a",
+      "vkcert_sha256": "0cfcf19ae3770095a13b246fecb23d99344c525fe3e4e342ee00daf42c81dba4",
       "candidate": "vk_gdn_log_gates.candidate.json",
       "params": [
         "projected",
@@ -546,15 +546,15 @@
       ],
       "grid": [
         "tokens",
-        "8",
+        "1",
         "1"
       ],
       "block": [
-        128,
+        256,
         1,
         1
       ],
-      "regs": 20,
+      "regs": 26,
       "spills": 0
     },
     {

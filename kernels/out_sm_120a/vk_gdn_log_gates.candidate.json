@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_log_gates",
-      "sha256": "a80e73b8297698433962f4b9b5fd2cbe745a45d844ed8f9764ca5746dfc534e4",
+      "sha256": "53561934d8b0dc07460f1f503c9d3f891996dbd26f693ad777434918e4a82836",
       "source": "vk_gdn_log_gates.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -26,14 +26,14 @@
               "Param": 6
             },
             {
-              "Const": 8
+              "Const": 1
             },
             {
               "Const": 1
             }
           ],
           "block": [
-            128,
+            256,
             1,
             1
           ],

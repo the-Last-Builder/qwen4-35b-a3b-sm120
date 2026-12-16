@@ -293,12 +293,11 @@ declare_ops! {
     fused_gdn_silu_qk_norm ["32", "tokens", "1"; 128] (conv: Read(F32), active: Read(F32), qkv: Write(BF16), qk: Write(F32), tokens: Dim);
     gdn_conv_prefill ["tokens", "32", "1"; 256] (rows: Read(BF16), weight: Read(BF16), taps: Read(U32), conv: Write(F32), tokens: Dim, row_cap: Dim);
     gdn_conv_commit ["chunks", "1", "1"; 512] (rows: Read(BF16), tail: Read(U32), destinations: Read(U32), history: MutState(BF16), chunks: Dim, seq_slots_m1: Dim, row_cap: Dim);
-    gdn_conv_silu ["tokens", "32", "1"; 256] (conv: Read(F32), active: Read(F32), qkv: Write(BF16), tokens: Dim);
-    gdn_qk_norm ["32", "tokens", "1"; 128] (qkv: Read(BF16), qk: Write(F32), tokens: Dim);
+    fused_gdn_silu_qk_norm_prefill ["8", "tokens", "2"; 128] (conv: Read(F32), active: Read(F32), qkv: Write(BF16), qk: Write(F32), tokens: Dim);
     gdn_gates ["tokens", "1", "1"; 32] (projected: Read(BF16), a_log: Read(BF16), dt_bias: Read(BF16), decay: Write(F32), beta: Write(F32), tokens: Dim);
     gdn_matrix_load ["chunks", "1", "1"; 512] (state: State(F32), sources: Read(U32), matrix: Write(F32), chunks: Dim, seq_slots_m1: Dim);
     gdn_recurrent_decode_direct ["32", "tokens", "4"; 32] (qk: Read(F32), qkv: Read(BF16), decay: Read(F32), beta: Read(F32), destinations: Read(U32), positions: Read(U32), matrix: MutState(F32), o: Write(F32), tokens: Dim, seq_slots_m1: Dim);
-    gdn_log_gates ["tokens", "8", "1"; 128] (projected: Read(BF16), a_log: Read(BF16), dt_bias: Read(BF16), g: Write(F32), beta: Write(F32), raw: Write(BF16), tokens: Dim);
+    gdn_log_gates ["tokens", "1", "1"; 256] (projected: Read(BF16), a_log: Read(BF16), dt_bias: Read(BF16), g: Write(F32), beta: Write(F32), raw: Write(BF16), tokens: Dim);
     gdn_wy_prefix ["chunks", "64", "1"; 32] (g: Read(F32), beta: Read(F32), chunk_rows: Read(U32), tril: Read(F32), prefix: Write(F32), beta_chunk: Write(F32), sentinel: Read(U32), chunks: Dim, max_rows: Dim);
     gdn_wy_pack_chunk_fast ["chunks", "16", "8"; 256] (qk: Read(F32), qkv: Read(BF16), chunk_rows: Read(U32), prefix: Read(F32), beta_chunk: Read(F32), q_chunk: Write(BF16), k_chunk: Write(BF16), w_raw: Write(BF16), u_raw: Write(BF16), k_scaled_t: Write(BF16), chunk_decay: Write(F32), sentinel: Read(U32), chunks: Dim);
     gdn_wy_gram_mma ["32*chunks", "2", "2"; 128] (q_chunk: Read(BF16), k_chunk: Read(BF16), prefix: Read(F32), beta_chunk: Read(F32), ranks: Read(U32), a_kk: Write(F32), a_qk: Write(BF16), chunks: Dim);

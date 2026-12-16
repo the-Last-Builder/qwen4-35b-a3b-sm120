@@ -440,6 +440,7 @@ fn inventory(name: &str) -> &'static str {
         "ple_ngram_gather" | "ple_conv_load" | "ple_conv_window" | "ple_conv_commit"
         | "moe_gate_up" | "moe_down" | "rope_trig_eval" => PREVIOUS,
         "hc_silu_inject"
+        | "fused_gdn_silu_qk_norm_prefill"
         | "hc_mix_prefill"
         | "moe_fp8_gate_up"
         | "moe_fp8_down"
@@ -503,6 +504,8 @@ fn included(name: &str, op: &str) -> bool {
                 | "ple_silu_add"
                 | "qsa_attention_gate"
                 | "gdn_conv_decode"
+                | "gdn_conv_silu"
+                | "gdn_qk_norm"
                 | "gdn_recurrent_decode"
                 | "gdn_output_prefill"
                 | "gdn_recurrent_prefill"

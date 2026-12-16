@@ -1,6 +1,6 @@
 # Qwen4 text kernel ABI · sm_120a
 
-The package requires **100 custom entries** and cuBLASLt. Each entry uses its own module. Only a complete, validated `kernels/out_sm_120a/manifest.json` enables the CLI. The canonical manifest includes only graph-reachable symbols, including direct and grouped FP8 expert projections and four BF16 boundary variants.
+The package requires **99 custom entries** and cuBLASLt. Each entry uses its own module. Only a complete, validated `kernels/out_sm_120a/manifest.json` enables the CLI. The canonical manifest includes only graph-reachable symbols, including direct and grouped FP8 expert projections and four BF16 boundary variants.
 
 ## Artifact contract
 
@@ -36,6 +36,8 @@ Both `decode` and `decode_grouped` assign virtual group rank `r` to split `r % 1
 BF16 materialization boundaries are explicit: PLE rounds elementwise key/query products, their sum, the scaled dot, magnitude and sigmoid before gating. Its convolution epilogue rounds the convolution, SiLU and residual delta before accumulation. GDN rounds the attention result *before* RMS normalization (not the normalized result), and QSA before its sigmoid output gate. WY stores BF16 attention directly; the decode interface still accepts FP32 accumulators. The deployment variants coexist with their original inventory entries.
 
 ## Chunked Gated DeltaNet prefill
+
+In both prefill programs, run `fused_gdn_silu_qk_norm_prefill` **after** committing the raw convolution history. It overwrites only the first `tokens` rows with `BF16(active * SiLU(conv))`, leaving the sentinel intact. Grid Z selects Q/K (0) or V (1). Each warp normalizes one rounded Q/K head in FP32 with `rsqrt(sum(x*x) + 1e-6)`; V is not normalized. WY pack reads the FP32 Q/K and only columns `[4096,8192)` of the BF16 rows. The vectorized reduction groups four adjacent channels per lane and can differ slightly from decode's scalar reduction.
 
 Use the [Tensor Core WY recipe](kernels/WAVE8C_WY_PERSISTENT_REPORT.md) with C=64, D=128 and 32 value heads. Split each nonempty segment separately. `gdn_chunks` is the sum of per-sequence chunk counts and `gdn_num_chunks` their maximum. Stably sort the **WY views only** by decreasing chunk count. Matrix source and destination tables and the chunk row table follow this order; the tail indices, convolution, other layers and returned rows stay in the original packed order. Compact slot zero remains reserved. Fresh sequences use zero source codes, continuations use their own physical source codes, and null destinations never commit. Load and commit bind `heads=32*(batch_seqs+1)` and translate between row-major physical FP32 and transposed compact FP32. Load also initializes the BF16 mirror. The physical stride remains 7,880 chunks.
 
@@ -108,17 +110,15 @@ For decode, fuse convolution SiLU with Q/K normalization, attention residual add
   `rows:bf16[row_cap,8192], weight:bf16[8192,4], taps:u32[tokens,4], out conv:f32[tokens,8192], tokens:u32, row_cap:u32`
 * **`vk_gdn_conv_commit` · `vk_gdn_conv_commit.cubin` · grid `[chunks,1,1]` · 512 threads**
   `rows:bf16[2 * row_cap,4096], tail:u32[chunks], destinations:u32[chunks], io history:bf16[7880 * seq_slots_m1 + 6,4096], chunks:u32, seq_slots_m1:u32, row_cap:u32`
-* **`vk_gdn_conv_silu` · `vk_gdn_conv_silu.cubin` · grid `[tokens,32,1]` · 256 threads**
-  `conv:f32[tokens,8192], active:f32[tokens,1], out qkv:bf16[tokens,8192], tokens:u32`
-* **`vk_gdn_qk_norm` · `vk_gdn_qk_norm.cubin` · grid `[32,tokens,1]` · 128 threads**
-  `qkv:bf16[tokens,64,128], out qk:f32[tokens,32,128], tokens:u32`
+* **`vk_fused_gdn_silu_qk_norm_prefill` · `vk_fused_gdn_silu_qk_norm_prefill.cubin` · grid `[8,tokens,2]` · 128 threads**
+  `conv:f32[tokens,64,128], active:f32[tokens,1,1], out qkv:bf16[tokens,8192], out qk:f32[tokens,32,128], tokens:u32`
 * **`vk_gdn_gates` · `vk_gdn_gates.cubin` · grid `[tokens,1,1]` · 32 threads**
   `projected:bf16[tokens,12352], a_log:bf16[32], dt_bias:bf16[32], out decay:f32[tokens,32], out beta:f32[tokens,32], tokens:u32`
 * **`vk_gdn_matrix_load` · `vk_gdn_matrix_load.cubin` · grid `[chunks,1,1]` · 512 threads**
   `state:f32[7880 * seq_slots_m1 + 256,2048], sources:u32[chunks], out matrix:f32[chunks,2048], chunks:u32, seq_slots_m1:u32`
 * **`vk_gdn_recurrent_decode_direct` · `vk_gdn_recurrent_decode_direct.cubin` · grid `[32,tokens,4]` · 32 threads**
   `qk:f32[tokens,32,128], qkv:bf16[tokens,64,128], decay:f32[tokens,32], beta:f32[tokens,32], destinations:u32[tokens,32], positions:u32[tokens], io matrix:f32[985 * seq_slots_m1 + 32,128,128], out o:f32[tokens,32,128], tokens:u32, seq_slots_m1:u32`
-* **`vk_gdn_log_gates` · `vk_gdn_log_gates.cubin` · grid `[tokens,8,1]` · 128 threads**
+* **`vk_gdn_log_gates` · `vk_gdn_log_gates.cubin` · grid `[tokens,1,1]` · 256 threads**
   `projected:bf16[tokens,12352], a_log:bf16[32], dt_bias:bf16[32], out g:f32[tokens,32], out beta:f32[tokens,32], out raw:bf16[tokens,8192], tokens:u32`
 * **`vk_gdn_wy_matrix_load` · `vk_gdn_wy_matrix_load.cubin` · grid `[heads,8,1]` · 512 threads**
   `state:f32[7880 * seq_slots_m1 + 256,2048], sources:u32[8*heads], out matrix:f32[heads,128,128], out matrix_bf16:bf16[heads,128,128], heads:u32, seq_slots_m1:u32`

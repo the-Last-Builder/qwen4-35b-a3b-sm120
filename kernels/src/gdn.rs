@@ -14,8 +14,9 @@ pub fn kernels() -> Vec<Kernel> {
         conv_history::commit("gdn_conv_commit", 3),
         matrix_load(),
         matrix_commit(),
-        qk_norm(false),
-        qk_norm(true),
+        qk_norm(QkNorm::Standalone),
+        qk_norm(QkNorm::Decode),
+        qk_norm(QkNorm::Prefill),
         recurrent(Recurrence::Decode),
         recurrent(Recurrence::Prefill),
         recurrent(Recurrence::Direct),
@@ -221,14 +222,15 @@ pub(super) fn gates(log_decay: bool) -> Kernel {
     if let Some(raw) = raw {
         // Prefill's indexed taps require contiguous QKV and history. Copy
         // just that prefix while computing log gates in the first warp.
-        let tile = k.ctaid_y();
-        let vector = k.mad_lo_u32_imm(tile, 128, h);
-        let src = k.global_addr_2d(projected, t, 24704, vector, 16);
-        let dst = k.global_addr_2d(raw, t, 16384, vector, 16);
-        let data = k.ld_global_v4_b32(src, 0);
-        k.st_global_v4_b32(dst, 0, data);
+        let src = k.global_addr_2d(projected, t, 24704, h, 16);
+        let dst = k.global_addr_2d(raw, t, 16384, h, 16);
+        let offsets = [0, 4096, 8192, 12288];
+        let tiles = offsets.map(|offset| k.ld_global_v4_b32(src, offset));
+        for (offset, tile) in offsets.into_iter().zip(tiles) {
+            k.st_global_v4_b32(dst, offset, tile);
+        }
         let limit = k.const_u32(32);
-        let skip = k.setp_ge_u32(vector, limit);
+        let skip = k.setp_ge_u32(h, limit);
         k.return_if(skip);
     }
     let i = k.mad_lo_u32_imm(t, 32, h);
@@ -290,7 +292,7 @@ pub(super) fn gates(log_decay: bool) -> Kernel {
     s.math.push(pw("beta", "sigmoid", &["b"]));
     if log_decay {
         s.math.push(slice("raw", "projected", 1, 0, 8192));
-        s.finish(k, "stage", ["tokens", "8", "1"], 128)
+        s.finish(k, "stage", ["tokens", "1", "1"], 256)
     } else {
         s.finish(k, "stage", ["tokens", "1", "1"], 32)
     }
@@ -559,11 +561,18 @@ fn conv_prefill() -> Kernel {
     s.finish(k, "prefill", ["tokens", "32", "1"], 256)
 }
 
-fn qk_norm(fused: bool) -> Kernel {
-    let (mut s, mut k) = OpSpec::new(if fused {
-        "fused_gdn_silu_qk_norm"
-    } else {
-        "gdn_qk_norm"
+enum QkNorm {
+    Standalone,
+    Decode,
+    Prefill,
+}
+
+fn qk_norm(mode: QkNorm) -> Kernel {
+    let fused = !matches!(mode, QkNorm::Standalone);
+    let (mut s, mut k) = OpSpec::new(match mode {
+        QkNorm::Standalone => "gdn_qk_norm",
+        QkNorm::Decode => "fused_gdn_silu_qk_norm",
+        QkNorm::Prefill => "fused_gdn_silu_qk_norm_prefill",
     });
     let shape = ["tokens", "64", "128"];
     let input = fused.then(|| {
@@ -591,6 +600,12 @@ fn qk_norm(fused: bool) -> Kernel {
         s.bf16(&mut k, "qkv", &shape, "in")
     };
     let out = s.buffer(&mut k, "qk", "f32", &["tokens", "32", "128"], "out", None);
+    qk_norm_math(&mut s, &mode);
+    if let (QkNorm::Prefill, Some((conv, active))) = (mode, input) {
+        s.dim(&mut k, "tokens", 1, MAX_BATCH_TOKENS);
+        qk_norm_prefill(&mut k, conv, active, qkv, out);
+        return s.finish(k, "prefill", ["8", "tokens", "2"], 128);
+    }
     s.tokens(&mut k);
     let h = k.ctaid_x();
     let t = k.ctaid_y();
@@ -611,6 +626,28 @@ fn qk_norm(fused: bool) -> Kernel {
         let dst = k.add_u64_imm(src, 8192);
         k.st_global_f32_as_bf16(src, x);
         k.st_global_f32_as_bf16(dst, v);
+        round_bf16(&mut k, x)
+    } else {
+        k.ld_global_bf16_as_f32(src)
+    };
+    let sq = k.mul_f32(x, x);
+    let total = block_sum(&mut k, sq, 128);
+    let var = k.add_f32_imm(total, EPSILON);
+    let inv = k.rsqrt_approx_f32(var);
+    let norm = k.mul_f32(x, inv);
+    let dst = k.global_addr_2d(out, t, 16384, off, 4);
+    k.st_global_f32(dst, norm);
+    s.finish(
+        k,
+        if fused { "fused" } else { "stage" },
+        ["32", "tokens", "1"],
+        128,
+    )
+}
+
+fn qk_norm_math(s: &mut OpSpec, mode: &QkNorm) {
+    let fused = !matches!(mode, QkNorm::Standalone);
+    if fused {
         // Keep the two exact FP32 coefficients from exp_neg_parts visible
         // through the BF16 boundary and the sum-of-squares reduction.
         s.math.extend([
@@ -624,21 +661,30 @@ fn qk_norm(fused: bool) -> Kernel {
             pw("masked", "mul", &["activated", "active"]),
             pw("rounded", "cast_bf16", &["masked"]),
         ]);
-        round_bf16(&mut k, x)
-    } else {
-        k.ld_global_bf16_as_f32(src)
-    };
-    let sq = k.mul_f32(x, x);
-    let total = block_sum(&mut k, sq, 128);
-    let var = k.add_f32_imm(total, EPSILON);
-    let inv = k.rsqrt_approx_f32(var);
-    let norm = k.mul_f32(x, inv);
-    let dst = k.global_addr_2d(out, t, 16384, off, 4);
-    k.st_global_f32(dst, norm);
+    }
     s.math.extend([
         slice("x", if fused { "rounded" } else { "qkv" }, 1, 0, 32),
         pw("sq", "mul", &["x", "x"]),
-        json!({"op":"reduce","kind":"sum","out":"sum","input":"sq","axis":2,"keepdims":true}),
+    ]);
+    let terms = if matches!(mode, QkNorm::Prefill) {
+        // Mirror the four contiguous components reduced by each lane.
+        s.math.extend([
+            reshape("vectors", "sq", &["tokens", "32", "32", "4"]),
+            slice("sq0", "vectors", 3, 0, 1),
+            slice("sq1", "vectors", 3, 1, 2),
+            slice("sq2", "vectors", 3, 2, 3),
+            slice("sq3", "vectors", 3, 3, 4),
+            pw("left", "add", &["sq0", "sq1"]),
+            pw("right", "add", &["sq2", "sq3"]),
+            pw("partial", "add", &["left", "right"]),
+            reshape("lanes", "partial", &["tokens", "32", "32"]),
+        ]);
+        "lanes"
+    } else {
+        "sq"
+    };
+    s.math.extend([
+        json!({"op":"reduce","kind":"sum","out":"sum","input":terms,"axis":2,"keepdims":true}),
         constant("var", "add", "sum", f64::from(EPSILON)),
         pw("inv", "rsqrt", &["var"]),
         pw("qk", "mul", &["x", "inv"]),
@@ -646,12 +692,42 @@ fn qk_norm(fused: bool) -> Kernel {
     if fused {
         s.math.push(reshape("qkv", "rounded", &["tokens", "8192"]));
     }
-    s.finish(
-        k,
-        if fused { "fused" } else { "stage" },
-        ["32", "tokens", "1"],
-        128,
-    )
+}
+
+fn qk_norm_prefill(k: &mut KernelBuilder, conv: Reg64, active: Reg64, qkv: Reg64, out: Reg64) {
+    // A warp covers all 128 channels of one head. Only Q/K tiles reduce.
+    let tile = k.ctaid_x();
+    let t = k.ctaid_y();
+    let tid = reduction_thread(k);
+    let vector = k.mad_lo_u32_imm(tile, 128, tid);
+    let half = k.ctaid_z();
+    let column = k.mad_lo_u32_imm(half, 1024, vector);
+    let src = k.global_addr_2d(conv, t, 32768, column, 16);
+    let dst = k.global_addr_2d(qkv, t, 16384, column, 8);
+    let mask = load_f32(k, active, t);
+    let values = k.ld_global_v4_f32(src, 0).map(|x| {
+        let y = silu(k, x);
+        k.mul_f32(mask, y)
+    });
+    let pairs = [0, 2].map(|i| k.cvt_rn_bf16x2_f32(values[i + 1], values[i]));
+    k.st_global_b32(dst, pairs[0]);
+    let upper = k.add_u64_imm(dst, 4);
+    k.st_global_b32(upper, pairs[1]);
+    let is_value = k.setp_ne_u32_imm(half, 0);
+    k.return_if(is_value);
+    let (x0, x1) = k.unpack_bf16x2_to_f32(pairs[0]);
+    let (x2, x3) = k.unpack_bf16x2_to_f32(pairs[1]);
+    let x = [x0, x1, x2, x3];
+    let sq = x.map(|v| k.mul_f32(v, v));
+    let lo = k.add_f32(sq[0], sq[1]);
+    let hi = k.add_f32(sq[2], sq[3]);
+    let partial = k.add_f32(lo, hi);
+    let total = k.warp_reduce_sum_f32(partial);
+    let var = k.add_f32_imm(total, EPSILON);
+    let inv = k.rsqrt_approx_f32(var);
+    let normalized = x.map(|v| k.mul_f32(v, inv));
+    let dst = k.global_addr_2d(out, t, 16384, vector, 16);
+    k.st_global_v4_f32(dst, 0, normalized);
 }
 
 enum Recurrence {
@@ -1115,4 +1191,88 @@ fn matrix_commit() -> Kernel {
     k.st_global_v4_f32(dst, 0, row);
     s.math = vec![scatter("state", "destinations", "matrix", true)];
     s.finish(k, "strided", ["chunks", "1", "1"], 512)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefill_silu_normalizes_rounded_qk_in_one_warp_and_keeps_v() {
+        let prefill = qk_norm(QkNorm::Prefill);
+        let decode = qk_norm(QkNorm::Decode);
+        assert_eq!(prefill.spec.params, decode.spec.params);
+        assert_eq!(prefill.spec.dims["tokens"], json!({"min":1,"max":8192}));
+        assert_eq!(prefill.launch.grid, ["8", "tokens", "2"]);
+        assert_eq!(prefill.launch.block, [128, 1, 1]);
+        assert!(prefill.spec.math.contains(&slice("x", "rounded", 1, 0, 32)));
+        assert!(
+            prefill
+                .spec
+                .math
+                .contains(&reshape("qkv", "rounded", &["tokens", "8192"]))
+        );
+        let (activate, normalize) = prefill.ptx.split_once("bra L_DONE").unwrap();
+        assert_eq!(activate.matches("ld.global.v4.f32").count(), 1);
+        assert_eq!(activate.matches("fma.rm.f32").count(), 4);
+        assert_eq!(activate.matches("cvt.rn.bf16x2.f32").count(), 2);
+        assert_eq!(activate.matches("st.global.b32").count(), 2);
+        assert!(!normalize.contains("ld.global"));
+        assert_eq!(normalize.matches("shfl.sync.bfly.b32").count(), 5);
+        assert_eq!(normalize.matches("st.global.v4.f32").count(), 1);
+        assert!(!prefill.ptx.contains("bar.sync"));
+    }
+
+    #[test]
+    fn log_gates_copies_one_raw_row_before_the_first_warp_computes_gates() {
+        let gates = gates(true);
+        assert_eq!(gates.launch.grid, ["tokens", "1", "1"]);
+        assert_eq!(gates.launch.block, [256, 1, 1]);
+        let (copy, gate) = gates.ptx.split_once("bra L_DONE").unwrap();
+        assert_eq!(copy.matches("ld.global.v4.b32").count(), 4);
+        assert_eq!(copy.matches("st.global.v4.b32").count(), 4);
+        assert_eq!(gate.matches("lg2.approx.ftz.f32").count(), 1);
+        assert_eq!(gate.matches("st.global.f32").count(), 2);
+    }
+
+    #[test]
+    fn prefill_qk_reduction_tracks_the_scalar_tree_after_bf16_rounding() {
+        fn warp_sum(mut lanes: [f32; 32]) -> f32 {
+            for stride in [16, 8, 4, 2, 1] {
+                for i in 0..stride {
+                    lanes[i] += lanes[i + stride];
+                }
+            }
+            lanes[0]
+        }
+        let mut seed = 0x1367_4fa2u32;
+        let mut worst = 0.0f32;
+        for head in 0..4096 {
+            let values: [f32; 128] = std::array::from_fn(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let x = (seed as i32 as f32) * (1. / 134217728.);
+                let y = if head % 31 == 0 {
+                    0.
+                } else {
+                    x / (1. + (-x).exp())
+                };
+                let bits = y.to_bits();
+                f32::from_bits((bits + 0x7fff + ((bits >> 16) & 1)) & 0xffff_0000)
+            });
+            let sq = values.map(|x| x * x);
+            let [a, b, c, d] = [0, 32, 64, 96].map(|i| warp_sum(sq[i..i + 32].try_into().unwrap()));
+            let scalar = ((a + b) + (c + d) + EPSILON).sqrt().recip();
+            let sum = warp_sum(std::array::from_fn(|lane| {
+                let i = lane * 4;
+                (sq[i] + sq[i + 1]) + (sq[i + 2] + sq[i + 3])
+            }));
+            let vector = (sum + EPSILON).sqrt().recip();
+            for x in values {
+                let error = (x * scalar - x * vector).abs();
+                assert!(error <= 2e-7, "head {head}: {error}");
+                worst = worst.max(error);
+            }
+        }
+        eprintln!("maximum Q/K reduction difference: {worst:e}");
+    }
 }
