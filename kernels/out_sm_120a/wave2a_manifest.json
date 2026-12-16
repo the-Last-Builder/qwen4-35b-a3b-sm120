@@ -403,9 +403,9 @@
       "variant": "paged",
       "symbol": "vk_qsa_attention",
       "cubin": "vk_qsa_attention.cubin",
-      "cubin_sha256": "8005ae4e0b12c2387eaa9c9f2be7dc787e517beee62d8b669d829c72cc45363e",
+      "cubin_sha256": "d7c7d7fc190872a834a8649f0e42e028e8e7589d22250f1a9abd3ed42c5a3d38",
       "vkcert": "vk_qsa_attention.cubin.vkcert.json",
-      "vkcert_sha256": "753ea0a5b6052ffc19c3406ecca1e0166a4cef5371e61a2a7b80fe000dba03ea",
+      "vkcert_sha256": "62c2ea318d9dc114fc2b4446f178d0aa2a3c5383d75f9b81fd6181d0f7314c07",
       "candidate": "vk_qsa_attention.candidate.json",
       "params": [
         "q",

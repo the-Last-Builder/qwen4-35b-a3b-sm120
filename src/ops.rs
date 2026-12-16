@@ -80,9 +80,6 @@ fn kernel(
         if expr == "cdiv(max_groups, 8)" {
             return Ok(DimExpr::param(ParamIdx(8)).ceil_div(8));
         }
-        if expr == "cdiv(tokens, 64)" {
-            return Ok(DimExpr::param(ParamIdx(4)).ceil_div(64));
-        }
         let (scale, dim) = expr.split_once('*').unwrap_or(("1", expr));
         let invalid = || {
             Diagnostic::verify(
@@ -271,13 +268,13 @@ macro_rules! declare_ops {
 
 declare_ops! {
     embed ["4*tokens", "1", "1"; 256] (ids: Read(U32), weight: Read(BF16), h: Write(BF16), tokens: Dim);
-    fused_hc_add_norm_prefill ["tokens", "1", "1"; 256] (h: Update(BF16), y: Read(BF16), beta: Read(F32), weight: Read(BF16), norm: Write(BF16), tokens: Dim);
+    fused_hc_add_norm_prefill ["4", "tokens", "1"; 256] (h: Update(BF16), y: Read(BF16), beta: Read(F32), weight: Read(BF16), norm: Write(BF16), tokens: Dim);
     hc_norm_v4 ["4*tokens", "1", "1"; 256] (x: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
     fused_hc_add_norm ["4*tokens", "1", "1"; 256] (h: Update(BF16), y: Read(BF16), inject: Read(BF16), weight: Read(BF16), norm: Write(BF16), tokens: Dim);
     hc_silu ["tokens", "1", "1"; 256] (x: Update(BF16), tokens: Dim);
     hc_silu_inject ["tokens", "1", "1"; 256] (projected: Read(BF16), low: Write(BF16), inject: Write(BF16), tokens: Dim);
     hc_mix ["tokens", "16", "1"; 128] (norm: Read(BF16), up: Read(BF16), x: Write(BF16), tokens: Dim);
-    fused_hc_up_mix_prefill ["32", "cdiv(tokens, 64)", "1"; 256] (low_rank: Read(BF16), w_up: Read(BF16), norm: Read(BF16), x: Write(BF16), tokens: Dim);
+    hc_mix_prefill ["tokens", "1", "1"; 256] (norm: Read(BF16), up: Read(BF16), x: Write(BF16), tokens: Dim);
     // Reuse prefill-only slots to keep captured decode operation IDs stable.
     hc_silu_inject_prefill ["tokens", "1", "1"; 256] (projected: Read(BF16), low: Write(BF16), beta: Write(F32), tokens: Dim);
 

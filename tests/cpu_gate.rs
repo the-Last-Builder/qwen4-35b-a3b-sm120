@@ -161,8 +161,8 @@ fn graph_roles_profiles_and_layer_counts() {
         let prefill = matches!(program.name.as_str(), "prefill" | "prefill_grouped");
         let grouped = matches!(program.name.as_str(), "decode_grouped" | "prefill_grouped");
         let calls = match program.name.as_str() {
-            "prefill" => 1624,
-            "prefill_grouped" => 2024,
+            "prefill" => 1705,
+            "prefill_grouped" => 2105,
             "decode" => 1221,
             "decode_grouped" => 1661,
             name => panic!("unexpected program {name}"),
@@ -297,11 +297,7 @@ fn graph_roles_profiles_and_layer_counts() {
         );
         assert_eq!(count("hc_silu"), 1);
         assert_eq!(count("hc_mix"), if prefill { 0 } else { 81 });
-        assert_eq!(count("gemm_bf16_k256"), if prefill { 0 } else { 81 });
-        assert_eq!(
-            count("fused_hc_up_mix_prefill"),
-            if prefill { 81 } else { 0 }
-        );
+        assert_eq!(count("hc_mix_prefill"), if prefill { 81 } else { 0 });
         assert_eq!(count("gather_tail_masked"), if prefill { 1 } else { 0 });
         assert!(program.calls.iter().all(|call| call.lane == 0));
     }
@@ -317,44 +313,14 @@ fn prefill_residuals_reach_the_next_norm_before_injection_reuse() {
     };
     let weight = |path: &str| buffer(&format!("model.language_model.{path}.weight"));
     let tokens = DimExpr::var(graph.var_id("tokens").unwrap());
-    let up = graph.buf_id("mix_up").unwrap();
-    assert_eq!(
-        view.buffers[up.index()].shape,
-        [DimExpr::var(graph.var_id("seqs").unwrap()), 8192.into()]
-    );
     for program in &view.programs {
         if !matches!(program.name.as_str(), "prefill" | "prefill_grouped") {
             continue;
         }
         let mut pending = false;
         let mut fused = 0;
-        let mut mixers = 0;
         for (i, call) in program.calls.iter().enumerate() {
-            assert!(
-                !call
-                    .args
-                    .iter()
-                    .any(|arg| matches!(arg, CallArg::Buffer { buf, .. } if *buf == up))
-            );
             match view.ops[call.op.index()].name.as_str() {
-                "fused_hc_up_mix_prefill" => {
-                    let site = match mixers {
-                        80 => "hyper_connection_mixer".to_owned(),
-                        n if n % 2 == 0 => format!("layers.{}.attn_hyper_connection", n / 2),
-                        n => format!("layers.{}.mlp_hyper_connection", n / 2),
-                    };
-                    assert_eq!(
-                        call.args,
-                        [
-                            buffer("low_rank"),
-                            weight(&format!("{site}.input_mix_weight_up")),
-                            buffer("normalized"),
-                            buffer("mixed"),
-                            CallArg::Dim(tokens.clone())
-                        ]
-                    );
-                    mixers += 1;
-                }
                 "hc_silu_inject_prefill" => {
                     assert!(!pending, "injection overwritten at call {i}");
                     assert_eq!(call.args[2], buffer("hc_beta"));
@@ -415,7 +381,6 @@ fn prefill_residuals_reach_the_next_norm_before_injection_reuse() {
         }
         assert!(!pending);
         assert_eq!(fused, 80);
-        assert_eq!(mixers, 81);
     }
 }
 
@@ -424,7 +389,7 @@ fn audit_verikernel_certificates() {
     let dir = root().join(ARTIFACTS);
     let strict = dir.join("manifest.json").try_exists().unwrap()
         || std::env::var_os("MAKOS_REQUIRE_VK_CERTS").is_some_and(|v| v == "1");
-    // Strict load verifies both file hashes, native solver issuance, proof inputs,
+    // Strict load verifies both file hashes, native dual-solver issuance, proof inputs,
     // target and symbol for every record. Cross-check every graph launch independently.
     let manifest = if strict {
         KernelManifest::load(&dir)
@@ -659,8 +624,8 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
     let graph = verified.graph();
     let view = inspect(graph);
     for (name, calls) in [
-        ("prefill", 1624),
-        ("prefill_grouped", 2024),
+        ("prefill", 1705),
+        ("prefill_grouped", 2105),
         ("decode", 1221),
         ("decode_grouped", 1661),
     ] {
@@ -1147,13 +1112,6 @@ fn gemm_selects_static_output_width_and_tiles_packed_rows() {
                 panic!("expected a fixed weight matrix")
             };
             assert_eq!(call.args[3], CallArg::Dim((*n).into()));
-            if *k == 256 {
-                assert!(matches!(program.name.as_str(), "decode" | "decode_grouped"));
-                assert_eq!(
-                    call.args[4],
-                    CallArg::Dim(DimExpr::var(graph.var_id("seqs").unwrap()))
-                );
-            }
             if matches!(*n, 260 | 1280 | 9856 | 12352) {
                 let input = if *n == 260 { "normalized" } else { "mixed" };
                 assert_eq!(
@@ -1187,9 +1145,7 @@ fn gemm_selects_static_output_width_and_tiles_packed_rows() {
             ])
         );
         assert_eq!((streaming, weight_bytes), (83, 3_190_292_480));
-        let fused = graph.op_id("fused_hc_up_mix_prefill").unwrap();
-        let mixers = program.calls.iter().filter(|call| call.op == fused).count();
-        assert_eq!(projections + mixers, 365, "{}", program.name);
+        assert_eq!(projections, 365, "{}", program.name);
     }
 }
 

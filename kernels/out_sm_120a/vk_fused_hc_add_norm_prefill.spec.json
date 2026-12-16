@@ -14,7 +14,8 @@
       "name": "h",
       "shape": [
         "tokens",
-        "8192"
+        "4",
+        "2048"
       ],
       "value_range": {
         "max": 65536.0,
@@ -70,7 +71,8 @@
       "name": "norm",
       "shape": [
         "tokens",
-        "8192"
+        "4",
+        "2048"
       ]
     },
     {
@@ -87,16 +89,6 @@
     "require_finite": true
   },
   "math": [
-    {
-      "input": "h",
-      "op": "reshape",
-      "out": "prior",
-      "shape": [
-        "tokens",
-        "4",
-        "2048"
-      ]
-    },
     {
       "input": "beta",
       "op": "reshape",
@@ -129,7 +121,7 @@
     {
       "func": "add",
       "inputs": [
-        "prior",
+        "h",
         "update"
       ],
       "op": "pointwise",
@@ -149,7 +141,8 @@
       "out": "h",
       "shape": [
         "tokens",
-        "8192"
+        "4",
+        "2048"
       ]
     },
     {
@@ -559,16 +552,7 @@
         "prod"
       ],
       "op": "pointwise",
-      "out": "rounded_norm"
-    },
-    {
-      "input": "rounded_norm",
-      "op": "reshape",
-      "out": "norm",
-      "shape": [
-        "tokens",
-        "8192"
-      ]
+      "out": "norm"
     }
   ]
 }

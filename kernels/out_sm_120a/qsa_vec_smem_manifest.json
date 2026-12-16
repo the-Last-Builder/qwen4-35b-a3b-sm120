@@ -6,9 +6,9 @@
       "variant": "paged",
       "symbol": "vk_qsa_attention",
       "cubin": "vk_qsa_attention.cubin",
-      "cubin_sha256": "8005ae4e0b12c2387eaa9c9f2be7dc787e517beee62d8b669d829c72cc45363e",
+      "cubin_sha256": "d7c7d7fc190872a834a8649f0e42e028e8e7589d22250f1a9abd3ed42c5a3d38",
       "vkcert": "vk_qsa_attention.cubin.vkcert.json",
-      "vkcert_sha256": "753ea0a5b6052ffc19c3406ecca1e0166a4cef5371e61a2a7b80fe000dba03ea",
+      "vkcert_sha256": "62c2ea318d9dc114fc2b4446f178d0aa2a3c5383d75f9b81fd6181d0f7314c07",
       "candidate": "vk_qsa_attention.candidate.json",
       "params": [
         "q",
@@ -69,9 +69,9 @@
       "variant": "paged",
       "symbol": "vk_qsa_attention_split",
       "cubin": "vk_qsa_attention_split.cubin",
-      "cubin_sha256": "ff3047b7f9bed08554a792ae373bfb1a34556b79c5e7e1a165b644871936cbd3",
+      "cubin_sha256": "3b67f5cf7ee2b8d1831905493fb479e0c8a145072cafb4aeadc4f3496d9575b4",
       "vkcert": "vk_qsa_attention_split.cubin.vkcert.json",
-      "vkcert_sha256": "d425521fccc04756cdf7aae7b3dd9ea41c5995409412d25f08a233ad9e498991",
+      "vkcert_sha256": "16bfdf1827faf5c527b07dbefb39d19deb85ec3e7baa3d8980061e10dc72becc",
       "candidate": "vk_qsa_attention_split.candidate.json",
       "params": [
         "q",

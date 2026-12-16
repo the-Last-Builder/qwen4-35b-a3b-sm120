@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_fused_hc_add_norm_prefill",
-      "sha256": "c838c2427013142a5804041d38a87e36481faf3548c7fd50451ade7ee185224e",
+      "sha256": "1e45ae41b385d4b9912a022c4de19a3a5394661453bb9f18d5669fa770c0a2d8",
       "source": "vk_fused_hc_add_norm_prefill.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -23,10 +23,10 @@
           "entry": "vk_fused_hc_add_norm_prefill",
           "grid": [
             {
-              "Param": 5
+              "Const": 4
             },
             {
-              "Const": 1
+              "Param": 5
             },
             {
               "Const": 1
