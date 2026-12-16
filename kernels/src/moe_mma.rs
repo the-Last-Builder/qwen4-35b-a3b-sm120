@@ -13,6 +13,7 @@ pub fn kernels() -> Vec<Kernel> {
 
 const M: u32 = 32;
 const N: u32 = 128;
+const PANEL_N: u32 = N / 2;
 const THREADS: u32 = 128;
 const LAYOUT: SwizzleLayout = SwizzleLayout::Xor64B;
 // A partial last tile costs fewer than M rows per nonempty expert.
@@ -21,8 +22,8 @@ pub const MAX_ROWS: u32 = MAX_TILES * M;
 
 fn projection(name: &str, rows: u32, width: u32) -> Kernel {
     let (mut s, mut k) = OpSpec::new(name);
-    // Four 128-thread blocks fit the register file at this cap.
-    k.maxnreg(128);
+    // Six 128-thread blocks fit the register file at this cap.
+    k.maxnreg(80);
     let blocks = width / 128;
     let groups = rows / 128;
     let b = blocks.to_string();
@@ -102,24 +103,10 @@ fn projection(name: &str, rows: u32, width: u32) -> Kernel {
         reshape("flat", "valid", &["tiles*32", &r]),
         pw("y", "cast_bf16", &["flat"]),
     ]);
-    let stages = [0, 1].map(|stage| {
-        (
-            k.declare_shared(
-                format!("a{stage}"),
-                LAYOUT.align(),
-                "b8",
-                1,
-                M * LAYOUT.row_bytes(),
-            ),
-            k.declare_shared(
-                format!("b{stage}"),
-                LAYOUT.align(),
-                "b8",
-                1,
-                N * LAYOUT.row_bytes(),
-            ),
-        )
-    });
+    // A0, A1, B0, B1 share one base. Each A half persists through both N panels;
+    // only the B halves need refilling for columns 64..128.
+    let stride = LAYOUT.row_bytes();
+    let stage = k.declare_shared("stage", LAYOUT.align(), "b8", 1, (2 * M + N) * stride);
     let tid = k.tid_x();
     let lane = k.laneid();
     let warp = k.shr_u32_imm(tid, 5);
@@ -129,120 +116,119 @@ fn projection(name: &str, rows: u32, width: u32) -> Kernel {
     let m0 = k.mul_lo_u32_imm(tile_m, M);
     let n0 = k.mul_lo_u32_imm(tile_n, N);
     let w0 = k.mad_lo_u32_imm(expert, rows, n0);
-    let ws = k.global_addr_2d(ws, expert, groups * blocks * 4, tile_n, blocks * 4);
-    // Each warp fetches eight complete 64-byte rows per copy instruction.
+    let scale_row = k.mad_lo_u32_imm(expert, groups, tile_n);
     let lo8 = k.and_b32_imm(lane, 7);
-    let copy_row = k.mad_lo_u32_imm(warp, 8, lo8);
     let lane_hi = k.shr_u32_imm(lane, 3);
+    let copy_row = k.mad_lo_u32_imm(warp, 8, lo8);
     let copy_col = k.shl_b32_imm(lane_hi, 4);
 
-    // Four warps each own 32 rows by 32 columns. The B load places
-    // consecutive K halves together for each of two adjacent 8-column MMAs.
+    // Four warps each own 16 rows by 32 columns in each 64-column panel.
+    let wm = k.shr_u32_imm(warp, 1);
+    let wn = k.and_b32_imm(warp, 1);
     let lo16 = k.and_b32_imm(lane, 15);
     let bit4 = k.shr_u32_imm(lane, 4);
     let bit3 = k.and_b32_imm(lane_hi, 1);
     let pair = k.mad_lo_u32_imm(bit4, 8, lo8);
-    let b_row = k.mad_lo_u32_imm(warp, 32, pair);
+    let a_row = k.mad_lo_u32_imm(wm, 16, lo16);
+    let b_row = k.mad_lo_u32_imm(wn, 32, pair);
     let a_col = k.shl_b32_imm(bit4, 4);
     let b_col = k.shl_b32_imm(bit3, 4);
 
     let gid = k.shr_u32_imm(lane, 2);
-    let group_lane = k.and_b32_imm(lane, 3);
-    let pair_col = k.shl_b32_imm(group_lane, 1);
-    let nr = k.mad_lo_u32_imm(warp, 32, pair_col);
-    let m = k.add_u32(m0, gid);
-    let n = k.add_u32(n0, nr);
-    let out_rows = [0, 8, 16, 24].map(|i| k.add_u32_imm(m, i));
-    let total: [_; 8] = std::array::from_fn(|_| MmaAcc::zero(&mut k).regs());
+    let mr = k.mad_lo_u32_imm(wm, 16, gid);
+    let m = k.add_u32(m0, mr);
+    let out_rows = [m, k.add_u32_imm(m, 8)];
+    let total: [[_; 4]; 2] =
+        std::array::from_fn(|_| std::array::from_fn(|_| MmaAcc::zero(&mut k).regs()));
     let start = k.const_u32(0);
     let end = k.const_u32(blocks);
     // CTA-uniform: no thread may bypass a barrier in a live tile.
     let valid = k.setp_lt_u32_imm(expert, 256);
     k.if_then(valid, |k| {
-        // Hoist both sides of the shared-memory swizzle out of the K loop.
-        // A weight bank spans at most 2^28 bytes (256*512*2048); activation
-        // buffers are smaller. Only the final pointer addition needs 64 bits.
-        let copies = stages.each_ref().map(|(a, b)| {
-            [
-                (a, x, m0, 0),
-                (b, w, w0, 0),
-                (b, w, w0, 32),
-                (b, w, w0, 64),
-                (b, w, w0, 96),
-            ]
-            .map(|(smem, src, base, off)| {
-                let row = k.add_u32_imm(copy_row, off);
-                let index = k.add_u32(base, row);
-                let offset = k.mad_lo_u32_imm(index, width, copy_col);
-                let dst = address(k, smem, row, copy_col);
-                (src, offset, dst)
-            })
+        // Include the K32 offset in the XOR. Whole-panel row offsets are multiples
+        // of the swizzle period, so they fold into LDSM/LDGSTS immediates after it.
+        let fragments = [0, 32].map(|offset| {
+            let ac = k.add_u32_imm(a_col, offset);
+            let bc = k.add_u32_imm(b_col, offset);
+            (address(k, &stage, a_row, ac), address(k, &stage, b_row, bc))
         });
-        let fragments = stages.each_ref().map(|(a, b)| {
-            [0, 32].map(|offset| {
-                let ac = k.add_u32_imm(a_col, offset);
-                let bc = k.add_u32_imm(b_col, offset);
-                let lhs = [0, 16].map(|i| {
-                    let row = k.add_u32_imm(lo16, i);
-                    address(k, a, row, ac)
-                });
-                let rhs = [0, 16].map(|i| {
-                    let row = k.add_u32_imm(b_row, i);
-                    address(k, b, row, bc)
-                });
-                (lhs, rhs)
-            })
-        });
-        k.while_lt_u32_step(start, end, 1, |k, block| {
-            // Commit the two K=64 halves separately so the first half can
-            // feed QMMA while the second is still in flight.
-            for (i, copies) in copies.iter().enumerate() {
-                let off = k.const_u32(i as u32 * LAYOUT.row_bytes());
-                let col = k.mad_lo_u32_imm(block, 128, off);
-                for &(src, offset, dst) in copies {
-                    let index = k.add_u32(offset, col);
-                    let p = k.global_addr_1d(src, index, 1);
-                    let bytes = k.const_u32(16);
-                    k.cp_async_16b_zfill(dst, p, bytes);
-                }
-                k.cp_async_commit_group();
+        let copy_dst = address(k, &stage, copy_row, copy_col);
+        // Even the largest weight bank (256 * 2048 * 512 bytes) fits in u32.
+        let xrow = k.add_u32(m0, copy_row);
+        let wrow = k.add_u32(w0, copy_row);
+        let xbase = k.mad_lo_u32_imm(xrow, width, copy_col);
+        let wbase = k.mad_lo_u32_imm(wrow, width, copy_col);
+        let fill = |k: &mut KernelBuilder, block: Reg32, step: u32| {
+            let half = step % 2;
+            let panel = step / 2;
+            let copy = |k: &mut KernelBuilder, src, base, src_row: u32, dst_row: u32| {
+                let index = k.mad_lo_u32_imm(block, 128, base);
+                let index = k.add_u32_imm(index, half * stride + src_row * width);
+                let p = k.global_addr_1d(src, index, 1);
+                let dst = k.add_u32_imm(copy_dst, dst_row * stride);
+                let bytes = k.const_u32(16);
+                k.cp_async_16b_zfill(dst, p, bytes);
+            };
+            if panel == 0 {
+                copy(k, x, xbase, 0, half * M);
             }
-            let weight = load_f32(k, ws, block);
+            for i in [0, 32] {
+                copy(k, w, wbase, panel * PANEL_N + i, 2 * M + half * PANEL_N + i);
+            }
+            k.cp_async_commit_group();
+        };
+        k.while_lt_u32_step(start, end, 1, |k, block| {
+            fill(k, block, 0);
+            let index = k.mad_lo_u32_imm(scale_row, blocks, block);
+            let weight = load_f32(k, ws, index);
             let scale = out_rows.map(|row| {
                 let at = k.mad_lo_u32_imm(row, blocks, block);
                 let activation = load_f32(k, xs, at);
                 k.mul_f32(activation, weight)
             });
-            let mut acc: [_; 8] = std::array::from_fn(|_| MmaAcc::zero(k));
-            for (i, fragments) in fragments.iter().enumerate() {
-                k.cp_async_wait_group(1 - i as u32);
-                k.bar_sync();
-                for &(lhs, rhs) in fragments {
-                    let af = lhs.map(|aa| k.ldmatrix_x4_b16(aa));
-                    for (n, ba) in rhs.into_iter().enumerate() {
-                        let bf = k.ldmatrix_x4_b16(ba);
-                        for (m, af) in af.into_iter().enumerate() {
-                            acc[4 * m + 2 * n].mma_fp8(k, af, [bf[0], bf[1]], false, false);
-                            acc[4 * m + 2 * n + 1].mma_fp8(k, af, [bf[2], bf[3]], false, false);
+            // Keep just 16 unscaled FP32 partials live alongside the 32 totals.
+            for (panel, totals) in total.iter().enumerate() {
+                let mut acc: [_; 4] = std::array::from_fn(|_| MmaAcc::zero(k));
+                for half in 0..2 {
+                    let step = panel as u32 * 2 + half;
+                    // One group is outstanding. Publish it and retire all reads of
+                    // the opposite stage before refilling it alongside these MMAs.
+                    // The last read uses stage 1; the next block primes stage 0.
+                    k.cp_async_wait_group(0);
+                    k.bar_sync();
+                    if step < 3 {
+                        fill(k, block, step + 1);
+                    }
+                    for (a, b) in fragments {
+                        let lhs = k.add_u32_imm(a, half * M * stride);
+                        let af = k.ldmatrix_x4_b16(lhs);
+                        for (n, offset) in [0, 16].into_iter().enumerate() {
+                            let row = 2 * M + half * PANEL_N + offset;
+                            let rhs = k.add_u32_imm(b, row * stride);
+                            let bf = k.ldmatrix_x4_b16(rhs);
+                            acc[2 * n].mma_fp8(k, af, [bf[0], bf[1]], false, false);
+                            acc[2 * n + 1].mma_fp8(k, af, [bf[2], bf[3]], false, false);
                         }
                     }
                 }
-            }
-            // Each 16-row half has four 8-column fragments. The two pairs of
-            // registers per fragment use the scales for rows m and m+8.
-            for (j, (tile, dst)) in acc.into_iter().zip(total).enumerate() {
-                for (i, partial) in tile.regs().into_iter().enumerate() {
-                    k.fma_f32_into(dst[i], partial, scale[2 * (j / 4) + i / 2], dst[i]);
+                for (tile, dst) in acc.into_iter().zip(totals) {
+                    for (i, partial) in tile.regs().into_iter().enumerate() {
+                        k.fma_f32_into(dst[i], partial, scale[i / 2], dst[i]);
+                    }
                 }
             }
-            k.bar_sync();
         });
     });
-    for (col, values) in total.into_iter().enumerate() {
-        let n = k.add_u32_imm(n, (col % 4) as u32 * 8);
-        for i in 0..2 {
-            let row = out_rows[2 * (col / 4) + i];
-            let p = k.global_addr_2d(y, row, rows * 2, n, 2);
+    let group_lane = k.and_b32_imm(lane, 3);
+    let pair_col = k.shl_b32_imm(group_lane, 1);
+    let nr = k.mad_lo_u32_imm(wn, 32, pair_col);
+    let n = k.add_u32(n0, nr);
+    for (col, values) in total.into_iter().flatten().enumerate() {
+        let offset = (col / 4) as u32 * PANEL_N + (col % 4) as u32 * 8;
+        let n = k.add_u32_imm(n, offset);
+        for (i, row) in out_rows.into_iter().enumerate() {
+            let index = k.mad_lo_u32_imm(row, rows, n);
+            let p = k.global_addr_1d(y, index, 2);
             let packed = k.cvt_rn_bf16x2_f32(values[2 * i + 1], values[2 * i]);
             k.st_global_b32(p, packed);
         }
@@ -270,6 +256,15 @@ mod tests {
     fn grouped_projections_have_one_contract_per_scale_block() {
         for (op, blocks) in kernels().into_iter().zip([16, 4]) {
             assert_eq!(op.launch.block, [128, 1, 1]);
+            assert_eq!(
+                op.launch.grid,
+                [if blocks == 16 { "4" } else { "16" }, "tiles", "1"]
+            );
+            assert_eq!(
+                serde_json::to_value(&op.launch).unwrap()["static_smem_bytes"],
+                12_288
+            );
+            assert!(op.ptx.contains(".maxnreg 80\n"));
             assert_eq!(op.spec.params[0]["dtype"], "e4m3");
             assert_eq!(op.spec.params[3]["dtype"], "e4m3");
             assert_eq!(op.spec.params[5]["dtype"], "bf16");
@@ -293,19 +288,32 @@ mod tests {
             assert!(!guard.contains("cp.async"));
             assert!(!guard.contains("ld.global.f32"));
             let (loop_body, epilogue) = body.split_once("L_ENDIF_0:").unwrap();
-            assert_eq!(loop_body.matches("cp.async.cg.shared.global").count(), 10);
             assert_eq!(epilogue.matches("st.global.b32").count(), 16);
-            assert_eq!(ptx.matches("ldmatrix.sync.aligned.m8n8.x4").count(), 16);
-            assert_eq!(
-                ptx.matches("mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32")
-                    .count(),
-                32
-            );
-            assert_eq!(ptx.matches("fma.rn.f32").count(), 32);
-            let (first, second) = ptx.split_once("cp.async.wait_group 0;").unwrap();
-            assert!(first.contains("cp.async.wait_group 1;"));
-            assert_eq!(first.matches("mma.sync.").count(), 16);
-            assert_eq!(second.matches("mma.sync.").count(), 16);
+            assert_eq!(loop_body.matches("ld.global.f32").count(), 3);
+            assert_eq!(loop_body.matches("bar.sync").count(), 4);
+            let mut steps = loop_body.split("cp.async.wait_group 0;\n    bar.sync 0;");
+            let prime = steps.next().unwrap();
+            assert_eq!(prime.matches("cp.async.cg.shared.global").count(), 3);
+            assert_eq!(prime.matches("cp.async.commit_group").count(), 1);
+            for (step, copies) in [3, 2, 2, 0].into_iter().enumerate() {
+                let body = steps.next().unwrap();
+                let (fill, compute) = body.split_once("ldmatrix.sync").unwrap();
+                assert_eq!(fill.matches("cp.async.cg.shared.global").count(), copies);
+                assert_eq!(
+                    fill.matches("cp.async.commit_group").count(),
+                    usize::from(copies != 0)
+                );
+                assert!(!compute.contains("cp.async"));
+                assert_eq!(body.matches("ldmatrix.sync.aligned.m8n8.x4").count(), 6);
+                assert_eq!(
+                    compute
+                        .matches("mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32")
+                        .count(),
+                    8
+                );
+                assert_eq!(compute.matches("fma.rn.f32").count(), (step % 2) * 16);
+            }
+            assert!(steps.next().is_none());
         }
     }
 
@@ -320,8 +328,8 @@ mod tests {
     fn projection_tile(width: usize, expert: usize, first_col: usize, seed: usize) -> Vec<f32> {
         let values = [0.0f32, 1., -0.5, 2., -1.5, 0.5, -2., -1.];
         let blocks = width / 128;
-        let x = |m: usize, k: usize| values[(m * 3 + k * 5 + k / 11) % 8];
-        let w = |n: usize, k: usize| values[(expert + n * 7 + k * seed + k / 17) % 8];
+        let x = |m: usize, k: usize| values[(m * 3 + m / 8 + k * 5 + k / 11) % 8];
+        let w = |n: usize, k: usize| values[(expert + n * 7 + n / 13 + k * seed + k / 17) % 8];
         let sx = |m: usize, b: usize| ((3 * m + b) % 13 + 1) as f32 / 128.;
         let sw = |g: usize, b: usize| ((expert + 3 * g + 5 * b + seed) % 17 + 1) as f32 / 256.;
         let mut tile = vec![f32::NAN; 32 * 128];
@@ -329,8 +337,9 @@ mod tests {
             let (warp, lane) = (thread / 32, thread % 32);
             for frag in 0..8 {
                 for reg in 0..4 {
-                    let m = (frag / 4) * 16 + lane / 4 + (reg / 2) * 8;
-                    let col = warp * 32 + (frag % 4) * 8 + (lane % 4) * 2 + reg % 2;
+                    let m = (warp / 2) * 16 + lane / 4 + (reg / 2) * 8;
+                    let panel = (frag / 4) * 64;
+                    let col = panel + (warp % 2) * 32 + (frag % 4) * 8 + (lane % 4) * 2 + reg % 2;
                     let n = first_col + col;
                     let mut total = 0.;
                     for b in 0..blocks {
