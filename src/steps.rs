@@ -221,6 +221,7 @@ struct Workspace {
     low_rank: BufId,
     up: BufId,
     inject: BufId,
+    hc_beta: BufId,
     x: BufId,
     y: BufId,
     ple_embedding: BufId,
@@ -378,6 +379,11 @@ impl Workspace {
             experts: b.workspace("selected_experts", DType::U32, [t, 8.into()]),
             tail: b.workspace("tail", DType::BF16, [s.clone(), HIDDEN.into()]),
             raw_logits: b.workspace("raw_logits", DType::BF16, [s, VOCAB.into()]),
+            hc_beta: b.workspace(
+                "hc_beta",
+                DType::F32,
+                [DimExpr::var(batch.tokens), 4.into()],
+            ),
         }
     }
 }
@@ -405,7 +411,10 @@ impl Step<'_> {
             if i == PLE_LAYER {
                 self.ple(&weights.ple);
             }
-            self.mix(&layer.attn_connection, false);
+            // Decode merged into h already. In prefill PLE consumes the pending
+            // MoE residual itself, then updates h before the attention mixer.
+            let add_moe = !self.decode && i != 0 && i != PLE_LAYER;
+            self.mix(&layer.attn_connection, add_moe);
             match &layer.attention {
                 Attention::Gdn(attn) => {
                     self.gdn(attn, gdn);
@@ -420,7 +429,7 @@ impl Step<'_> {
             self.moe(&layer.moe, grouped, i);
         }
         // The checkpoint's final hc_norm belongs to the read-only mixer, not a second norm.
-        self.mix(&weights.mixer, false);
+        self.mix(&weights.mixer, !self.decode);
         let last = if self.decode {
             w.x
         } else {
@@ -462,40 +471,43 @@ impl Step<'_> {
     }
 
     fn norm(&mut self, input: BufId, weight: BufId, output: BufId) {
-        let op = if self.decode {
-            self.ops.hc_norm_v4
-        } else {
-            self.ops.hc_norm
-        };
-        self.rows(op, &[input, weight, output], self.batch.tokens);
+        self.rows(
+            self.ops.hc_norm_v4,
+            &[input, weight, output],
+            self.batch.tokens,
+        );
     }
 
-    fn mix(&mut self, m: &Mixer, add_attention: bool) {
-        let (w, t, ops) = (self.scratch, self.batch.tokens, self.ops);
-        // Consume the attention injection before the MLP projection replaces it.
-        if self.decode && add_attention {
-            self.rows(
-                ops.fused_hc_add_norm,
-                &[w.h, w.y, w.inject, m.norm, w.norm],
-                t,
-            );
+    fn residual_norm(&mut self, weight: BufId, output: BufId, add_residual: bool) {
+        let w = self.scratch;
+        if add_residual {
+            let (op, gain) = if self.decode {
+                (self.ops.fused_hc_add_norm, w.inject)
+            } else {
+                (self.ops.fused_hc_add_norm_prefill, w.hc_beta)
+            };
+            self.rows(op, &[w.h, w.y, gain, weight, output], self.batch.tokens);
         } else {
-            if add_attention {
-                self.rows(ops.hc_add, &[w.h, w.y, w.inject], t);
-            }
-            self.norm(w.h, m.norm, w.norm);
+            self.norm(w.h, weight, output);
         }
+    }
+
+    fn mix(&mut self, m: &Mixer, add_residual: bool) {
+        let (w, t, ops) = (self.scratch, self.batch.tokens, self.ops);
+        // Consume the branch and injection before the next projection replaces them.
+        self.residual_norm(m.norm, w.norm, add_residual);
         if m.down.n == 256 {
             // The read-only final mixer has no block injection.
             self.project(w.norm, m.down, w.low_rank, t);
             self.rows(ops.hc_silu, &[w.low_rank], t);
         } else {
             self.project(w.norm, m.down, w.down_inject, t);
-            self.rows(
-                ops.hc_silu_inject,
-                &[w.down_inject, w.low_rank, w.inject],
-                t,
-            );
+            let (op, gain) = if self.decode {
+                (ops.hc_silu_inject, w.inject)
+            } else {
+                (ops.hc_silu_inject_prefill, w.hc_beta)
+            };
+            self.rows(op, &[w.down_inject, w.low_rank, gain], t);
         }
         self.project(w.low_rank, m.up, w.up, t);
         let mix = if self.decode {
@@ -516,7 +528,7 @@ impl Step<'_> {
         self.project(w.ple_embedding, p.key, w.ple_key, b.tokens);
         self.project(w.ple_embedding, p.value, w.ple_value, b.tokens);
         self.norm(w.ple_key, p.key_norm, w.ple_kn);
-        self.norm(w.h, p.query_norm, w.ple_qn);
+        self.residual_norm(p.query_norm, w.ple_qn, !self.decode);
         self.rows(
             ops.ple_gate_bf16,
             &[w.ple_kn, w.ple_qn, w.ple_value, w.ple_gate],
@@ -557,7 +569,12 @@ impl Step<'_> {
                 c.buf(b.slots).buf(b.lengths).buf(b.queries);
             }
         });
-        self.program.call(ops.gdn_conv_prefill, |c| {
+        let conv = if self.decode {
+            ops.gdn_conv_prefill
+        } else {
+            ops.gdn_conv_prefill_vec
+        };
+        self.program.call(conv, |c| {
             c.buf(scratch.rows)
                 .buf(weight)
                 .buf(inputs.taps)
@@ -990,28 +1007,25 @@ impl Step<'_> {
                 ],
                 t,
             );
+        } else if grouped {
+            self.rows(
+                ops.moe_group_merge,
+                &[
+                    w.grouped.down[layer],
+                    w.grouped.destinations,
+                    w.weights,
+                    w.shared,
+                    w.shared_router,
+                    w.y,
+                ],
+                t,
+            );
         } else {
-            if grouped {
-                self.rows(
-                    ops.moe_group_merge,
-                    &[
-                        w.grouped.down[layer],
-                        w.grouped.destinations,
-                        w.weights,
-                        w.shared,
-                        w.shared_router,
-                        w.y,
-                    ],
-                    t,
-                );
-            } else {
-                self.rows(
-                    ops.moe_merge,
-                    &[w.routed[layer], w.weights, w.shared, w.shared_router, w.y],
-                    t,
-                );
-            }
-            self.rows(ops.hc_add, &[w.h, w.y, w.inject], t);
+            self.rows(
+                ops.moe_merge,
+                &[w.routed[layer], w.weights, w.shared, w.shared_router, w.y],
+                t,
+            );
         }
     }
 

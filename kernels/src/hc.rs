@@ -5,11 +5,13 @@ pub fn kernels() -> Vec<Kernel> {
     vec![
         mix(false),
         mix(true),
-        silu_inject(),
+        silu_inject(false),
+        silu_inject(true),
         add(),
         fused_combine(),
-        norm(false),
-        norm(true),
+        norm(Norm::Standalone),
+        norm(Norm::Decode),
+        norm(Norm::Prefill),
         merge_add(),
     ]
 }
@@ -35,12 +37,21 @@ fn mix(prefill: bool) -> Kernel {
         let up = k.global_addr_2d(up, token, 8 * HIDDEN, tid, 16);
         let norm = k.global_addr_2d(norm, token, 8 * HIDDEN, tid, 16);
         let mut sums = [k.const_f32(0.); 8];
+        let mut up_pairs = k.ld_global_v4_b32(up, 0);
+        let mut norm_pairs = k.ld_global_v4_b32(norm, 0);
         for stream in 0..4 {
-            let offset = (stream * HIDDEN * 2) as i32;
-            let a = load8(&mut k, up, offset);
-            let b = load8(&mut k, norm, offset);
+            let a = unpack8(&mut k, up_pairs);
+            let b = unpack8(&mut k, norm_pairs);
+            // Issue independent split exponentials before the precise reciprocals.
+            let den = a.map(|v| sigmoid_denominator(&mut k, v));
             for i in 0..8 {
-                let gate = sigmoid(&mut k, a[i]);
+                // Overlap the next packed loads with the last two channels.
+                if i == 6 && stream < 3 {
+                    let offset = ((stream + 1) * HIDDEN * 2) as i32;
+                    up_pairs = k.ld_global_v4_b32(up, offset);
+                    norm_pairs = k.ld_global_v4_b32(norm, offset);
+                }
+                let gate = k.rcp_rn_f32(den[i]);
                 sums[i] = k.fma_f32(gate, b[i], sums[i]);
             }
         }
@@ -69,11 +80,19 @@ fn mix(prefill: bool) -> Kernel {
 }
 
 // The final mixer has no injection and uses the in-place hc_silu instead.
-fn silu_inject() -> Kernel {
-    let (mut s, mut k) = OpSpec::new("hc_silu_inject");
+fn silu_inject(prefill: bool) -> Kernel {
+    let (mut s, mut k) = OpSpec::new(if prefill {
+        "hc_silu_inject_prefill"
+    } else {
+        "hc_silu_inject"
+    });
     let projected = s.bf16(&mut k, "projected", &["tokens", "260"], "in");
     let low = s.bf16(&mut k, "low", &["tokens", "256"], "out");
-    let inject = s.bf16(&mut k, "inject", &["tokens", "4"], "out");
+    let inject = if prefill {
+        s.buffer(&mut k, "beta", "f32", &["tokens", "4"], "out", None)
+    } else {
+        s.bf16(&mut k, "inject", &["tokens", "4"], "out")
+    };
     s.tokens(&mut k);
     let t = k.ctaid_x();
     let tid = k.tid_x();
@@ -87,8 +106,15 @@ fn silu_inject() -> Kernel {
     k.if_then(first, |k| {
         let src = k.add_u64_imm(p, 512);
         let value = k.ld_global_bf16_as_f32(src);
-        let dst = k.global_addr_2d(inject, t, 8, tid, 2);
-        k.st_global_f32_as_bf16(dst, value);
+        if prefill {
+            // One exact FP32 coefficient per stream, shared by all 256 consumers.
+            let beta = injection_beta(k, value);
+            let dst = k.global_addr_2d(inject, t, 16, tid, 4);
+            k.st_global_f32(dst, beta);
+        } else {
+            let dst = k.global_addr_2d(inject, t, 8, tid, 2);
+            k.st_global_f32_as_bf16(dst, value);
+        }
     });
     s.math = vec![
         slice("down", "projected", 1, 0, 256),
@@ -97,6 +123,13 @@ fn silu_inject() -> Kernel {
         pw("low", "cast_bf16", &["activated"]),
         slice("inject", "projected", 1, 256, 260),
     ];
+    if prefill {
+        s.math.extend([
+            constant("quarter", "scale", "inject", 0.25),
+            pw("gate", "sigmoid", &["quarter"]),
+            constant("beta", "scale", "gate", 2.),
+        ]);
+    }
     s.finish(k, "fused", ["tokens", "1", "1"], 256)
 }
 
@@ -156,9 +189,7 @@ fn add() -> Kernel {
     let x = k.ld_global_bf16_as_f32(inj);
     let prev = load8(&mut k, dst, 0);
     let value = load8(&mut k, src, 0);
-    let scaled = k.mul_f32_imm(x, 0.25);
-    let gate = sigmoid(&mut k, scaled);
-    let beta = k.mul_f32_imm(gate, 2.);
+    let beta = injection_beta(&mut k, x);
     let result = std::array::from_fn(|i| k.fma_f32(beta, value[i], prev[i]));
     store8(&mut k, dst, 0, result);
     s.reference(k, "4*tokens")
@@ -191,9 +222,7 @@ fn fused_combine() -> Kernel {
     let value = round_bf16(&mut k, v);
     let addr = k.global_addr_2d(inject, token, 8, stream, 2);
     let x = k.ld_global_bf16_as_f32(addr);
-    let scaled = k.mul_f32_imm(x, 0.25);
-    let gate = sigmoid(&mut k, scaled);
-    let beta = k.mul_f32_imm(gate, 2.);
+    let beta = injection_beta(&mut k, x);
     let prev = load(&mut k, h, hidx);
     let result = k.fma_f32(beta, value, prev);
     store(&mut k, h, hidx, result);
@@ -208,25 +237,42 @@ fn fused_combine() -> Kernel {
     kernel
 }
 
-fn injection(k: &mut KernelBuilder, inject: Reg64, token: Reg32, group: Reg32) -> RegF32 {
-    let ptr = k.global_addr_2d(inject, token, 8, group, 2);
-    let x = k.ld_global_bf16_as_f32(ptr);
+fn injection_beta(k: &mut KernelBuilder, x: RegF32) -> RegF32 {
     let scaled = k.mul_f32_imm(x, 0.25);
     let gate = sigmoid(k, scaled);
     k.mul_f32_imm(gate, 2.)
 }
 
-fn norm(fused: bool) -> Kernel {
-    let (mut s, mut k) = OpSpec::new(if fused {
-        "fused_hc_add_norm"
-    } else {
-        "hc_norm_v4"
+enum Norm {
+    Standalone,
+    Decode,
+    Prefill,
+}
+
+fn norm(mode: Norm) -> Kernel {
+    let (mut s, mut k) = OpSpec::new(match mode {
+        Norm::Standalone => "hc_norm_v4",
+        Norm::Decode => "fused_hc_add_norm",
+        Norm::Prefill => "fused_hc_add_norm_prefill",
     });
+    let fused = !matches!(mode, Norm::Standalone);
+    let vector = !matches!(mode, Norm::Decode);
     let shape = ["tokens", "4", "2048"];
     let (input, update) = if fused {
         let h = s.bf16(&mut k, "h", &shape, "in_out");
         let y = s.bf16(&mut k, "y", &["tokens", "2048"], "in");
-        let inject = s.bf16(&mut k, "inject", &["tokens", "4"], "in");
+        let inject = if vector {
+            s.buffer(
+                &mut k,
+                "beta",
+                "f32",
+                &["tokens", "4"],
+                "in",
+                Some((0., 2.)),
+            )
+        } else {
+            s.bf16(&mut k, "inject", &["tokens", "4"], "in")
+        };
         (h, Some((y, inject)))
     } else {
         (s.bf16(&mut k, "x", &shape, "in"), None)
@@ -235,48 +281,74 @@ fn norm(fused: bool) -> Kernel {
     let output = if fused { "norm" } else { "y" };
     let out = s.bf16(&mut k, output, &shape, "out");
     s.tokens(&mut k);
-    let row = k.ctaid_x();
+    let block = k.ctaid_x();
     let tid = reduction_thread(&mut k);
-    let group = k.and_b32_imm(row, 3);
-    let stride = if fused { 2 } else { 16 };
+    // Explicit stream and token axes keep the broadcast indices affine in the RMS proof.
+    let token = matches!(mode, Norm::Prefill).then(|| k.ctaid_y());
+    let (row, group) = if let Some(t) = token {
+        (k.mad_lo_u32_imm(t, 4, block), block)
+    } else {
+        (block, k.and_b32_imm(block, 3))
+    };
+    let stride = if vector { 16 } else { 2 };
     let src = k.global_addr_2d(input, row, 4096, tid, stride);
     let w = k.global_addr_2d(weight, group, 4096, tid, stride);
     let dst = k.global_addr_2d(out, row, 4096, tid, stride);
     let values = if let Some((y, inject)) = update {
-        // Retain the reference strided FMA tree and round h once before RMS.
-        let t = k.shr_u32_imm(row, 2);
-        let y = k.global_addr_2d(y, t, 4096, tid, 2);
-        // Short sigmoid for this candidate only. The residual FMA, BF16
-        // rounding boundary and RMS accumulation order are unchanged.
-        let p = k.global_addr_2d(inject, t, 8, group, 2);
-        let x = k.ld_global_bf16_as_f32(p);
-        let scaled = k.mul_f32_imm(x, 0.25);
-        let exponent = k.mul_f32_imm(scaled, -std::f32::consts::LOG2_E);
-        let e = k.ex2_approx_f32(exponent);
-        let den = k.add_f32_imm(e, 1.);
-        let gate = k.rcp_rn_f32(den);
-        let beta = k.mul_f32_imm(gate, 2.);
+        let t = token.unwrap_or_else(|| k.shr_u32_imm(row, 2));
+        let y = k.global_addr_2d(y, t, 4096, tid, stride);
+        let gain = if vector {
+            s.math.push(reshape("gain", "beta", &["tokens", "4", "1"]));
+            "gain"
+        } else {
+            s.math.extend([
+                reshape("inj", "inject", &["tokens", "4", "1"]),
+                constant("quarter", "scale", "inj", 0.25),
+                pw("gate", "sigmoid", &["quarter"]),
+                constant("beta", "scale", "gate", 2.),
+            ]);
+            "beta"
+        };
         s.math.extend([
-            reshape("inj", "inject", &["tokens", "4", "1"]),
-            constant("quarter", "scale", "inj", 0.25),
-            pw("gate", "sigmoid", &["quarter"]),
-            constant("beta", "scale", "gate", 2.),
             reshape("value", "y", &["tokens", "1", "2048"]),
-            pw("update", "mul", &["beta", "value"]),
+            pw("update", "mul", &[gain, "value"]),
             pw("next", "add", &["h", "update"]),
             pw("rounded", "cast_bf16", &["next"]),
             reshape("h", "rounded", &shape),
         ]);
-        std::array::from_fn(|chunk| {
-            let offset = 512 * chunk as u64;
-            let p = k.add_u64_imm(src, offset);
-            let q = k.add_u64_imm(y, offset);
-            let prev = k.ld_global_bf16_as_f32(p);
-            let v = k.ld_global_bf16_as_f32(q);
-            let result = k.fma_f32(beta, v, prev);
-            k.st_global_f32_as_bf16(p, result);
-            round_bf16(&mut k, result)
-        })
+        if vector {
+            let prev = load8(&mut k, src, 0);
+            let value = load8(&mut k, y, 0);
+            let beta = load_f32(&mut k, inject, row);
+            let pairs = std::array::from_fn(|i| {
+                let lo = k.fma_f32(beta, value[2 * i], prev[2 * i]);
+                let hi = k.fma_f32(beta, value[2 * i + 1], prev[2 * i + 1]);
+                k.cvt_rn_bf16x2_f32(hi, lo)
+            });
+            k.st_global_v4_b32(src, 0, pairs);
+            // RMS consumes the exact BF16 bits stored in h, without rereading it.
+            unpack8(&mut k, pairs)
+        } else {
+            // Decode retains its short sigmoid and strided FMA tree.
+            let p = k.global_addr_2d(inject, t, 8, group, 2);
+            let x = k.ld_global_bf16_as_f32(p);
+            let scaled = k.mul_f32_imm(x, 0.25);
+            let exponent = k.mul_f32_imm(scaled, -std::f32::consts::LOG2_E);
+            let e = k.ex2_approx_f32(exponent);
+            let den = k.add_f32_imm(e, 1.);
+            let gate = k.rcp_rn_f32(den);
+            let beta = k.mul_f32_imm(gate, 2.);
+            std::array::from_fn(|chunk| {
+                let offset = 512 * chunk as u64;
+                let p = k.add_u64_imm(src, offset);
+                let q = k.add_u64_imm(y, offset);
+                let prev = k.ld_global_bf16_as_f32(p);
+                let v = k.ld_global_bf16_as_f32(q);
+                let result = k.fma_f32(beta, v, prev);
+                k.st_global_f32_as_bf16(p, result);
+                round_bf16(&mut k, result)
+            })
+        }
     } else {
         load8(&mut k, src, 0)
     };
@@ -289,32 +361,32 @@ fn norm(fused: bool) -> Kernel {
     let eps = k.const_f32(EPSILON);
     let var = k.fma_f32(total, scale, eps);
     let inv = k.rsqrt_approx_f32(var);
-    let weights = if fused {
+    let weights = if vector {
+        load8(&mut k, w, 0)
+    } else {
         std::array::from_fn(|chunk| {
             let ptr = k.add_u64_imm(w, 512 * chunk as u64);
             k.ld_global_bf16_as_f32(ptr)
         })
-    } else {
-        load8(&mut k, w, 0)
     };
     let result = std::array::from_fn(|i| {
         let coeff = k.add_f32_imm(weights[i], 1.);
         let v = k.mul_f32(values[i], inv);
         k.mul_f32(v, coeff)
     });
-    if fused {
+    if vector {
+        store8(&mut k, dst, 0, result);
+    } else {
         for (chunk, v) in result.into_iter().enumerate() {
             let p = k.add_u64_imm(dst, 512 * chunk as u64);
             k.st_global_f32_as_bf16(p, v);
         }
-    } else {
-        store8(&mut k, dst, 0, result);
     }
     let x = if fused { "rounded" } else { "x" };
-    if fused {
-        s.math.push(json!({"op":"reduce","out":"var","kind":"mean_sq","input":x,"axis":2,"keepdims":true,"eps":f64::from(EPSILON)}));
+    if vector {
+        vector_mean_square(&mut s, x);
     } else {
-        vector_mean_square(&mut s);
+        s.math.push(json!({"op":"reduce","out":"var","kind":"mean_sq","input":x,"axis":2,"keepdims":true,"eps":f64::from(EPSILON)}));
     }
     s.math.extend([
         pw("inv", "rsqrt", &["var"]),
@@ -323,12 +395,12 @@ fn norm(fused: bool) -> Kernel {
         pw("prod", "mul", &["scaled", "coeff"]),
         pw(output, "cast_bf16", &["prod"]),
     ]);
-    s.finish(
-        k,
-        if fused { "fused" } else { "decode_opt" },
-        ["4*tokens", "1", "1"],
-        256,
-    )
+    let grid = if token.is_some() {
+        ["4", "tokens", "1"]
+    } else {
+        ["4*tokens", "1", "1"]
+    };
+    s.finish(k, if fused { "fused" } else { "decode_opt" }, grid, 256)
 }
 
 fn merge_add() -> Kernel {
@@ -363,7 +435,9 @@ fn merge_add() -> Kernel {
     for stream in 0..4 {
         let group = k.const_u32(stream);
         let row = k.mad_lo_u32_imm(token, 4, group);
-        let beta = injection(&mut k, inject, token, group);
+        let ptr = k.global_addr_2d(inject, token, 8, group, 2);
+        let x = k.ld_global_bf16_as_f32(ptr);
+        let beta = injection_beta(&mut k, x);
         let p = k.global_addr_2d(h, row, 4096, col, 2);
         let prev = k.ld_global_bf16_as_f32(p);
         let updated = k.fma_f32(beta, y, prev);
@@ -381,9 +455,9 @@ fn merge_add() -> Kernel {
 
 // Mirror the eight contiguous columns per lane and the reference's
 // shuffle-down merge of the eight warp sums in the mathematical DAG.
-fn vector_mean_square(s: &mut OpSpec) {
+fn vector_mean_square(s: &mut OpSpec, input: &str) {
     s.math.extend([
-        reshape("groups", "x", &["tokens", "4", "256", "8"]),
+        reshape("groups", input, &["tokens", "4", "256", "8"]),
         pw("sq", "mul", &["groups", "groups"]),
         slice("acc0", "sq", 3, 0, 1),
     ]);
@@ -435,6 +509,59 @@ mod tests {
     }
 
     #[test]
+    fn hc_silu_inject_prefill_emits_one_precise_fp32_beta_per_stream() {
+        let k = silu_inject(true);
+        let decode = silu_inject(false);
+        assert!(k.spec.math.starts_with(&decode.spec.math));
+        assert!(k.spec.math.ends_with(&[
+            constant("quarter", "scale", "inject", 0.25),
+            pw("gate", "sigmoid", &["quarter"]),
+            constant("beta", "scale", "gate", 2.),
+        ]));
+        let beta = &k.spec.params[2];
+        assert_eq!(beta["name"], "beta");
+        assert_eq!(beta["dtype"], "f32");
+        assert_eq!(beta["shape"], json!(["tokens", "4"]));
+        assert_eq!(k.ptx.matches("st.global.f32").count(), 1);
+        for op in ["fma.rm.f32", "ex2.approx.ftz.f32", "rcp.rn.f32"] {
+            assert_eq!(k.ptx.matches(op).count(), 2);
+        }
+    }
+
+    #[test]
+    fn fused_hc_add_norm_prefill_normalizes_the_stored_bf16_vectors() {
+        let k = norm(Norm::Prefill);
+        let beta = &k.spec.params[2];
+        assert_eq!(beta["name"], "beta");
+        assert_eq!(beta["dtype"], "f32");
+        assert_eq!(beta["shape"], json!(["tokens", "4"]));
+        assert_eq!(beta["value_range"], json!({"min":0.,"max":2.}));
+        assert_eq!(k.spec.dims["tokens"]["max"], MAX_TOKENS);
+        assert_eq!(k.launch.grid, ["4", "tokens", "1"]);
+        assert_eq!(k.launch.block, [256, 1, 1]);
+        assert!(k.spec.math.contains(&pw("rounded", "cast_bf16", &["next"])));
+        assert!(
+            k.spec
+                .math
+                .contains(&reshape("h", "rounded", &["tokens", "4", "2048"]))
+        );
+        assert!(
+            k.spec
+                .math
+                .contains(&reshape("groups", "rounded", &["tokens", "4", "256", "8"]))
+        );
+        let (update, rms) = k.ptx.split_once("st.global.v4.b32").unwrap();
+        assert_eq!(update.matches("ld.global.v4.b32").count(), 2);
+        assert_eq!(update.matches("ld.global.f32").count(), 1);
+        assert_eq!(update.matches("cvt.rn.bf16x2.f32").count(), 4);
+        assert_eq!(update.matches("fma.rn.f32").count(), 8);
+        assert!(!k.ptx.contains("ex2."));
+        assert_eq!(rms.matches("ld.global.v4.b32").count(), 1);
+        assert_eq!(rms.matches("st.global.v4.b32").count(), 1);
+        assert!(!k.ptx.contains("st.global.b16"));
+    }
+
+    #[test]
     fn hc_mix_prefill_vectorizes_the_same_four_stream_mix() {
         let k = mix(true);
         let decode = mix(false);
@@ -447,6 +574,17 @@ mod tests {
         for op in ["fma.rm.f32", "ex2.approx.ftz.f32", "rcp.rn.f32"] {
             assert_eq!(k.ptx.matches(op).count(), 32);
         }
+        let (first, _) = k.ptx.split_once("rcp.rn.f32").unwrap();
+        assert_eq!(first.matches("ex2.approx.ftz.f32").count(), 8);
+        let mut reciprocals = 0;
+        let mut loads = Vec::new();
+        for line in k.ptx.lines() {
+            if line.contains("ld.global.v4.b32") {
+                loads.push(reciprocals);
+            }
+            reciprocals += usize::from(line.contains("rcp.rn.f32"));
+        }
+        assert_eq!(loads, [0, 0, 6, 6, 14, 14, 22, 22]);
     }
 
     #[test]

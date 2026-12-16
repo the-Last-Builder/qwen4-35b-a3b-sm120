@@ -1,6 +1,6 @@
 # Qwen4 text kernel ABI · sm_120a
 
-The package requires **100 custom entries** and cuBLASLt. Each entry uses its own module. Only a complete, validated `kernels/out_sm_120a/manifest.json` enables the CLI. The canonical manifest includes only graph-reachable symbols, including direct and grouped FP8 expert projections and four BF16 boundary variants.
+The package requires **101 custom entries** and cuBLASLt. Each entry uses its own module. Only a complete, validated `kernels/out_sm_120a/manifest.json` enables the CLI. The canonical manifest includes only graph-reachable symbols, including direct and grouped FP8 expert projections and four BF16 boundary variants.
 
 ## Artifact contract
 
@@ -15,7 +15,7 @@ The native certificate has `format_version=1`, `solver="dual"`, `target_sm="sm_1
 - The runtime supplies `kv_pool_pages_m1` (0–262143) and `per_seq_slots_m1` (1–255, counting slot zero in the physical pool). Bind the minus-one values to `kv_pages_m1` and `seq_slots_m1`, not the number of frames touched. One page binds zero. QSA score and gather use `seq_slots=max(2,seqs)` for their zero-based packed sequence tables. This dimension depends only on the existing `seqs` bucket, including padding, never on physical slot IDs. In automatic mode the CPU uses the certified page upper bound until the GPU runner overrides it with the physical page count minus one.
 - A page holds 32 tokens. Slot stride is **64552960 bytes** (985 heads of 65536 bytes, or 7880 chunks of 8192 bytes). Recreate the state pool and discard cached frames from the previous layout before serving. GDN matrix at `2097152*g`, convolution at `62914560+49152*g`, `g=0..29`. The old token-history range at 64389120 is reserved; PLE convolution starts at 64389248. Indexer tail at `64536704+512*q`, `q=0..9`. Page stride is **675840 bytes**. K, V and compressed I start at `67584*q + {0,32768,65536}` respectively. All state arguments point to the appropriate plane within frame zero, not the current slot/page.
 - For slot `u`, compact slot `r=s+1` (WY uses its sorted sequence index), use physical chunk addresses `7880*u+c` for matrix (`c=0..255`) and histories (two chunks per row, oldest first). Compact slot zero is reserved. Source zero synthesizes zeros, including fresh matrices and unavailable lags. Destination zero suppresses writes. In prefill, matrix load/commit covers `256*(seqs+1)` chunks. A chunk call must process each nonempty segment in increasing position order with its own matrix, not treat tokens from the same slot as independent. Decode has one token per sequence. Direct GDN convolution skips the 24-byte reserved history prefix. Direct recurrence uses a separate `gdn_direct_dests[tokens,32]` table without a prefix. For token `t` in slot `u` and head `h`, emit zero for a null slot, otherwise `985*u+h`. Row `i`, column `j` is at `matrix_base + 65536*id + 512*i + 4*j` bytes. Four CTAs per head own disjoint columns `j=32*ctaid.z+tid.x`. IDs in the destination table must be unique except zero. The kernel suppresses reads and writes to null and out-of-range heads. A fresh real slot still has nonzero destinations; position zero resets the recurrence. Supply zero-backed fresh and null slots and maintain finite matrix state.
-- For history depth `D`, the parallel convolution row view (`row_cap=10240` whole rows) has packed activations at `[0,tokens)` and previous rows at `tokens+D*r+j`, `0<=j<D`. Let `R(i)=a+i` for `i>=0`, `tokens+D*r+D+i` otherwise. Tap `j` reads `R(i-D+j*D/3)`; commit `2*R(L-D+j)+half`. GDN uses `D=3` and raw QKV. Decode GDN updates physical history in place, masking unavailable lags by position. PLE uses `D=9` and normalized gates with lags 9,6,3,0. The certified indexed `gdn_conv_prefill` evaluates those four taps directly in all programs; no materialized `[tokens,9,8192]` window is needed. `ple_silu_add_bf16` consumes the FP32 sum.
+- For history depth `D`, the parallel convolution row view (`row_cap=10240` whole rows) has packed activations at `[0,tokens)` and previous rows at `tokens+D*r+j`, `0<=j<D`. Let `R(i)=a+i` for `i>=0`, `tokens+D*r+D+i` otherwise. Tap `j` reads `R(i-D+j*D/3)`; commit `2*R(L-D+j)+half`. GDN uses `D=3` and raw QKV. Decode GDN updates physical history in place, masking unavailable lags by position. PLE uses `D=9` and normalized gates with lags 9,6,3,0. Both prefill programs use `gdn_conv_prefill_vec` for GDN and PLE; decode retains `gdn_conv_prefill` for PLE. The vector entry views adjacent pairs of four-tap weight rows as `[4096,8]` without reordering the checkpoint. Both kernels evaluate taps directly; no materialized `[tokens,9,8192]` window is needed. `ple_silu_add_bf16` consumes the FP32 sum.
 - PLE takes I64 multipliers, sizes and offsets from the checkpoint on the CPU. At position zero use two sentinel IDs 248044. For current `x`, previous `y` and two-back `z`, set `z=248044` if `y=248044`. Compute `a=(x*m0) XOR (y*m1)` and `b=a XOR (z*m2)` modulo 2^64. Head `j` uses `offset[j]+(j<8?a:b)%size[j]`. The per-slot pair advances across contiguous batches. To resume on a different slot supply `seq_custom_inputs[s]["prefix_tail_tokens_u32"]` as two LE u32 IDs `[prev2,prev1]` (`u32::MAX` maps to 248044), or the legacy `ple_prev_ids` with explicit sentinel IDs. An unknown continuation is rejected, not reset.
 - RoPE: two evaluations per step, shared across ten QSA layers. The CPU reduces `p*10000000^(-2*j/64)` modulo `2π` in FP64, then rounds the angle to FP32. Use `4*floor(p/4)` for compressed keys. The trig kernel computes approximate FP32 cosines in channels 0–31 and sines in 32–63; only IK rounds trig to BF16. No per-step full-context table upload or external weight conversion.
 - For physical page `P=page_table[s,p/32]`, position `r=p%32`, scatter K/V rows `[660*P+r,660*P+32+r]` and only completed I rows `2640*P+r/4`. Decode updates tail row `126080*u`. Prefill gathers new index rows per touched group, adding the previous FP32 sum only for a continuation of a partial group. Bind `max_rows=8192` to the indexed tables. Missing group members and empty gather tails use the virtual zero row at `max_rows`; no extra allocation or initialization is required. Commit the final sum once per segment. Guard I scatter by `completed_groups>0`; publishing an incomplete group would leak future state.
@@ -43,6 +43,8 @@ For each depth `d`, append one chunk for every active sequence in sorted order, 
 
 Both depth launches use `depth_active = clamp(gdn_num_chunks - d, 0, 1)` as an op-only guard. Bind chunk pointers at `gdn_offset_d` times each buffer's bytes per chunk and matrix pointers one compact slot past the reserved prefix. Project reads the BF16 mirror and produces transposed BF16 V-new and prior. Each chunk advances Q by 262,144 bytes and W, U and the output by 524,288 bytes each. Update rounds the attention result to BF16 in contiguous token rows, updates FP32 state in place and refreshes the mirror. Active prefixes only shrink: completed sequences retain their last state without an extra copy. Gather reads valid rows using the inverse map and applies RMS normalization, weight and sigmoid gate directly into the output projection input. Then commit FP32 state. The indexed gather view has 224-chunk capacity (14,336 rows). The maximum depth is 128. Each depth covers at most 96 active sequences; the matrix adapters cover up to 3,104 heads including slot zero. Decode uses no WY launch.
 
+In both prefill programs, `hc_silu_inject_prefill` computes `beta = 2·sigmoid(inject/4)` with the split-exponent sigmoid once per token and stream. Keep `beta` in FP32 in `[0,2]` until `fused_hc_add_norm_prefill` reads it, stores the updated BF16 residual and normalizes the same rounded values in registers. The 40 attention branches feed the MLP norms. The 40 MoE branches feed 38 subsequent attention norms, the PLE query norm before layer 1 and the final mixer. PLE updates the residual again before layer 1 attention. Use `hc_norm_v4` for layer 0 and layer 1 attention and the PLE key and convolution norms. Both vector norms sum eight adjacent squares per thread, changing the FP32 reduction order relative to strided prefill. See the [prefill report](kernels/WAVE10A_HC_PREFILL_REPORT.md).
+
 For decode, fuse convolution SiLU with Q/K normalization, attention residual addition with the MLP norm, and the rank-ordered MoE merge with residual addition. `fused_hc_add_norm` consumes the attention injection before the MLP overwrites it and normalizes the stored BF16 residual. Its short exponential sigmoid and the vectorized standalone norm's reduction order may differ from the unfused FP32 computations. Check routing, state and logits on hardware; algebraic certificates do not imply bitwise parity.
 
 ## Ordered launch signatures
@@ -66,22 +68,22 @@ For decode, fuse convolution SiLU with Q/K normalization, attention residual add
 
 * **`vk_embed` · `vk_embed.cubin` · grid `[4*tokens,1,1]` · 256 threads**
   `ids:u32[tokens], weight:bf16[248320,2048], out h:bf16[4*tokens,2048], tokens:u32`
-* **`vk_hc_norm` · `vk_hc_norm.cubin` · grid `[4*tokens,1,1]` · 256 threads**
-  `x:bf16[tokens,4,2048], weight:bf16[4,2048], out y:bf16[tokens,4,2048], tokens:u32`
 * **`vk_hc_norm_v4` · `vk_hc_norm_v4.cubin` · grid `[4*tokens,1,1]` · 256 threads**
   `x:bf16[tokens,4,2048], weight:bf16[4,2048], out y:bf16[tokens,4,2048], tokens:u32`
 * **`vk_fused_hc_add_norm` · `vk_fused_hc_add_norm.cubin` · grid `[4*tokens,1,1]` · 256 threads**
   `io h:bf16[tokens,4,2048], y:bf16[tokens,2048], inject:bf16[tokens,4], weight:bf16[4,2048], out norm:bf16[tokens,4,2048], tokens:u32`
+* **`vk_fused_hc_add_norm_prefill` · `vk_fused_hc_add_norm_prefill.cubin` · grid `[4,tokens,1]` · 256 threads**
+  `io h:bf16[tokens,4,2048], y:bf16[tokens,2048], beta:f32[tokens,4], weight:bf16[4,2048], out norm:bf16[tokens,4,2048], tokens:u32`
 * **`vk_hc_silu` · `vk_hc_silu.cubin` · grid `[tokens,1,1]` · 256 threads**
   `io x:bf16[tokens,256], tokens:u32`
 * **`vk_hc_silu_inject` · `vk_hc_silu_inject.cubin` · grid `[tokens,1,1]` · 256 threads**
   `projected:bf16[tokens,260], out low:bf16[tokens,256], out inject:bf16[tokens,4], tokens:u32`
+* **`vk_hc_silu_inject_prefill` · `vk_hc_silu_inject_prefill.cubin` · grid `[tokens,1,1]` · 256 threads**
+  `projected:bf16[tokens,260], out low:bf16[tokens,256], out beta:f32[tokens,4], tokens:u32`
 * **`vk_hc_mix` · `vk_hc_mix.cubin` · grid `[tokens,16,1]` · 128 threads**
   `norm:bf16[tokens,4,2048], up:bf16[tokens,4,2048], out x:bf16[tokens,2048], tokens:u32`
 * **`vk_hc_mix_prefill` · `vk_hc_mix_prefill.cubin` · grid `[tokens,1,1]` · 256 threads**
   `norm:bf16[tokens,4,2048], up:bf16[tokens,4,2048], out x:bf16[tokens,2048], tokens:u32`
-* **`vk_hc_add` · `vk_hc_add.cubin` · grid `[4*tokens,1,1]` · 256 threads**
-  `io h:bf16[4*tokens,2048], y:bf16[tokens,2048], inject:bf16[tokens,4], tokens:u32`
 
 ### Per-layer embedding
 
@@ -106,6 +108,8 @@ For decode, fuse convolution SiLU with Q/K normalization, attention residual add
   `conv:f32[tokens,64,128], active:f32[tokens,1,1], out qkv:bf16[tokens,8192], out qk:f32[tokens,32,128], tokens:u32`
 * **`vk_gdn_conv_prefill` · `vk_gdn_conv_prefill.cubin` · grid `[tokens,32,1]` · 256 threads**
   `rows:bf16[row_cap,8192], weight:bf16[8192,4], taps:u32[tokens,4], out conv:f32[tokens,8192], tokens:u32, row_cap:u32`
+* **`vk_gdn_conv_prefill_vec` · `vk_gdn_conv_prefill_vec.cubin` · grid `[tokens,4,1]` · 256 threads**
+  `rows:bf16[row_cap,8192], weight:bf16[4096,8], taps:u32[tokens,4], out conv:f32[tokens,8192], tokens:u32, row_cap:u32`
 * **`vk_gdn_conv_commit` · `vk_gdn_conv_commit.cubin` · grid `[chunks,1,1]` · 512 threads**
   `rows:bf16[2 * row_cap,4096], tail:u32[chunks], destinations:u32[chunks], io history:bf16[7880 * seq_slots_m1 + 6,4096], chunks:u32, seq_slots_m1:u32, row_cap:u32`
 * **`vk_gdn_conv_silu` · `vk_gdn_conv_silu.cubin` · grid `[tokens,32,1]` · 256 threads**

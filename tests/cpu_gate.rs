@@ -156,8 +156,8 @@ fn graph_roles_profiles_and_layer_counts() {
         let prefill = matches!(program.name.as_str(), "prefill" | "prefill_grouped");
         let grouped = matches!(program.name.as_str(), "decode_grouped" | "prefill_grouped");
         let calls = match program.name.as_str() {
-            "prefill" => 9465,
-            "prefill_grouped" => 9865,
+            "prefill" => 9385,
+            "prefill_grouped" => 9785,
             "decode" => 1221,
             "decode_grouped" => 1661,
             name => panic!("unexpected program {name}"),
@@ -174,7 +174,8 @@ fn graph_roles_profiles_and_layer_counts() {
             assert_eq!(count(op), 1, "{op}");
         }
         assert_eq!(count("rope_trig_eval"), 2);
-        assert_eq!(count("gdn_conv_prefill"), if prefill { 31 } else { 1 });
+        assert_eq!(count("gdn_conv_prefill"), if prefill { 0 } else { 1 });
+        assert_eq!(count("gdn_conv_prefill_vec"), if prefill { 31 } else { 0 });
         for op in [
             "gdn_conv_decode_direct",
             "fused_gdn_silu_qk_norm",
@@ -281,15 +282,102 @@ fn graph_roles_profiles_and_layer_counts() {
             if prefill && grouped { 40 } else { 0 }
         );
         assert_eq!(count("moe_merge"), if prefill && !grouped { 40 } else { 0 });
-        assert_eq!(count("hc_add"), if prefill { 80 } else { 0 });
-        assert_eq!(count("hc_norm"), if prefill { 84 } else { 0 });
-        assert_eq!(count("hc_norm_v4"), if prefill { 0 } else { 44 });
-        assert_eq!(count("hc_silu_inject"), 80);
+        assert_eq!(
+            count("fused_hc_add_norm_prefill"),
+            if prefill { 80 } else { 0 }
+        );
+        assert_eq!(count("hc_norm_v4"), if prefill { 4 } else { 44 });
+        assert_eq!(count("hc_silu_inject"), if prefill { 0 } else { 80 });
+        assert_eq!(
+            count("hc_silu_inject_prefill"),
+            if prefill { 80 } else { 0 }
+        );
         assert_eq!(count("hc_silu"), 1);
         assert_eq!(count("hc_mix"), if prefill { 0 } else { 81 });
         assert_eq!(count("hc_mix_prefill"), if prefill { 81 } else { 0 });
         assert_eq!(count("gather_tail_masked"), if prefill { 1 } else { 0 });
         assert!(program.calls.iter().all(|call| call.lane == 0));
+    }
+}
+
+#[test]
+fn prefill_residuals_reach_the_next_norm_before_injection_reuse() {
+    let graph = package(Qwen4Config::default()).reference_graph();
+    let view = inspect(&graph);
+    let buffer = |name: &str| CallArg::Buffer {
+        buf: graph.buf_id(name).unwrap(),
+        byte_offset: 0u64.into(),
+    };
+    let weight = |path: &str| buffer(&format!("model.language_model.{path}.weight"));
+    let tokens = DimExpr::var(graph.var_id("tokens").unwrap());
+    for program in &view.programs {
+        if !matches!(program.name.as_str(), "prefill" | "prefill_grouped") {
+            continue;
+        }
+        let mut pending = false;
+        let mut fused = 0;
+        for (i, call) in program.calls.iter().enumerate() {
+            match view.ops[call.op.index()].name.as_str() {
+                "hc_silu_inject_prefill" => {
+                    assert!(!pending, "injection overwritten at call {i}");
+                    assert_eq!(call.args[2], buffer("hc_beta"));
+                    pending = true;
+                }
+                "fused_hc_add_norm_prefill" => {
+                    assert!(pending);
+                    let layer = fused / 2;
+                    let (norm, dst) = match fused {
+                        1 => (weight("layers.1.ple.norm_query"), "ple_query_norm"),
+                        79 => (weight("hyper_connection_mixer.hc_norm"), "normalized"),
+                        n if n % 2 == 0 => (
+                            weight(&format!("layers.{layer}.mlp_hyper_connection.hc_norm")),
+                            "normalized",
+                        ),
+                        _ => (
+                            weight(&format!(
+                                "layers.{}.attn_hyper_connection.hc_norm",
+                                layer + 1
+                            )),
+                            "normalized",
+                        ),
+                    };
+                    assert_eq!(
+                        call.args,
+                        [
+                            buffer("streams"),
+                            buffer("branch"),
+                            buffer("hc_beta"),
+                            norm,
+                            buffer(dst),
+                            CallArg::Dim(tokens.clone()),
+                        ]
+                    );
+                    let next = &program.calls[i + 1];
+                    if fused == 1 {
+                        assert_eq!(view.ops[next.op.index()].name, "ple_gate_bf16");
+                        assert_eq!(next.args[1], buffer(dst));
+                    } else {
+                        assert_eq!(next.args[0], buffer(dst));
+                    }
+                    pending = false;
+                    fused += 1;
+                }
+                "ple_silu_add_bf16" => {
+                    assert!(!pending);
+                    assert_eq!(fused, 2);
+                    let next = &program.calls[i + 1];
+                    assert_eq!(view.ops[next.op.index()].name, "hc_norm_v4");
+                    assert_eq!(next.args[0], call.args[2]);
+                    assert_eq!(
+                        next.args[1],
+                        weight("layers.1.attn_hyper_connection.hc_norm")
+                    );
+                }
+                _ => {}
+            }
+        }
+        assert!(!pending);
+        assert_eq!(fused, 80);
     }
 }
 
@@ -462,7 +550,7 @@ fn audit_verikernel_certificates() {
             }
         }
     }
-    assert_eq!(kernels.len(), 100);
+    assert_eq!(kernels.len(), 101);
     assert_eq!(graph.modules.len(), kernels.len());
     if strict {
         let deployed: serde_json::Value =
@@ -534,8 +622,8 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
     let view = inspect(graph);
     let depth_calls = opts.max_batch_tokens.div_ceil(64) * 30 * 2;
     for (name, calls) in [
-        ("prefill", 1785 + depth_calls),
-        ("prefill_grouped", 2185 + depth_calls),
+        ("prefill", 1705 + depth_calls),
+        ("prefill_grouped", 2105 + depth_calls),
         ("decode", 1221),
         ("decode_grouped", 1661),
     ] {

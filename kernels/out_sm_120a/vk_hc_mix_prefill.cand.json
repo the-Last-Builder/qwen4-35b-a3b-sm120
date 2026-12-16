@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_hc_mix_prefill",
-      "sha256": "61271dd460b83b85a181517b0c17df993f7f2038b57825a8436bcb5070275f7d",
+      "sha256": "60b3039a75ab0750c5ef2a1f1499c5a85a1f5dfb5cd8fbe581800d13cf4ef0bc",
       "source": "vk_hc_mix_prefill.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"

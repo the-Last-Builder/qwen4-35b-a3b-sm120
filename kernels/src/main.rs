@@ -440,6 +440,9 @@ fn inventory(name: &str) -> &'static str {
         "ple_ngram_gather" | "ple_conv_load" | "ple_conv_window" | "ple_conv_commit"
         | "moe_gate_up" | "moe_down" | "rope_trig_eval" => PREVIOUS,
         "hc_silu_inject"
+        | "hc_silu_inject_prefill"
+        | "fused_hc_add_norm_prefill"
+        | "gdn_conv_prefill_vec"
         | "hc_mix_prefill"
         | "moe_fp8_gate_up"
         | "moe_fp8_down"
@@ -498,6 +501,8 @@ fn included(name: &str, op: &str) -> bool {
                 | "expand_4stream"
                 | "fused_gated_shared_hc_combine"
                 | "gather_tail_rows"
+                | "hc_add"
+                | "hc_norm"
                 | "gdn_output"
                 | "ple_gate"
                 | "ple_silu_add"
@@ -828,6 +833,31 @@ mod tests {
     }
 
     #[test]
+    fn gdn_conv_prefill_vec_preserves_guarded_taps_and_channel_order() {
+        let ops = gdn::kernels();
+        let kernel = |name: &str| ops.iter().find(|k| k.spec.op_name == name).unwrap();
+        let scalar = kernel("gdn_conv_prefill");
+        let vector = kernel("gdn_conv_prefill_vec");
+        assert_eq!(vector.launch.grid, ["tokens", "4", "1"]);
+        assert_eq!(vector.launch.block, [256, 1, 1]);
+        assert_eq!(vector.spec.dims, scalar.spec.dims);
+        let mut params = scalar.spec.params.clone();
+        params[1]["shape"] = json!(["4096", "8"]);
+        assert_eq!(vector.spec.params, params);
+        let mut math = scalar.spec.math.clone();
+        let transpose = math.iter_mut().find(|op| op["op"] == "transpose").unwrap();
+        transpose["input"] = json!("channels");
+        math.insert(0, common::reshape("channels", "weight", &["8192", "4"]));
+        assert_eq!(vector.spec.math, math);
+        assert_eq!(vector.ptx.matches("ld.global.u32").count(), 4);
+        assert_eq!(vector.ptx.matches("setp.lt.u32").count(), 4);
+        assert_eq!(vector.ptx.matches("ld.global.v4.b32").count(), 8);
+        assert_eq!(vector.ptx.matches("st.global.v4.f32").count(), 2);
+        assert_eq!(vector.ptx.matches("fma.rn.f32").count(), 32);
+        assert!(!vector.ptx.contains("ld.global.b16"));
+    }
+
+    #[test]
     fn decode_fusions_reuse_rounded_values_and_vectorize_complete_rows() {
         let ops = kernels();
         let kernel = |name: &str| ops.iter().find(|k| k.spec.op_name == name).unwrap();
@@ -939,6 +969,7 @@ mod tests {
             ("swiglu", 1280, &[(0, 512), (512, 1024)]),
             ("moe_route", 1280, &[(1024, 1280)]),
             ("hc_silu_inject", 260, &[(0, 256), (256, 260)]),
+            ("hc_silu_inject_prefill", 260, &[(0, 256), (256, 260)]),
         ] {
             let k = ops.iter().find(|k| k.spec.op_name == name).unwrap();
             let p = k

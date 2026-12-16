@@ -215,7 +215,12 @@ pub fn store(k: &mut KernelBuilder, base: Reg64, i: Reg32, v: RegF32) {
 }
 
 pub fn load8(k: &mut KernelBuilder, addr: Reg64, offset: i32) -> [RegF32; 8] {
-    let pairs = k.ld_global_v4_b32(addr, offset).map(|pair| {
+    let pairs = k.ld_global_v4_b32(addr, offset);
+    unpack8(k, pairs)
+}
+
+pub fn unpack8(k: &mut KernelBuilder, pairs: [Reg32; 4]) -> [RegF32; 8] {
+    let pairs = pairs.map(|pair| {
         let (lo, hi) = k.unpack_bf16x2_to_f32(pair);
         [lo, hi]
     });
@@ -257,10 +262,14 @@ pub fn exp_neg_parts(k: &mut KernelBuilder, x: RegF32) -> (RegF32, RegF32) {
     (k.ex2_approx_ftz_f32(rem), scale)
 }
 
-pub fn sigmoid(k: &mut KernelBuilder, x: RegF32) -> RegF32 {
+pub fn sigmoid_denominator(k: &mut KernelBuilder, x: RegF32) -> RegF32 {
     let (frac, scale) = exp_neg_parts(k, x);
     let one = k.const_f32(1.);
-    let den = k.fma_f32(frac, scale, one);
+    k.fma_f32(frac, scale, one)
+}
+
+pub fn sigmoid(k: &mut KernelBuilder, x: RegF32) -> RegF32 {
+    let den = sigmoid_denominator(k, x);
     k.rcp_rn_f32(den)
 }
 
