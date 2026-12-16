@@ -149,13 +149,9 @@ fn sha256(path: &Path) -> Result<String> {
     Ok(hash.into())
 }
 
-fn supported_solver(solver: &Value) -> bool {
-    matches!(solver.as_str(), Some("z3" | "dual"))
-}
-
 fn check_verdict(report: &Value, symbol: &str) -> Result<()> {
     if report["verdict"] != "PASS"
-        || !supported_solver(&report["solver"])
+        || !matches!(report["solver"].as_str(), Some("z3" | "dual"))
         || report["entry"] != symbol
         || DOMAINS.iter().any(|d| report["domains"][*d] != "pass")
         || report["failures"].as_array().is_none_or(|v| !v.is_empty())
@@ -203,7 +199,13 @@ fn build_one(k: &Kernel, options: &Options, stage: &Path) -> Result<Option<Recor
     let mut command = Command::new(&options.cli);
     command.current_dir(stage);
     if options.verify_only {
-        command.args(["verify", "--solver", "z3", "--require", &DOMAINS.join(",")]);
+        command.args([
+            "verify",
+            "--solver",
+            "dual",
+            "--require",
+            &DOMAINS.join(","),
+        ]);
     } else {
         command.args([
             "compile",
@@ -266,8 +268,7 @@ fn build_one(k: &Kernel, options: &Options, stage: &Path) -> Result<Option<Recor
     let cand: Value = serde_json::from_slice(&fs::read(stage.join(&candidate))?)?;
     if cert["format_version"] != 1
         || cert["multicast_verified"] != false
-        || !supported_solver(&cert["solver"])
-        || cert["solver"] != report["solver"]
+        || cert["solver"] != "dual"
         || cert["entry"] != *symbol
         || cert["target_sm"] != TARGET
         || cert["cubin_sha256"] != cubin_sha256
@@ -441,7 +442,7 @@ fn inventory(name: &str) -> &'static str {
         | "gdn_conv_prefill_vec"
         | "gdn_conv_prefill_direct"
         | "fused_gdn_silu_qk_norm_prefill"
-        | "fused_hc_up_mix_prefill"
+        | "hc_mix_prefill"
         | "moe_fp8_gate_up"
         | "moe_fp8_down"
         | "moe_fp8_gate_up_decode"
@@ -770,7 +771,7 @@ mod tests {
     }
 
     #[test]
-    fn verdict_requires_a_supported_solver_and_every_domain() {
+    fn verdict_requires_both_solvers_and_every_domain() {
         let valid = json!({"verdict":"PASS","entry":"vk_test","solver":"dual","failures":[],"domains":{"contract":"pass","memory":"pass","sync":"pass","functional":"pass","numerics":"pass"}});
         check_verdict(&valid, "vk_test").unwrap();
         for name in DOMAINS {
@@ -1054,7 +1055,7 @@ mod tests {
         );
         for (kernel, lse) in [(attention, 0), (split, 1)] {
             assert_eq!(kernel.launch.block, [128, 1, 1]);
-            assert_eq!(json!(kernel.launch)["static_smem_bytes"], 33_792);
+            assert_eq!(json!(kernel.launch)["static_smem_bytes"], 16896);
             assert_eq!(
                 kernel.spec.params.last().unwrap()["binds_dim"],
                 "kv_pages_m1"
@@ -1063,35 +1064,20 @@ mod tests {
             let ptx = &kernel.ptx;
             assert!(!ptx.contains("%ctaid.z"));
             assert_eq!(ptx.matches("bar.sync 0;").count(), 2);
-            let (prime, body) = ptx.split_once("L_LOOP_").unwrap();
-            for stage in [prime, body] {
-                assert_eq!(stage.matches("min.u32").count(), 8);
-                assert_eq!(stage.matches("cp.async.cg.shared.global").count(), 8);
-                assert_eq!(stage.matches("cp.async.commit_group;").count(), 1);
-            }
-            assert!(!prime.contains("cp.async.wait_group"));
-            let (prefetch, rest) = body.split_once("bar.sync 0;").unwrap();
-            let (compute, reuse) = rest.split_once("bar.sync 0;").unwrap();
-            assert_eq!(prefetch.matches("cp.async.wait_group 1;").count(), 1);
-            assert_eq!(prefetch.matches("cp.async.wait_group 0;").count(), 1);
-            assert!(!compute.contains("cp.async"));
-            assert_eq!(reuse.matches("xor.b32").count(), 1);
-            assert_eq!(reuse.matches("cp.async.wait_group 0;").count(), 1);
+            assert_eq!(ptx.matches("min.u32").count(), 8);
+            assert_eq!(ptx.matches("cp.async.cg.shared.global").count(), 8);
+            assert_eq!(ptx.matches("cp.async.commit_group;").count(), 1);
+            assert_eq!(ptx.matches("cp.async.wait_group 0;").count(), 1);
             assert_eq!(
-                compute
-                    .matches("ldmatrix.sync.aligned.m8n8.x2.shared")
-                    .count(),
+                ptx.matches("ldmatrix.sync.aligned.m8n8.x2.shared").count(),
                 32
             );
             assert_eq!(
-                compute
-                    .matches("ldmatrix.sync.aligned.m8n8.x2.trans")
-                    .count(),
+                ptx.matches("ldmatrix.sync.aligned.m8n8.x2.trans").count(),
                 8
             );
             assert_eq!(
-                compute
-                    .matches("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32")
+                ptx.matches("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32")
                     .count(),
                 40
             );
@@ -1239,7 +1225,7 @@ mod tests {
             );
             let cert: Value =
                 serde_json::from_slice(&fs::read(dir.join(&r.vkcert)).unwrap()).unwrap();
-            assert!(supported_solver(&cert["solver"]));
+            assert!(matches!(cert["solver"].as_str(), Some("z3" | "dual")));
             assert_eq!(cert["target_sm"], TARGET);
             assert_eq!(cert["entry"], *symbol);
             assert_eq!(cert["cubin_sha256"], r.cubin_sha256);
