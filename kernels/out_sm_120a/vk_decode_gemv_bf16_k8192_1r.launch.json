@@ -7,9 +7,9 @@
     "1"
   ],
   "block": [
-    1024,
+    256,
     1,
     1
   ],
-  "static_smem_bytes": 128
+  "static_smem_bytes": 32
 }

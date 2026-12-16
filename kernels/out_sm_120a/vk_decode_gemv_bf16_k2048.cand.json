@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_decode_gemv_bf16_k2048",
-      "sha256": "0989e468f33ed3837514416bbea76c58d4bed88e837842953645abf18953eff7",
+      "sha256": "55ddafb54344ff684546992e0aa117c0e8d664fd2497278db8b17305f1d754c0",
       "source": "vk_decode_gemv_bf16_k2048.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"

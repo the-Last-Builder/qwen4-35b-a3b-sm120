@@ -3,7 +3,8 @@ use serde_json::json;
 
 pub fn kernels() -> Vec<Kernel> {
     vec![
-        mix(),
+        mix(false),
+        mix(true),
         silu_inject(),
         add(),
         fused_combine(),
@@ -13,15 +14,42 @@ pub fn kernels() -> Vec<Kernel> {
     ]
 }
 
-fn mix() -> Kernel {
-    let (mut s, mut k) = OpSpec::new("hc_mix");
+fn mix(prefill: bool) -> Kernel {
+    let (mut s, mut k) = OpSpec::new(if prefill { "hc_mix_prefill" } else { "hc_mix" });
     let shape = ["tokens", "4", "2048"];
     let norm = s.bf16(&mut k, "norm", &shape, "in");
     let up = s.bf16(&mut k, "up", &shape, "in");
     let out = s.bf16(&mut k, "x", &["tokens", "2048"], "out");
     s.tokens(&mut k);
-    // One channel per thread keeps the four-sigmoid dependency chain short.
+    s.math = vec![
+        pw("gate", "sigmoid", &["up"]),
+        pw("product", "mul", &["gate", "norm"]),
+        json!({"op":"reduce","input":"product","kind":"sum","axis":1,"out":"total"}),
+        constant("scaled", "scale", "total", 0.25),
+        pw("x", "cast_bf16", &["scaled"]),
+    ];
     let token = k.ctaid_x();
+    if prefill {
+        // A full token per CTA, with eight adjacent channels per thread.
+        let tid = k.tid_x();
+        let up = k.global_addr_2d(up, token, 8 * HIDDEN, tid, 16);
+        let norm = k.global_addr_2d(norm, token, 8 * HIDDEN, tid, 16);
+        let mut sums = [k.const_f32(0.); 8];
+        for stream in 0..4 {
+            let offset = (stream * HIDDEN * 2) as i32;
+            let a = load8(&mut k, up, offset);
+            let b = load8(&mut k, norm, offset);
+            for i in 0..8 {
+                let gate = sigmoid(&mut k, a[i]);
+                sums[i] = k.fma_f32(gate, b[i], sums[i]);
+            }
+        }
+        let quarter = sums.map(|v| k.mul_f32_imm(v, 0.25));
+        let dst = k.global_addr_2d(out, token, 2 * HIDDEN, tid, 16);
+        store8(&mut k, dst, 0, quarter);
+        return s.finish(k, "prefill", ["tokens", "1", "1"], 256);
+    }
+    // One channel per thread keeps the four-sigmoid dependency chain short.
     let tile = k.ctaid_y();
     let tid = k.tid_x();
     let col = k.mad_lo_u32_imm(tile, 128, tid);
@@ -37,13 +65,6 @@ fn mix() -> Kernel {
     let quarter = k.mul_f32_imm(sum, 0.25);
     let idx = k.mad_lo_u32_imm(token, HIDDEN, col);
     store(&mut k, out, idx, quarter);
-    s.math = vec![
-        pw("gate", "sigmoid", &["up"]),
-        pw("product", "mul", &["gate", "norm"]),
-        json!({"op":"reduce","input":"product","kind":"sum","axis":1,"out":"total"}),
-        constant("scaled", "scale", "total", 0.25),
-        pw("x", "cast_bf16", &["scaled"]),
-    ];
     s.finish(k, "decode_opt", ["tokens", "16", "1"], 128)
 }
 
@@ -414,8 +435,23 @@ mod tests {
     }
 
     #[test]
+    fn hc_mix_prefill_vectorizes_the_same_four_stream_mix() {
+        let k = mix(true);
+        let decode = mix(false);
+        assert_eq!(k.spec.params, decode.spec.params);
+        assert_eq!(k.spec.math, decode.spec.math);
+        assert_eq!(k.launch.grid, ["tokens", "1", "1"]);
+        assert_eq!(k.launch.block, [256, 1, 1]);
+        assert_eq!(k.ptx.matches("ld.global.v4.b32").count(), 8);
+        assert_eq!(k.ptx.matches("st.global.v4.b32").count(), 1);
+        for op in ["fma.rm.f32", "ex2.approx.ftz.f32", "rcp.rn.f32"] {
+            assert_eq!(k.ptx.matches(op).count(), 32);
+        }
+    }
+
+    #[test]
     fn hc_mix_assigns_one_channel_and_four_precise_sigmoids_per_thread() {
-        let k = mix();
+        let k = mix(false);
         assert_eq!(k.launch.grid, ["tokens", "16", "1"]);
         assert_eq!(k.launch.block, [128, 1, 1]);
         assert_eq!(k.ptx.matches("ld.global.b16").count(), 8);

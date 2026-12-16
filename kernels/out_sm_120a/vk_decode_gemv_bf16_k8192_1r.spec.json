@@ -96,12 +96,14 @@
       "shape": [
         "m",
         "n",
-        "1024",
+        "1",
+        "4",
+        "256",
         "8"
       ]
     },
     {
-      "axis": 3,
+      "axis": 5,
       "end": "1",
       "input": "vectors",
       "op": "slice",
@@ -109,7 +111,7 @@
       "start": "0"
     },
     {
-      "axis": 3,
+      "axis": 5,
       "end": "2",
       "input": "vectors",
       "op": "slice",
@@ -126,7 +128,7 @@
       "out": "vectors_sum1"
     },
     {
-      "axis": 3,
+      "axis": 5,
       "end": "3",
       "input": "vectors",
       "op": "slice",
@@ -143,7 +145,7 @@
       "out": "vectors_sum2"
     },
     {
-      "axis": 3,
+      "axis": 5,
       "end": "4",
       "input": "vectors",
       "op": "slice",
@@ -160,7 +162,7 @@
       "out": "vectors_sum3"
     },
     {
-      "axis": 3,
+      "axis": 5,
       "end": "5",
       "input": "vectors",
       "op": "slice",
@@ -177,7 +179,7 @@
       "out": "vectors_sum4"
     },
     {
-      "axis": 3,
+      "axis": 5,
       "end": "6",
       "input": "vectors",
       "op": "slice",
@@ -194,7 +196,7 @@
       "out": "vectors_sum5"
     },
     {
-      "axis": 3,
+      "axis": 5,
       "end": "7",
       "input": "vectors",
       "op": "slice",
@@ -211,7 +213,7 @@
       "out": "vectors_sum6"
     },
     {
-      "axis": 3,
+      "axis": 5,
       "end": "8",
       "input": "vectors",
       "op": "slice",
@@ -228,14 +230,81 @@
       "out": "vectors_sum7"
     },
     {
-      "axis": 2,
+      "axis": 3,
+      "end": "1",
       "input": "vectors_sum7",
+      "op": "slice",
+      "out": "vectors_sum7_0",
+      "start": "0"
+    },
+    {
+      "axis": 3,
+      "end": "2",
+      "input": "vectors_sum7",
+      "op": "slice",
+      "out": "vectors_sum7_1",
+      "start": "1"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "vectors_sum7_0",
+        "vectors_sum7_1"
+      ],
+      "op": "pointwise",
+      "out": "vectors_sum7_sum1"
+    },
+    {
+      "axis": 3,
+      "end": "3",
+      "input": "vectors_sum7",
+      "op": "slice",
+      "out": "vectors_sum7_2",
+      "start": "2"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "vectors_sum7_sum1",
+        "vectors_sum7_2"
+      ],
+      "op": "pointwise",
+      "out": "vectors_sum7_sum2"
+    },
+    {
+      "axis": 3,
+      "end": "4",
+      "input": "vectors_sum7",
+      "op": "slice",
+      "out": "vectors_sum7_3",
+      "start": "3"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "vectors_sum7_sum2",
+        "vectors_sum7_3"
+      ],
+      "op": "pointwise",
+      "out": "vectors_sum7_sum3"
+    },
+    {
+      "axis": 4,
+      "input": "vectors_sum7_sum3",
       "kind": "sum",
       "op": "reduce",
       "out": "dots"
     },
     {
+      "axis": 2,
+      "end": "1",
       "input": "dots",
+      "op": "slice",
+      "out": "dots_0",
+      "start": "0"
+    },
+    {
+      "input": "dots_0",
       "op": "reshape",
       "out": "rows",
       "shape": [

@@ -440,6 +440,7 @@ fn inventory(name: &str) -> &'static str {
         "ple_ngram_gather" | "ple_conv_load" | "ple_conv_window" | "ple_conv_commit"
         | "moe_gate_up" | "moe_down" | "rope_trig_eval" => PREVIOUS,
         "hc_silu_inject"
+        | "hc_mix_prefill"
         | "moe_fp8_gate_up"
         | "moe_fp8_down"
         | "moe_fp8_gate_up_decode"
@@ -491,7 +492,7 @@ fn included(name: &str, op: &str) -> bool {
             "add_sigmoid_gated"
                 | "decode_gemv_bf16_k256_1r"
                 | "decode_gemv_bf16_k512_1r"
-                | "decode_gemv_bf16_k4096"
+                | "decode_gemv_bf16_k4096_1r"
                 | "decode_gemv_bf16_k8192"
                 | "embed_lookup"
                 | "expand_4stream"

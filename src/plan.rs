@@ -19,7 +19,8 @@ pub const PREFILL: &str = "prefill";
 pub const PREFILL_GROUPED: &str = "prefill_grouped";
 pub const DECODE: &str = "decode";
 pub const DECODE_GROUPED: &str = "decode_grouped";
-const GROUPED_MOE_MIN_TOKENS: usize = 16;
+const DECODE_GROUPED_MIN_TOKENS: usize = 24;
+const PREFILL_GROUPED_MIN_TOKENS: usize = 16;
 pub const QSA_SPLITS: u64 = 16;
 pub const QSA_SPLIT_GROUPS: u64 = 513u64.div_ceil(QSA_SPLITS);
 const TOKENS: &str = "tokens";
@@ -844,7 +845,12 @@ pub fn plan_step(
     }
     // Select the whole projection chain before capture. Small decode steps
     // need neither the grouped metadata launches nor their immutable tables.
-    let grouped = batch.tokens.len() >= GROUPED_MOE_MIN_TOKENS;
+    let grouped_min = if decode {
+        DECODE_GROUPED_MIN_TOKENS
+    } else {
+        PREFILL_GROUPED_MIN_TOKENS
+    };
+    let grouped = batch.tokens.len() >= grouped_min;
     if grouped {
         grouped_inputs(out);
     }

@@ -286,7 +286,8 @@ fn graph_roles_profiles_and_layer_counts() {
         assert_eq!(count("hc_norm_v4"), if prefill { 0 } else { 44 });
         assert_eq!(count("hc_silu_inject"), 80);
         assert_eq!(count("hc_silu"), 1);
-        assert_eq!(count("hc_mix"), 81);
+        assert_eq!(count("hc_mix"), if prefill { 0 } else { 81 });
+        assert_eq!(count("hc_mix_prefill"), if prefill { 81 } else { 0 });
         assert_eq!(count("gather_tail_masked"), if prefill { 1 } else { 0 });
         assert!(program.calls.iter().all(|call| call.lane == 0));
     }
@@ -461,7 +462,7 @@ fn audit_verikernel_certificates() {
             }
         }
     }
-    assert_eq!(kernels.len(), 99);
+    assert_eq!(kernels.len(), 100);
     assert_eq!(graph.modules.len(), kernels.len());
     if strict {
         let deployed: serde_json::Value =
@@ -930,7 +931,7 @@ fn gemm_selects_static_output_width_and_tiles_packed_rows() {
     let view = inspect(&graph);
     for (k, one_row) in [
         (2048, true),
-        (4096, true),
+        (4096, false),
         (8192, true),
         (256, false),
         (512, false),
@@ -949,8 +950,8 @@ fn gemm_selects_static_output_width_and_tiles_packed_rows() {
         assert_eq!((small.min, small.max, many.min, many.max), (1, 1, 2, 4096));
         let n = DimExpr::param(makos::step::ParamIdx(3));
         let (blocks, threads) = if one_row {
-            (n, k as u32 / 8)
-        } else if k == 2048 {
+            (n, 256)
+        } else if matches!(k, 2048 | 4096) {
             (n.ceil_div(4), 128)
         } else {
             (n.ceil_div(8), 256)
@@ -998,7 +999,7 @@ fn gemm_selects_static_output_width_and_tiles_packed_rows() {
                 assert_eq!(view.buffers[dst.index()].shape[1], DimExpr::Const(*n));
                 *packed_counts.entry((*n, *k)).or_insert(0) += 1;
             }
-            let suffix = if *n <= 1024 || *k >= 4096 { "_1r" } else { "" };
+            let suffix = if *n <= 1024 || *k == 8192 { "_1r" } else { "" };
             assert_eq!(op.name, format!("gemm_bf16_k{k}{suffix}"), "n={n}");
             if op.name == "gemm_bf16_k2048" {
                 streaming += 1;
@@ -1418,6 +1419,9 @@ fn padded_decode_and_all_pad_graph_warmup_isolate_mutable_state() {
         (defaults.per_seq_slots, (1..=15).collect()),
         (defaults.per_seq_slots, (1..=16).collect()),
         (defaults.per_seq_slots, vec![0; 16]),
+        (defaults.per_seq_slots, (1..=23).collect()),
+        (defaults.per_seq_slots, (1..=24).collect()),
+        (defaults.per_seq_slots, vec![0; 24]),
         (defaults.per_seq_slots, (1..=31).collect()),
         (32, (1..=31).collect()),
     ] {
@@ -1440,7 +1444,7 @@ fn padded_decode_and_all_pad_graph_warmup_isolate_mutable_state() {
             slot_ids: BTreeMap::from([(state::SEQUENCE.into(), slots.clone())]),
             ..Default::default()
         };
-        let grouped = seqs >= 16;
+        let grouped = seqs >= 24;
         let expected = if grouped { "decode_grouped" } else { "decode" };
         assert_eq!(pkg.plan_step(&batch, &mut out).program_name, expected);
         assert_eq!(out.vars["tokens"], seqs as u64);

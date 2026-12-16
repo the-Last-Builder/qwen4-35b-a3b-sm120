@@ -162,7 +162,7 @@ fn kernel(
 // Projection N is fixed at graph construction. A launch has only one
 // `when` range, reserved for the dynamic packed row count M.
 fn one_row_gemv(k: u64, n: u64) -> bool {
-    n <= 1024 || matches!(k, 4096 | 8192)
+    n <= 1024 || k == 8192
 }
 
 fn dense(
@@ -172,8 +172,8 @@ fn dense(
     one_row: bool,
 ) -> Result<OpId, Diagnostic> {
     let (suffix, grid_x, threads) = if one_row {
-        ("_1r", "n", k as u32 / 8)
-    } else if k == crate::config::HIDDEN {
+        ("_1r", "n", if k == 8192 { 256 } else { k as u32 / 8 })
+    } else if k >= crate::config::HIDDEN {
         ("", "cdiv(n, 4)", 128)
     } else {
         ("", "cdiv(n, 8)", 256)
@@ -279,6 +279,7 @@ declare_ops! {
     hc_silu ["tokens", "1", "1"; 256] (x: Update(BF16), tokens: Dim);
     hc_silu_inject ["tokens", "1", "1"; 256] (projected: Read(BF16), low: Write(BF16), inject: Write(BF16), tokens: Dim);
     hc_mix ["tokens", "16", "1"; 128] (norm: Read(BF16), up: Read(BF16), x: Write(BF16), tokens: Dim);
+    hc_mix_prefill ["tokens", "1", "1"; 256] (norm: Read(BF16), up: Read(BF16), x: Write(BF16), tokens: Dim);
     hc_add ["4*tokens", "1", "1"; 256] (h: Update(BF16), y: Read(BF16), inject: Read(BF16), tokens: Dim);
 
     ple_ngram_gather ["tokens", "16", "1"; 32] (table: Read(FP8E4M3), rows: Read(U32), scale: Read(BF16), embedding: Write(BF16), tokens: Dim);
@@ -373,7 +374,7 @@ mod tests {
     fn one_row_gemv_selects_the_inclusive_width_boundary() {
         for k in [256, 512, 2048, 4096, 8192] {
             assert!(one_row_gemv(k, 1024), "k={k}");
-            assert_eq!(one_row_gemv(k, 1025), k >= 4096, "k={k}");
+            assert_eq!(one_row_gemv(k, 1025), k == 8192, "k={k}");
         }
     }
 }

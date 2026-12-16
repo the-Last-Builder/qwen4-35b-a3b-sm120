@@ -18,7 +18,14 @@ fn decode_one_row(width: u32) -> Kernel {
     s.dim(&mut k, "m", 1, 8);
     let row = k.ctaid_x();
     let token = k.ctaid_y();
-    let threads = width / 8;
+    let steps = if width == 8192 {
+        // Schedule all four vector pairs before the first dependent operation.
+        k.maxnreg(48);
+        4
+    } else {
+        1
+    };
+    let threads = width / (8 * steps);
     let tid = if threads == 32 {
         k.laneid()
     } else {
@@ -26,12 +33,17 @@ fn decode_one_row(width: u32) -> Kernel {
     };
     let xp = k.global_addr_2d(x, token, 2 * width, tid, 16);
     let wp = k.global_addr_2d(w, row, 2 * width, tid, 16);
-    let a = load8(&mut k, xp, 0);
-    let b = load8(&mut k, wp, 0);
-    let mut partial = k.const_f32(0.);
-    for i in 0..8 {
-        partial = k.fma_f32(a[i], b[i], partial);
-    }
+    let partial = if steps > 1 {
+        stream_dot(&mut k, xp, wp, threads, steps)
+    } else {
+        let a = load8(&mut k, xp, 0);
+        let b = load8(&mut k, wp, 0);
+        let mut partial = k.const_f32(0.);
+        for i in 0..8 {
+            partial = k.fma_f32(a[i], b[i], partial);
+        }
+        partial
+    };
     // Only warp sums cross shared memory. The one-warp case needs no barrier.
     let thread = k.tid_x();
     let leader = k.setp_eq_u32_imm(thread, 0);
@@ -50,21 +62,25 @@ fn decode_one_row(width: u32) -> Kernel {
             write(k, total);
         });
     }
-    s.math = vec![
-        reshape("input", "x", &["m", "1", &size]),
-        pw("products", "mul", &["input", "w"]),
-        reshape(
-            "vectors",
-            "products",
-            &["m", "n", &threads.to_string(), "8"],
-        ),
-    ];
-    let lanes = sum_slices(&mut s, "vectors", 3, 8);
-    s.math.extend([
-        json!({"op":"reduce","out":"dots","input":lanes,"kind":"sum","axis":2}),
-        reshape("rows", "dots", &["m", "n"]),
-        pw("out", "cast_bf16", &["rows"]),
-    ]);
+    if steps > 1 {
+        stream_spec(&mut s, &size, threads, steps, 1);
+    } else {
+        s.math = vec![
+            reshape("input", "x", &["m", "1", &size]),
+            pw("products", "mul", &["input", "w"]),
+            reshape(
+                "vectors",
+                "products",
+                &["m", "n", &threads.to_string(), "8"],
+            ),
+        ];
+        let lanes = sum_slices(&mut s, "vectors", 3, 8);
+        s.math.extend([
+            json!({"op":"reduce","out":"dots","input":lanes,"kind":"sum","axis":2}),
+            reshape("rows", "dots", &["m", "n"]),
+            pw("out", "cast_bf16", &["rows"]),
+        ]);
+    }
     s.finish(k, "decode_opt", ["n", "m", "1"], threads)
 }
 
@@ -78,69 +94,30 @@ fn decode(width: u32) -> Kernel {
     s.dim(&mut k, "m", 1, 8);
     let tile = k.ctaid_x();
     let token = k.ctaid_y();
-    let tid = k.tid_x();
     let warp = k.warpid();
-    let stream = width == HIDDEN;
-    let rows = if stream { 4 } else { 8 };
-    let row = k.mad_lo_u32_imm(tile, rows, warp);
-    let lane = k.laneid();
-    let xp = k.global_addr_1d(x, token, 2 * width);
-    let stripes = width.div_ceil(2048);
-    let steps = width.min(2048) / 256;
-    let mut planes = Vec::new();
-    if !stream {
-        for stripe in 0..stripes {
-            planes.push(stage_bf16_stripe(&mut k, xp, tid, width, stripe));
-        }
-        // Even a partial final tile must participate in staging.
-        k.bar_sync();
+    // K=2048 has enough rows to favor occupancy. The 2048-output K=4096
+    // projection has only 512 CTAs, so allow more vector loads in flight.
+    if width == HIDDEN {
+        k.maxnreg(48);
+    } else if width == 4096 {
+        k.maxnreg(96);
     }
+    let rows = if width <= 512 { 8 } else { 4 };
+    let row = k.mad_lo_u32_imm(tile, rows, warp);
     let tail = k.setp_ge_u32(row, n);
     k.return_if(tail);
+    let lane = k.laneid();
+    let xp = k.global_addr_2d(x, token, 2 * width, lane, 16);
     let wp = k.global_addr_2d(w, row, 2 * width, lane, 16);
+    let stripes = width.div_ceil(HIDDEN);
+    let steps = width.min(HIDDEN) / 256;
     let mut total = k.const_f32(0.);
     for stripe in 0..stripes {
-        let mut sums: [_; 8] = std::array::from_fn(|_| k.const_f32(0.));
-        if stream {
-            // Four independent warps stream the same 4 KiB activation row
-            // through cache. Keep the original eight FP32 accumulation chains.
-            let xp = k.global_addr_1d(xp, lane, 16);
-            // Keep at most half the K row in flight at once, without a
-            // shared-memory staging barrier or changing any dot products.
-            let start = k.const_u32(0);
-            let end = k.const_u32(2);
-            k.while_lt_u32_step(start, end, 1, |k, part| {
-                let w = k.global_addr_1d(wp, part, 2048);
-                let x = k.global_addr_1d(xp, part, 2048);
-                for offset in [0, 512, 1024, 1536] {
-                    let weights = load8(k, w, offset);
-                    let input = load8(k, x, offset);
-                    for j in 0..8 {
-                        k.fma_f32_into(sums[j], input[j], weights[j], sums[j]);
-                    }
-                }
-            });
-        } else {
-            let bases = &planes[stripe as usize];
-            let vector_len = bases.len() as u32;
-            for step in 0..steps {
-                let offset = stripe * 4096 + step * 512;
-                let weights = load8(&mut k, wp, offset as i32);
-                for (j, b) in weights.into_iter().enumerate() {
-                    let start = k.mad_lo_u32_imm(lane, 32 / vector_len, bases[j % bases.len()]);
-                    let addr = k.add_u32_imm(start, 4 * ((256 * step + j as u32) / vector_len));
-                    let a = k.ld_shared_f32(addr);
-                    sums[j] = k.fma_f32(a, b, sums[j]);
-                }
-            }
-        }
-        for half in [4, 2, 1] {
-            for j in 0..half {
-                sums[j] = k.add_f32(sums[j], sums[j + half]);
-            }
-        }
-        let part = k.warp_reduce_sum_f32(sums[0]);
-        total = k.add_f32(total, part);
+        let x = k.add_u64_imm(xp, u64::from(stripe) * 4096);
+        let w = k.add_u64_imm(wp, u64::from(stripe) * 4096);
+        let partial = stream_dot(&mut k, x, w, 32, steps);
+        let sum = k.warp_reduce_sum_f32(partial);
+        total = k.add_f32(total, sum);
     }
     let leader = k.setp_eq_u32_imm(lane, 0);
     k.if_then(leader, |k| {
@@ -148,10 +125,46 @@ fn decode(width: u32) -> Kernel {
         let dst = k.mad_wide_u32(token, stride, out);
         store(k, dst, row, total);
     });
-    // The flattened K order is stripe, warp step, lane, vector element.
-    // Keep each warp reduction explicit in the proof, as in the PTX.
+    stream_spec(&mut s, &size, 32, steps, stripes);
+    let grid = if rows == 4 {
+        "cdiv(n, 4)"
+    } else {
+        "cdiv(n, 8)"
+    };
+    s.finish(k, "decode_opt", [grid, "m", "1"], rows * 32)
+}
+
+// A thread owns eight adjacent BF16 values from each successive stripe.
+fn stream_dot(k: &mut KernelBuilder, x: Reg64, w: Reg64, threads: u32, steps: u32) -> RegF32 {
+    let mut sums = [k.const_f32(0.); 8];
+    // Load two steps before consuming either. This gives ptxas independent
+    // memory operations without keeping the entire unroll live at once.
+    for pair in (0..steps).step_by(2) {
+        let vectors: Vec<_> = (pair..(pair + 2).min(steps))
+            .map(|step| {
+                let offset = (step * threads * 16) as i32;
+                (load8(k, w, offset), load8(k, x, offset))
+            })
+            .collect();
+        for (weights, input) in vectors {
+            for j in 0..8 {
+                sums[j] = k.fma_f32(input[j], weights[j], sums[j]);
+            }
+        }
+    }
+    for half in [4, 2, 1] {
+        for j in 0..half {
+            sums[j] = k.add_f32(sums[j], sums[j + half]);
+        }
+    }
+    sums[0]
+}
+
+fn stream_spec(s: &mut OpSpec, size: &str, threads: u32, steps: u32, stripes: u32) {
+    // Flatten K as stripe, step, thread, vector element. Reduce across
+    // 32 threads for a warp-owned row or 256 for a block-owned row.
     s.math = vec![
-        reshape("input", "x", &["m", "1", &size]),
+        reshape("input", "x", &["m", "1", size]),
         pw("products", "mul", &["input", "w"]),
         reshape(
             "vectors",
@@ -161,22 +174,20 @@ fn decode(width: u32) -> Kernel {
                 "n",
                 &stripes.to_string(),
                 &steps.to_string(),
-                "32",
+                &threads.to_string(),
                 "8",
             ],
         ),
     ];
-    let vectors = sum_slices(&mut s, "vectors", 5, 8);
-    let lanes = sum_slices(&mut s, &vectors, 3, steps);
+    let vectors = sum_slices(s, "vectors", 5, 8);
+    let lanes = sum_slices(s, &vectors, 3, steps);
     s.math
         .push(json!({"op":"reduce","out":"dots","input":lanes,"kind":"sum","axis":4}));
-    let sum = sum_slices(&mut s, "dots", 2, stripes);
+    let sum = sum_slices(s, "dots", 2, stripes);
     s.math.extend([
         reshape("rows", &sum, &["m", "n"]),
         pw("out", "cast_bf16", &["rows"]),
     ]);
-    let grid = if stream { "cdiv(n, 4)" } else { "cdiv(n, 8)" };
-    s.finish(k, "decode_opt", [grid, "m", "1"], rows * 32)
 }
 
 fn sum_slices(s: &mut OpSpec, input: &str, axis: u32, count: u32) -> String {
@@ -197,51 +208,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn decode_one_row_reads_one_vector_per_operand_and_shares_only_warp_sums() {
+    fn decode_one_row_shares_only_warp_sums_and_unrolls_four_vectors_at_8192() {
         for width in [256, 512, 2048, 4096, 8192] {
             let kernel = decode_one_row(width);
+            let threads = if width == 8192 { 256 } else { width / 8 };
+            let vectors = if width == 8192 { 4 } else { 1 };
             assert_eq!(kernel.spec.dims["m"], json!({"min":1,"max":8}));
             assert_eq!(kernel.launch.grid, ["n", "m", "1"]);
-            assert_eq!(kernel.launch.block, [width / 8, 1, 1]);
-            assert_eq!(kernel.ptx.matches("ld.global.v4.b32").count(), 2);
+            assert_eq!(kernel.launch.block, [threads, 1, 1]);
+            assert_eq!(kernel.ptx.matches("ld.global.v4.b32").count(), vectors * 2);
+            assert_eq!(kernel.ptx.matches("fma.rn.f32").count(), vectors * 8);
             assert_eq!(kernel.ptx.matches("shfl.sync.bfly.b32").count(), 5);
             let shared = usize::from(width > 256);
             assert_eq!(kernel.ptx.matches("bar.sync").count(), shared);
             assert_eq!(kernel.ptx.matches("st.shared.f32").count(), shared);
             assert_eq!(
                 kernel.ptx.matches("ld.shared.f32").count(),
-                shared * width as usize / 256
+                shared * threads as usize / 32
             );
         }
     }
 
     #[test]
-    fn decode_gemv_streams_four_rows_without_a_barrier_at_hidden_width() {
-        let kernel = decode(2048);
-        assert_eq!(kernel.launch.grid, ["cdiv(n, 4)", "m", "1"]);
-        assert_eq!(kernel.launch.block, [128, 1, 1]);
-        let (_, body) = kernel.ptx.split_once("L_LOOP_").unwrap();
-        assert_eq!(body.matches("ld.global.v4.b32").count(), 8);
-        assert_eq!(body.matches("fma.rn.f32").count(), 32);
-        assert!(!kernel.ptx.contains(".shared"));
-        assert!(!kernel.ptx.contains("bar.sync"));
-        assert_eq!(VOCAB.div_ceil(4), 62080);
-    }
-
-    #[test]
-    fn decode_gemv_stages_one_input_row_and_reads_w_by_aligned_vectors() {
-        for width in [256, 512, 4096, 8192] {
+    fn decode_streams_aligned_vector_pairs_per_warp_without_staging() {
+        for (width, rows) in [(256, 8), (512, 8), (2048, 4), (4096, 4), (8192, 4)] {
             let kernel = decode(width);
+            let grid = format!("cdiv(n, {rows})");
             assert_eq!(kernel.spec.dims["m"], json!({"min":1,"max":8}));
-            assert_eq!(kernel.launch.grid, ["cdiv(n, 8)", "m", "1"]);
-            assert_eq!(kernel.launch.block, [256, 1, 1]);
-            let (stage, dot) = kernel.ptx.split_once("bar.sync 0;").unwrap();
-            assert_eq!(stage.matches("st.shared.f32").count(), width as usize / 256);
-            assert_eq!(
-                dot.matches("ld.global.v4.b32").count(),
-                width as usize / 256
-            );
-            assert_eq!(dot.matches("ld.shared.f32").count(), width as usize / 32);
+            assert_eq!(kernel.launch.grid, [grid.as_str(), "m", "1"]);
+            assert_eq!(kernel.launch.block, [rows * 32, 1, 1]);
+            let vectors = width as usize / 256;
+            assert_eq!(kernel.ptx.matches("ld.global.v4.b32").count(), 2 * vectors);
+            assert_eq!(kernel.ptx.matches("fma.rn.f32").count(), 8 * vectors);
+            assert_eq!(kernel.ptx.matches("st.global.b16").count(), 1);
+            assert!(!kernel.ptx.contains("L_LOOP_"));
+            assert!(!kernel.ptx.contains(".shared"));
+            assert!(!kernel.ptx.contains("bar.sync"));
         }
+        assert_eq!(VOCAB.div_ceil(4), 62080);
     }
 }

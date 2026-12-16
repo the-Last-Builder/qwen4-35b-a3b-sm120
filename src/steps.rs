@@ -493,7 +493,12 @@ impl Step<'_> {
             );
         }
         self.project(w.low_rank, m.up, w.up, t);
-        self.rows(ops.hc_mix, &[w.norm, w.up, w.x], t);
+        let mix = if self.decode {
+            ops.hc_mix
+        } else {
+            ops.hc_mix_prefill
+        };
+        self.rows(mix, &[w.norm, w.up, w.x], t);
     }
 
     fn ple(&mut self, p: &Ple) {
