@@ -1,0 +1,443 @@
+{
+  "op_name": "moe_group_sort_m64",
+  "dims": {
+    "chunks": {
+      "max": 512,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "experts",
+      "shape": [
+        "chunks",
+        "128"
+      ],
+      "value_range": {
+        "max": 256.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "prefix",
+      "shape": [
+        "chunks",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "bases",
+      "shape": [
+        "32",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "offsets",
+      "shape": [
+        "256"
+      ],
+      "value_range": {
+        "max": 2304.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "slot_ids",
+      "shape": [
+        "128"
+      ],
+      "value_range": {
+        "max": 127.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "destinations",
+      "shape": [
+        "chunks",
+        "128"
+      ]
+    },
+    {
+      "binds_dim": "chunks",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "chunks",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "input": "slot_ids",
+      "op": "reshape",
+      "out": "rows",
+      "shape": [
+        "128",
+        "1"
+      ]
+    },
+    {
+      "input": "slot_ids",
+      "op": "reshape",
+      "out": "cols",
+      "shape": [
+        "1",
+        "128"
+      ]
+    },
+    {
+      "func": "cmp_lt",
+      "inputs": [
+        "cols",
+        "rows"
+      ],
+      "op": "pointwise",
+      "out": "lt"
+    },
+    {
+      "input": "experts",
+      "op": "reshape",
+      "out": "lhs",
+      "shape": [
+        "chunks",
+        "128",
+        "1"
+      ]
+    },
+    {
+      "input": "experts",
+      "op": "reshape",
+      "out": "rhs",
+      "shape": [
+        "chunks",
+        "1",
+        "128"
+      ]
+    },
+    {
+      "func": "cmp_eq",
+      "inputs": [
+        "lhs",
+        "rhs"
+      ],
+      "op": "pointwise",
+      "out": "eq"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "lt",
+        "eq"
+      ],
+      "op": "pointwise",
+      "out": "matches"
+    },
+    {
+      "input": "matches",
+      "op": "reshape",
+      "out": "lanes",
+      "shape": [
+        "chunks",
+        "128",
+        "32",
+        "4"
+      ]
+    },
+    {
+      "axis": 3,
+      "end": "1",
+      "input": "lanes",
+      "op": "slice",
+      "out": "v0",
+      "start": "0"
+    },
+    {
+      "axis": 3,
+      "end": "2",
+      "input": "lanes",
+      "op": "slice",
+      "out": "v1",
+      "start": "1"
+    },
+    {
+      "axis": 3,
+      "end": "3",
+      "input": "lanes",
+      "op": "slice",
+      "out": "v2",
+      "start": "2"
+    },
+    {
+      "axis": 3,
+      "end": "4",
+      "input": "lanes",
+      "op": "slice",
+      "out": "v3",
+      "start": "3"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "v0",
+        "v1"
+      ],
+      "op": "pointwise",
+      "out": "pair"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "pair",
+        "v2"
+      ],
+      "op": "pointwise",
+      "out": "triple"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "triple",
+        "v3"
+      ],
+      "op": "pointwise",
+      "out": "local"
+    },
+    {
+      "input": "local",
+      "op": "reshape",
+      "out": "terms",
+      "shape": [
+        "chunks",
+        "128",
+        "32"
+      ]
+    },
+    {
+      "axis": 2,
+      "input": "terms",
+      "kind": "sum",
+      "op": "reduce",
+      "out": "count"
+    },
+    {
+      "const_f64": 256.0,
+      "func": "cmp_lt",
+      "inputs": [
+        "experts"
+      ],
+      "op": "pointwise",
+      "out": "valid"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "where",
+      "inputs": [
+        "valid",
+        "count"
+      ],
+      "op": "pointwise",
+      "out": "within"
+    },
+    {
+      "axis": 0,
+      "end": "1",
+      "input": "offsets",
+      "op": "slice",
+      "out": "first_tile",
+      "start": "0"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "first_tile"
+      ],
+      "op": "pointwise",
+      "out": "zero_tile"
+    },
+    {
+      "axis": 0,
+      "inputs": [
+        "offsets",
+        "zero_tile"
+      ],
+      "op": "concat",
+      "out": "padded_offsets"
+    },
+    {
+      "axis": 1,
+      "end": "1",
+      "input": "prefix",
+      "op": "slice",
+      "out": "first_col",
+      "start": "0"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "first_col"
+      ],
+      "op": "pointwise",
+      "out": "zero_col"
+    },
+    {
+      "axis": 1,
+      "inputs": [
+        "prefix",
+        "zero_col"
+      ],
+      "op": "concat",
+      "out": "padded_prefix"
+    },
+    {
+      "indices": "experts",
+      "op": "gather",
+      "out": "tile",
+      "table": "padded_offsets"
+    },
+    {
+      "const_f64": 64.0,
+      "func": "scale",
+      "inputs": [
+        "tile"
+      ],
+      "op": "pointwise",
+      "out": "base"
+    },
+    {
+      "axis": 1,
+      "batch_dims": 1,
+      "indices": "experts",
+      "op": "gather",
+      "out": "across",
+      "table": "padded_prefix"
+    },
+    {
+      "input": "bases",
+      "op": "reshape",
+      "out": "groups",
+      "shape": [
+        "32",
+        "1",
+        "256"
+      ]
+    },
+    {
+      "axis": 1,
+      "inputs": [
+        "groups",
+        "groups",
+        "groups",
+        "groups",
+        "groups",
+        "groups",
+        "groups",
+        "groups",
+        "groups",
+        "groups",
+        "groups",
+        "groups",
+        "groups",
+        "groups",
+        "groups",
+        "groups"
+      ],
+      "op": "concat",
+      "out": "repeated"
+    },
+    {
+      "input": "repeated",
+      "op": "reshape",
+      "out": "expanded",
+      "shape": [
+        "512",
+        "256"
+      ]
+    },
+    {
+      "axis": 0,
+      "end": "chunks",
+      "input": "expanded",
+      "op": "slice",
+      "out": "active",
+      "start": "0"
+    },
+    {
+      "axis": 1,
+      "inputs": [
+        "active",
+        "zero_col"
+      ],
+      "op": "concat",
+      "out": "padded_bases"
+    },
+    {
+      "axis": 1,
+      "batch_dims": 1,
+      "indices": "experts",
+      "op": "gather",
+      "out": "coarse",
+      "table": "padded_bases"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "base",
+        "across"
+      ],
+      "op": "pointwise",
+      "out": "partial"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "partial",
+        "coarse"
+      ],
+      "op": "pointwise",
+      "out": "start"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "start",
+        "within"
+      ],
+      "op": "pointwise",
+      "out": "destinations"
+    }
+  ]
+}

@@ -98,7 +98,7 @@ fn graph_roles_profiles_and_layer_counts() {
         caps.tool_parser_hint,
     )
     .unwrap();
-    assert_eq!(roles.step_programs.len(), 4);
+    assert_eq!(roles.step_programs.len(), 5);
     assert!(roles.outputs.contains_key(&OutputRole::Logits));
     assert!(roles.outputs.contains_key(&OutputRole::SampledTokens));
     pkg.weight_bindings()
@@ -132,6 +132,8 @@ fn graph_roles_profiles_and_layer_counts() {
         assert_eq!(table.shape[0], var("seqs").clamp(2, 94) + 2);
     }
     for program in &view.programs {
+        let m64 = program.name == "prefill_grouped_m64";
+        let tile_rows = if m64 { 64u64 } else { 32 };
         // Verify the actual scalar expressions, not just the native parameter names.
         for call in &program.calls {
             let op = &view.ops[call.op.index()];
@@ -146,8 +148,8 @@ fn graph_roles_profiles_and_layer_counts() {
                     "hist_cap" => var("seqs") * 3 + 1,
                     "padded_rows" => {
                         (var("tokens").clamp(0, 32) * 8
-                            + var("tokens").clamp(32, 8192 - 32).ceil_div(4))
-                            * 32
+                            + var("tokens").clamp(32, 8192 - 32).ceil_div(tile_rows / 8))
+                            * tile_rows
                     }
                     _ => continue,
                 };
@@ -158,11 +160,17 @@ fn graph_roles_profiles_and_layer_counts() {
             let op = graph.op_id(name).unwrap();
             program.calls.iter().filter(|call| call.op == op).count()
         };
-        let prefill = matches!(program.name.as_str(), "prefill" | "prefill_grouped");
-        let grouped = matches!(program.name.as_str(), "decode_grouped" | "prefill_grouped");
+        let prefill = matches!(
+            program.name.as_str(),
+            "prefill" | "prefill_grouped" | "prefill_grouped_m64"
+        );
+        let grouped = matches!(
+            program.name.as_str(),
+            "decode_grouped" | "prefill_grouped" | "prefill_grouped_m64"
+        );
         let calls = match program.name.as_str() {
             "prefill" => 9355,
-            "prefill_grouped" => 9755,
+            "prefill_grouped" | "prefill_grouped_m64" => 9755,
             "decode" => 1221,
             "decode_grouped" => 1661,
             name => panic!("unexpected program {name}"),
@@ -254,10 +262,21 @@ fn graph_roles_profiles_and_layer_counts() {
             count("moe_fp8_quant_act_bf16"),
             if grouped { 0 } else { 120 }
         );
-        assert_eq!(
-            count("moe_fp8_grouped_gate_up_mma"),
-            if grouped { 80 } else { 0 }
-        );
+        for (op, calls) in [
+            ("moe_group_offsets", 40),
+            ("moe_group_sort", 40),
+            ("moe_group_init", 1),
+            ("moe_group_clear", 39),
+            ("moe_fp8_grouped_gate_up_mma", 80),
+            ("moe_fp8_grouped_down_mma", 40),
+        ] {
+            assert_eq!(count(op), if grouped && !m64 { calls } else { 0 }, "{op}");
+            assert_eq!(
+                count(&format!("{op}_m64")),
+                if m64 { calls } else { 0 },
+                "{op}_m64"
+            );
+        }
         for op in [
             "moe_fp8_quant_act_e4m3",
             "moe_pad_experts_16",
@@ -265,17 +284,12 @@ fn graph_roles_profiles_and_layer_counts() {
             "moe_group_prefix",
             "moe_group_counts",
             "moe_group_sizes",
-            "moe_group_offsets",
-            "moe_group_sort",
             "moe_group_tiles",
             "moe_pack_e4m3",
             "moe_group_swiglu",
-            "moe_fp8_grouped_down_mma",
         ] {
             assert_eq!(count(op), if grouped { 40 } else { 0 }, "{op}");
         }
-        assert_eq!(count("moe_group_init"), usize::from(grouped));
-        assert_eq!(count("moe_group_clear"), if grouped { 39 } else { 0 });
         for op in ["fused_hc_add_norm", "fused_moe_merge_hc_add"] {
             assert_eq!(count(op), if prefill { 0 } else { 40 }, "{op}");
         }
@@ -317,7 +331,10 @@ fn prefill_residuals_reach_the_next_norm_before_injection_reuse() {
     let weight = |path: &str| buffer(&format!("model.language_model.{path}.weight"));
     let tokens = DimExpr::var(graph.var_id("tokens").unwrap());
     for program in &view.programs {
-        if !matches!(program.name.as_str(), "prefill" | "prefill_grouped") {
+        if !matches!(
+            program.name.as_str(),
+            "prefill" | "prefill_grouped" | "prefill_grouped_m64"
+        ) {
             continue;
         }
         let mut pending = false;
@@ -556,7 +573,7 @@ fn audit_verikernel_certificates() {
             }
         }
     }
-    assert_eq!(kernels.len(), 102);
+    assert_eq!(kernels.len(), 108);
     assert_eq!(graph.modules.len(), kernels.len());
     if strict {
         let deployed: serde_json::Value =
@@ -630,6 +647,7 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
     for (name, calls) in [
         ("prefill", 1675 + depth_calls),
         ("prefill_grouped", 2075 + depth_calls),
+        ("prefill_grouped_m64", 2075 + depth_calls),
         ("decode", 1221),
         ("decode_grouped", 1661),
     ] {
@@ -649,9 +667,9 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
         ("gdn_qk", 8193),
         ("mixed", 8192),
         ("wy_w_0", 224),
-        ("moe_down_0", 73_728),
-        ("moe_sorted", 73_728),
-        ("moe_sorted_scales", 73_728),
+        ("moe_down_0", 81_920),
+        ("moe_sorted", 81_920),
+        ("moe_sorted_scales", 81_920),
     ] {
         assert_eq!(
             view.buffers[graph.buf_id(name).unwrap().index()].shape[0],
@@ -1504,7 +1522,7 @@ fn wy_full_batch_uses_all_depths() {
     let batch = one_slot(0, &[42; 8192]);
     assert_eq!(
         pkg.plan_step(&batch, &mut out).program_name,
-        "prefill_grouped"
+        "prefill_grouped_m64"
     );
     assert_eq!(out.vars["gdn_chunks"], 128);
     assert_eq!(out.vars["gdn_num_chunks"], 128);
@@ -1694,6 +1712,9 @@ fn padded_decode_and_all_pad_graph_warmup_isolate_mutable_state() {
                 grouped.then_some(words * 4)
             );
         }
+        if grouped {
+            assert_eq!(word(&out, "ceil_tiles", 33), 2f32.to_bits());
+        }
         assert!(!out.vars.contains_key("gdn_chunks"));
         for name in [
             "index_rows",
@@ -1819,7 +1840,7 @@ fn packed_shared_projection_feeds_routing_and_merge_in_every_program() {
         let (merge, weights) = match program.name.as_str() {
             "decode" | "decode_grouped" => ("fused_moe_merge_hc_add", 1),
             "prefill" => ("moe_merge", 1),
-            "prefill_grouped" => ("moe_group_merge", 2),
+            "prefill_grouped" | "prefill_grouped_m64" => ("moe_group_merge", 2),
             name => panic!("unexpected program {name}"),
         };
         let mut layer = 0;
@@ -1870,18 +1891,19 @@ fn grouped_experts_pad_routing_but_gather_only_real_destinations() {
     let view = inspect(&graph);
     let tokens = DimExpr::var(graph.var_id("tokens").unwrap());
     let chunks = tokens.clone().ceil_div(16);
-    let tiles = tokens.clone().clamp(0, 32) * 8 + tokens.clone().clamp(32, 8192 - 32).ceil_div(4);
+    let tile_count = |divisor| {
+        tokens.clone().clamp(0, 32) * 8 + tokens.clone().clamp(32, 8192 - 32).ceil_div(divisor)
+    };
     let buffer = |name: &str| CallArg::Buffer {
         buf: graph.buf_id(name).unwrap(),
         byte_offset: 0u64.into(),
     };
-    let padded_rows = tiles.clone() * 32;
     let groups = tokens.clone().ceil_div(256);
     for (name, shape) in [
         ("moe_prefix", [groups.clone(), 4096.into()]),
         ("moe_group_sums", [groups.clone(), 256.into()]),
         ("moe_group_bases", [32.into(), 256.into()]),
-        ("moe_pad_rows", [256.into(), 32.into()]),
+        ("moe_pad_rows", [256.into(), 64.into()]),
     ] {
         assert_eq!(
             view.buffers[graph.buf_id(name).unwrap().index()].shape,
@@ -1892,7 +1914,7 @@ fn grouped_experts_pad_routing_but_gather_only_real_destinations() {
     for name in ["moe_gate", "moe_up"] {
         assert_eq!(
             view.buffers[graph.buf_id(name).unwrap().index()].shape,
-            [tiles.clone() * 32, 512.into()]
+            [tile_count(8) * 64, 512.into()]
         );
     }
     let padded = buffer("moe_experts_pad");
@@ -1901,14 +1923,22 @@ fn grouped_experts_pad_routing_but_gather_only_real_destinations() {
         let id = graph.buf_id(name).unwrap();
         assert_eq!(view.buffers[id.index()].shape, [chunks.clone(), 128.into()]);
     }
-    for program in ["decode_grouped", "prefill_grouped"] {
+    for program in ["decode_grouped", "prefill_grouped", "prefill_grouped_m64"] {
+        let m64 = program == "prefill_grouped_m64";
+        let tiles = tile_count(if m64 { 8 } else { 4 });
+        let padded_rows = tiles.clone() * if m64 { 64u64 } else { 32 };
+        let swiglu_tiles = if m64 {
+            tiles.clone() * 2
+        } else {
+            tiles.clone()
+        };
         let grouped = view.programs.iter().find(|p| p.name == program).unwrap();
         let mut layer = 0;
         let mut projections = ["gate", "up"].into_iter();
         for call in &grouped.calls {
             let op = &view.ops[call.op.index()];
             let args = &call.args;
-            let dim = match op.name.as_str() {
+            let dim = match op.name.trim_end_matches("_m64") {
                 "moe_pad_experts_16" => {
                     assert_eq!(args[0], buffer("selected_experts"));
                     assert_eq!(args[1], padded);
@@ -1997,7 +2027,7 @@ fn grouped_experts_pad_routing_but_gather_only_real_destinations() {
                     assert_eq!(args[1], buffer("moe_up"));
                     assert_eq!(args[2], buffer("moe_quantized"));
                     assert_eq!(args[3], buffer("moe_act_scale"));
-                    &tiles
+                    &swiglu_tiles
                 }
                 "moe_fp8_quant_act_e4m3" => {
                     assert_eq!(args[0], buffer("mixed"));
@@ -2029,28 +2059,32 @@ fn grouped_prefill_dispatch_and_immutable_routing_tables() {
         (31, "prefill_grouped"),
         (32, "prefill_grouped"),
         (458, "prefill_grouped"),
-        (1025, "prefill_grouped"),
-        (4095, "prefill_grouped"),
-        (4096, "prefill_grouped"),
-        (4097, "prefill_grouped"),
-        (8191, "prefill_grouped"),
-        (8192, "prefill_grouped"),
+        (1024, "prefill_grouped"),
+        (1025, "prefill_grouped_m64"),
+        (4095, "prefill_grouped_m64"),
+        (4096, "prefill_grouped_m64"),
+        (4097, "prefill_grouped_m64"),
+        (8191, "prefill_grouped_m64"),
+        (8192, "prefill_grouped_m64"),
         (8193, "invalid_batch"),
         (1, "decode"),
     ] {
         let batch = one_slot(0, &vec![42; tokens]);
         assert_eq!(pkg.plan_step(&batch, &mut out).program_name, program);
-        if program == "prefill_grouped" {
+        if matches!(program, "prefill_grouped" | "prefill_grouped_m64") {
+            let tile_rows = if tokens > 1024 { 64 } else { 32 };
             assert_eq!(out.buffers.len(), 42);
             assert_eq!(out.buffers["moe_ids"].len(), 2304 * 4);
             assert_eq!(out.buffers["ceil_tiles"].len(), 65537 * 4);
             for i in 0..2304 {
                 assert_eq!(word(&out, "moe_ids", i), i as u32);
             }
-            for i in [0usize, 1, 31, 32, 33, 32767, 32768, 65535, 65536] {
+            for i in [
+                0usize, 1, 31, 32, 33, 63, 64, 65, 32767, 32768, 65535, 65536,
+            ] {
                 assert_eq!(
                     word(&out, "ceil_tiles", i),
-                    (i.div_ceil(32) as f32).to_bits()
+                    (i.div_ceil(tile_rows) as f32).to_bits()
                 );
             }
         } else {
@@ -2087,7 +2121,11 @@ fn packed_capacity_keeps_wy_and_convolution_indices_inside_physical_views() {
     let mut out = StepInputs::default();
     assert_eq!(
         pkg.plan_step(&batch, &mut out).program_name,
-        "prefill_grouped"
+        if tokens > 1024 {
+            "prefill_grouped_m64"
+        } else {
+            "prefill_grouped"
+        }
     );
     let depths = first.div_ceil(64);
     let chunks = depths + seqs - 1;

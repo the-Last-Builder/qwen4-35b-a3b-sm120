@@ -42,7 +42,7 @@ fn quantize(mode: Quantize) -> Kernel {
     );
     let scales = s.buffer(&mut k, "x_scale", "f32", &[rows, "16", "1"], "out", None);
     if fused {
-        s.dim(&mut k, "tiles", 1, crate::moe_mma::MAX_TILES);
+        s.dim(&mut k, "tiles", 1, crate::moe_mma::MAX_ROWS_M64 / 32);
     } else if packed {
         s.dim(&mut k, "tokens", 1, MAX_BATCH_TOKENS);
     } else {

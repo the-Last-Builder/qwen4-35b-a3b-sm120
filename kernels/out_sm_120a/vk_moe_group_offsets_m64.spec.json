@@ -1,0 +1,226 @@
+{
+  "op_name": "moe_group_offsets_m64",
+  "dims": {},
+  "params": [
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "sizes",
+      "shape": [
+        "256"
+      ],
+      "value_range": {
+        "max": 8192.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "expert_ids",
+      "shape": [
+        "256"
+      ],
+      "value_range": {
+        "max": 255.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "counts",
+      "shape": [
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "row_ids",
+      "shape": [
+        "64"
+      ],
+      "value_range": {
+        "max": 63.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "pad_rows",
+      "shape": [
+        "256",
+        "64"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "offsets",
+      "shape": [
+        "256"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "ends",
+      "shape": [
+        "256"
+      ]
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "input": "expert_ids",
+      "op": "reshape",
+      "out": "rows",
+      "shape": [
+        "256",
+        "1"
+      ]
+    },
+    {
+      "input": "expert_ids",
+      "op": "reshape",
+      "out": "cols",
+      "shape": [
+        "1",
+        "256"
+      ]
+    },
+    {
+      "func": "cmp_lt",
+      "inputs": [
+        "cols",
+        "rows"
+      ],
+      "op": "pointwise",
+      "out": "lt"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "lt",
+        "sizes"
+      ],
+      "op": "pointwise",
+      "out": "prior"
+    },
+    {
+      "axis": 1,
+      "input": "prior",
+      "kind": "sum",
+      "op": "reduce",
+      "out": "offsets"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "offsets",
+        "sizes"
+      ],
+      "op": "pointwise",
+      "out": "ends"
+    },
+    {
+      "const_f64": 64.0,
+      "func": "scale",
+      "inputs": [
+        "offsets"
+      ],
+      "op": "pointwise",
+      "out": "base"
+    },
+    {
+      "const_f64": 64.0,
+      "func": "scale",
+      "inputs": [
+        "sizes"
+      ],
+      "op": "pointwise",
+      "out": "bound"
+    },
+    {
+      "input": "base",
+      "op": "reshape",
+      "out": "bases",
+      "shape": [
+        "256",
+        "1"
+      ]
+    },
+    {
+      "input": "counts",
+      "op": "reshape",
+      "out": "starts",
+      "shape": [
+        "256",
+        "1"
+      ]
+    },
+    {
+      "input": "bound",
+      "op": "reshape",
+      "out": "bounds",
+      "shape": [
+        "256",
+        "1"
+      ]
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "starts",
+        "row_ids"
+      ],
+      "op": "pointwise",
+      "out": "indices"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "bases",
+        "indices"
+      ],
+      "op": "pointwise",
+      "out": "candidates"
+    },
+    {
+      "func": "cmp_lt",
+      "inputs": [
+        "indices",
+        "bounds"
+      ],
+      "op": "pointwise",
+      "out": "valid"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "candidates",
+        "valid"
+      ],
+      "op": "pointwise",
+      "out": "pad_rows"
+    }
+  ]
+}

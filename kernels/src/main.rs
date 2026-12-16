@@ -436,7 +436,9 @@ fn inventory(name: &str) -> &'static str {
         | "moe_unpack_bf16"
         | "moe_fp8_quant_act_e4m3"
         | "moe_fp8_grouped_gate_up_mma"
-        | "moe_fp8_grouped_down_mma" => GROUPED,
+        | "moe_fp8_grouped_down_mma"
+        | "moe_fp8_grouped_gate_up_mma_m64"
+        | "moe_fp8_grouped_down_mma_m64" => GROUPED,
         "ple_ngram_gather" | "ple_conv_load" | "ple_conv_window" | "ple_conv_commit"
         | "moe_gate_up" | "moe_down" | "rope_trig_eval" => PREVIOUS,
         "hc_silu_inject"

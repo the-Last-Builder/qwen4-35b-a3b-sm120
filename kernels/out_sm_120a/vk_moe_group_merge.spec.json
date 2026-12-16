@@ -13,7 +13,7 @@
       "kind": "buffer",
       "name": "sorted",
       "shape": [
-        "73728",
+        "81920",
         "2048"
       ],
       "value_range": {
@@ -31,7 +31,7 @@
         "8"
       ],
       "value_range": {
-        "max": 73727.0,
+        "max": 81919.0,
         "min": 0.0
       }
     },

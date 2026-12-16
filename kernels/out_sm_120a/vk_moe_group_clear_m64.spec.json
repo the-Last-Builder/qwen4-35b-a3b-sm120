@@ -1,0 +1,136 @@
+{
+  "op_name": "moe_group_clear_m64",
+  "dims": {
+    "padded_rows": {
+      "max": 81920,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "u32",
+      "elem_invariant": {
+        "kind": "unique_except",
+        "value": 0
+      },
+      "kind": "buffer",
+      "name": "pad_rows",
+      "shape": [
+        "256",
+        "64"
+      ],
+      "value_range": {
+        "max": 81919.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "column_ids",
+      "shape": [
+        "1",
+        "1",
+        "2048"
+      ],
+      "value_range": {
+        "max": 2047.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in_out",
+      "dtype": "e4m3",
+      "kind": "buffer",
+      "name": "sorted",
+      "shape": [
+        "padded_rows",
+        "2048"
+      ]
+    },
+    {
+      "access": "in_out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "scales",
+      "shape": [
+        "padded_rows",
+        "16"
+      ],
+      "value_range": {
+        "max": 147.0,
+        "min": 0.0
+      }
+    },
+    {
+      "binds_dim": "padded_rows",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "padded_rows",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "input": "pad_rows",
+      "op": "reshape",
+      "out": "rows",
+      "shape": [
+        "256",
+        "64",
+        "1"
+      ]
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "rows",
+        "column_ids"
+      ],
+      "op": "pointwise",
+      "out": "all"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "all"
+      ],
+      "op": "pointwise",
+      "out": "zeros"
+    },
+    {
+      "axis": 2,
+      "end": "16",
+      "input": "zeros",
+      "op": "slice",
+      "out": "head",
+      "start": "0"
+    },
+    {
+      "base": "sorted",
+      "indices": "pad_rows",
+      "mode": "write",
+      "null_index": 0,
+      "op": "scatter",
+      "out": "sorted",
+      "values": "zeros"
+    },
+    {
+      "base": "scales",
+      "indices": "pad_rows",
+      "mode": "write",
+      "null_index": 0,
+      "op": "scatter",
+      "out": "scales",
+      "values": "head"
+    }
+  ]
+}

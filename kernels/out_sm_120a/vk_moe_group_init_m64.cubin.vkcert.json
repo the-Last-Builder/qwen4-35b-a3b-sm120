@@ -1,0 +1,11 @@
+{
+  "cubin_sha256": "af44de8a18932f3a8d091270180e606fab772103850fb864eedd4d7bc849c35a",
+  "entry": "vk_moe_group_init_m64",
+  "format_version": 1,
+  "launch_sha256": "4e7f37c2b96bbd814f69924de0c4ba8ed92dcd919a1e25773918622b9c81b5f9",
+  "multicast_verified": false,
+  "ptx_sha256": "1c644e240523910648b23c427f24c4653819be155bdecd57597f725d0659b287",
+  "solver": "dual",
+  "spec_sha256": "1db9443f4fd7393dd6b9c006614f60f2bd0373cccb32eae976953488da30b365",
+  "target_sm": "sm_120a"
+}
