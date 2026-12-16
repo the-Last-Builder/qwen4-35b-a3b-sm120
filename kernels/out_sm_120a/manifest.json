@@ -263,6 +263,36 @@
       "spills": 0
     },
     {
+      "op_name": "fused_hc_add_norm_prefill",
+      "variant": "fused",
+      "symbol": "vk_fused_hc_add_norm_prefill",
+      "cubin": "vk_fused_hc_add_norm_prefill.cubin",
+      "cubin_sha256": "1e45ae41b385d4b9912a022c4de19a3a5394661453bb9f18d5669fa770c0a2d8",
+      "vkcert": "vk_fused_hc_add_norm_prefill.cubin.vkcert.json",
+      "vkcert_sha256": "f83df83821e257e1b148cddfe0d9138ad247f66e1dc17588bdb53b3c993026bb",
+      "candidate": "vk_fused_hc_add_norm_prefill.candidate.json",
+      "params": [
+        "h",
+        "y",
+        "beta",
+        "weight",
+        "norm",
+        "tokens"
+      ],
+      "grid": [
+        "4",
+        "tokens",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 33,
+      "spills": 0
+    },
+    {
       "op_name": "fused_moe_merge_hc_add",
       "variant": "fused",
       "symbol": "vk_fused_moe_merge_hc_add",
@@ -442,6 +472,36 @@
         1
       ],
       "regs": 30,
+      "spills": 0
+    },
+    {
+      "op_name": "gdn_conv_prefill_vec",
+      "variant": "prefill",
+      "symbol": "vk_gdn_conv_prefill_vec",
+      "cubin": "vk_gdn_conv_prefill_vec.cubin",
+      "cubin_sha256": "40af35ef163ebb4dcd9e5baf733af0ebf4b5dddb46f1dc70ea7f07946576e04a",
+      "vkcert": "vk_gdn_conv_prefill_vec.cubin.vkcert.json",
+      "vkcert_sha256": "2d2fca45808345bf544d6736e468b751e767d0f0e119578b70869198bae146b1",
+      "candidate": "vk_gdn_conv_prefill_vec.candidate.json",
+      "params": [
+        "rows",
+        "weight",
+        "taps",
+        "conv",
+        "tokens",
+        "row_cap"
+      ],
+      "grid": [
+        "tokens",
+        "4",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 40,
       "spills": 0
     },
     {
@@ -1173,34 +1233,6 @@
       "spills": 0
     },
     {
-      "op_name": "hc_add",
-      "variant": "reference",
-      "symbol": "vk_hc_add",
-      "cubin": "vk_hc_add.cubin",
-      "cubin_sha256": "e9e1021302c3fd0d8e0a009d60f8a56b5fa80f1521c2725c7bc74fdd8b041b7a",
-      "vkcert": "vk_hc_add.cubin.vkcert.json",
-      "vkcert_sha256": "81aad993ab09a36a6ff4c45305c34f25c9c2def52d1416d6da90ab4f3596000b",
-      "candidate": "vk_hc_add.candidate.json",
-      "params": [
-        "h",
-        "y",
-        "inject",
-        "tokens"
-      ],
-      "grid": [
-        "4*tokens",
-        "1",
-        "1"
-      ],
-      "block": [
-        256,
-        1,
-        1
-      ],
-      "regs": 31,
-      "spills": 0
-    },
-    {
       "op_name": "hc_mix",
       "variant": "decode_opt",
       "symbol": "vk_hc_mix",
@@ -1233,9 +1265,9 @@
       "variant": "prefill",
       "symbol": "vk_hc_mix_prefill",
       "cubin": "vk_hc_mix_prefill.cubin",
-      "cubin_sha256": "61271dd460b83b85a181517b0c17df993f7f2038b57825a8436bcb5070275f7d",
+      "cubin_sha256": "60b3039a75ab0750c5ef2a1f1499c5a85a1f5dfb5cd8fbe581800d13cf4ef0bc",
       "vkcert": "vk_hc_mix_prefill.cubin.vkcert.json",
-      "vkcert_sha256": "96c169e80a01094054957da4e001067a1d5c3d35e8e1cc1b05ee973a76cc448d",
+      "vkcert_sha256": "a34bee31ca3ef7d898d6298ff22d9e6963d9efa714a4eb1874a147b39f96adb8",
       "candidate": "vk_hc_mix_prefill.candidate.json",
       "params": [
         "norm",
@@ -1253,35 +1285,7 @@
         1,
         1
       ],
-      "regs": 39,
-      "spills": 0
-    },
-    {
-      "op_name": "hc_norm",
-      "variant": "reference",
-      "symbol": "vk_hc_norm",
-      "cubin": "vk_hc_norm.cubin",
-      "cubin_sha256": "c21b9e5789b3e20906373a3dcbd52f327dba6e2857c5f48bd98da4c9777ae200",
-      "vkcert": "vk_hc_norm.cubin.vkcert.json",
-      "vkcert_sha256": "0174dfc1804f005fb9cf8ed93ab39c0177036b799efaf0bd7fa987667a149c5d",
-      "candidate": "vk_hc_norm.candidate.json",
-      "params": [
-        "x",
-        "weight",
-        "y",
-        "tokens"
-      ],
-      "grid": [
-        "4*tokens",
-        "1",
-        "1"
-      ],
-      "block": [
-        256,
-        1,
-        1
-      ],
-      "regs": 27,
+      "regs": 40,
       "spills": 0
     },
     {
@@ -1364,6 +1368,34 @@
         1
       ],
       "regs": 18,
+      "spills": 0
+    },
+    {
+      "op_name": "hc_silu_inject_prefill",
+      "variant": "fused",
+      "symbol": "vk_hc_silu_inject_prefill",
+      "cubin": "vk_hc_silu_inject_prefill.cubin",
+      "cubin_sha256": "f662b4082805ba875b6c49835ef100d16549c5f89840d8cca4342d487af15e34",
+      "vkcert": "vk_hc_silu_inject_prefill.cubin.vkcert.json",
+      "vkcert_sha256": "ed5654d918682ef85c98d765b70651b9fd1738c83455bc9812658c7777924325",
+      "candidate": "vk_hc_silu_inject_prefill.candidate.json",
+      "params": [
+        "projected",
+        "low",
+        "beta",
+        "tokens"
+      ],
+      "grid": [
+        "tokens",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 16,
       "spills": 0
     },
     {

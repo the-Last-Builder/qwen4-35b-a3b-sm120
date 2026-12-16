@@ -1,0 +1,11 @@
+{
+  "cubin_sha256": "f662b4082805ba875b6c49835ef100d16549c5f89840d8cca4342d487af15e34",
+  "entry": "vk_hc_silu_inject_prefill",
+  "format_version": 1,
+  "launch_sha256": "5fb3ebbfbde30c7a41f162aa776d668339e3b3238df601183825f0d8e0de68b6",
+  "multicast_verified": false,
+  "ptx_sha256": "d1b7855153566bfcdce9c31db606b46bd0338906ba48ce7aa7757f5cb8966cff",
+  "solver": "dual",
+  "spec_sha256": "de30b7b8731adcbcdf7a22bd1427680b30ccdea9d3c0676582b4082607165d74",
+  "target_sm": "sm_120a"
+}

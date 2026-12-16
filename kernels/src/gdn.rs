@@ -8,7 +8,8 @@ pub fn kernels() -> Vec<Kernel> {
     vec![
         conv_decode(),
         conv_decode_direct(),
-        conv_prefill(),
+        conv_prefill(false),
+        conv_prefill(true),
         conv_silu(),
         conv_history::load("gdn_conv_load", 3),
         conv_history::commit("gdn_conv_commit", 3),
@@ -506,11 +507,21 @@ fn conv_silu() -> Kernel {
     s.finish(k, "stage", ["tokens", "32", "1"], 256)
 }
 
-fn conv_prefill() -> Kernel {
-    let (mut s, mut k) = OpSpec::new("gdn_conv_prefill");
+fn conv_prefill(vector: bool) -> Kernel {
+    let (mut s, mut k) = OpSpec::new(if vector {
+        "gdn_conv_prefill_vec"
+    } else {
+        "gdn_conv_prefill"
+    });
     let shape = ["tokens", "8192"];
     let rows = s.bf16(&mut k, "rows", &["row_cap", "8192"], "in");
-    let weight = s.bf16(&mut k, "weight", &["8192", "4"], "in");
+    // One vector spans the four taps of two adjacent channels.
+    let weight = if vector {
+        s.math.push(reshape("channels", "weight", &["8192", "4"]));
+        s.bf16(&mut k, "weight", &["4096", "8"], "in")
+    } else {
+        s.bf16(&mut k, "weight", &["8192", "4"], "in")
+    };
     let taps = s.ids(&mut k, "taps", &["tokens", "4"], 2 * MAX_TOKENS);
     let out = s.buffer(&mut k, "conv", "f32", &shape, "out", None);
     s.tokens(&mut k);
@@ -519,12 +530,51 @@ fn conv_prefill() -> Kernel {
     let tile = k.ctaid_y();
     let tid = k.tid_x();
     let col = k.mad_lo_u32_imm(tile, 256, tid);
-    let mut acc = k.const_f32(0.);
     s.math.extend(padded_table("padded", "rows"));
+    let channels = if vector { "channels" } else { "weight" };
     s.math.extend([
         gather("window", "padded", "taps"),
-        json!({"op":"transpose","out":"wt","input":"weight","perm":[1,0]}),
+        json!({"op":"transpose","out":"wt","input":channels,"perm":[1,0]}),
     ]);
+    for j in 0..4 {
+        let view = format!("view{j}");
+        let v = format!("v{j}");
+        let w = format!("w{j}");
+        s.math.extend([
+            slice(&view, "window", 1, j, j + 1),
+            reshape(&v, &view, &shape),
+            slice(&w, "wt", 0, j, j + 1),
+            pw(&format!("p{j}"), "mul", &[&v, &w]),
+        ]);
+    }
+    s.math.extend([
+        pw("a", "add", &["p0", "p1"]),
+        pw("b", "add", &["a", "p2"]),
+        pw("conv", "add", &["b", "p3"]),
+    ]);
+    if vector {
+        // Eight consecutive channels share the same four guarded tap rows.
+        let indices: [_; 4] = std::array::from_fn(|j| {
+            let tap = k.const_u32(j as u32);
+            let idx = k.mad_lo_u32_imm(t, 4, tap);
+            id_at(&mut k, taps, idx)
+        });
+        let w = k.global_addr_1d(weight, col, 64);
+        let coeff: [_; 4] = std::array::from_fn(|i| load8(&mut k, w, 16 * i as i32));
+        let mut acc = [k.const_f32(0.); 8];
+        for (j, row) in indices.into_iter().enumerate() {
+            let x = guarded_load8(&mut k, rows, row, row_cap, 16384, col);
+            for i in 0..8 {
+                acc[i] = k.fma_f32(x[i], coeff[i / 2][4 * (i % 2) + j], acc[i]);
+            }
+        }
+        let dst = k.global_addr_2d(out, t, 32768, col, 32);
+        let [a, b, c, d, e, f, g, h] = acc;
+        k.st_global_v4_f32(dst, 0, [a, b, c, d]);
+        k.st_global_v4_f32(dst, 16, [e, f, g, h]);
+        return s.finish(k, "prefill", ["tokens", "4", "1"], 256);
+    }
+    let mut acc = k.const_f32(0.);
     for j in 0..4 {
         let tap = k.const_u32(j);
         let idx = k.mad_lo_u32_imm(t, 4, tap);
@@ -539,23 +589,9 @@ fn conv_prefill() -> Kernel {
         let w = k.global_addr_2d(weight, col, 8, tap, 2);
         let coeff = k.ld_global_bf16_as_f32(w);
         acc = k.fma_f32(x, coeff, acc);
-        let view = format!("view{j}");
-        let v = format!("v{j}");
-        let w = format!("w{j}");
-        s.math.extend([
-            slice(&view, "window", 1, j, j + 1),
-            reshape(&v, &view, &shape),
-            slice(&w, "wt", 0, j, j + 1),
-            pw(&format!("p{j}"), "mul", &[&v, &w]),
-        ]);
     }
     let dst = k.global_addr_2d(out, t, 32768, col, 4);
     k.st_global_f32(dst, acc);
-    s.math.extend([
-        pw("a", "add", &["p0", "p1"]),
-        pw("b", "add", &["a", "p2"]),
-        pw("conv", "add", &["b", "p3"]),
-    ]);
     s.finish(k, "prefill", ["tokens", "32", "1"], 256)
 }
 

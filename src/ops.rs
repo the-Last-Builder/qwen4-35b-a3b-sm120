@@ -273,15 +273,15 @@ macro_rules! declare_ops {
 
 declare_ops! {
     embed ["4*tokens", "1", "1"; 256] (ids: Read(U32), weight: Read(BF16), h: Write(BF16), tokens: Dim);
-    hc_norm ["4*tokens", "1", "1"; 256] (x: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
+    fused_hc_add_norm_prefill ["4", "tokens", "1"; 256] (h: Update(BF16), y: Read(BF16), beta: Read(F32), weight: Read(BF16), norm: Write(BF16), tokens: Dim);
     hc_norm_v4 ["4*tokens", "1", "1"; 256] (x: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
     fused_hc_add_norm ["4*tokens", "1", "1"; 256] (h: Update(BF16), y: Read(BF16), inject: Read(BF16), weight: Read(BF16), norm: Write(BF16), tokens: Dim);
     hc_silu ["tokens", "1", "1"; 256] (x: Update(BF16), tokens: Dim);
     hc_silu_inject ["tokens", "1", "1"; 256] (projected: Read(BF16), low: Write(BF16), inject: Write(BF16), tokens: Dim);
     hc_mix ["tokens", "16", "1"; 128] (norm: Read(BF16), up: Read(BF16), x: Write(BF16), tokens: Dim);
     hc_mix_prefill ["tokens", "1", "1"; 256] (norm: Read(BF16), up: Read(BF16), x: Write(BF16), tokens: Dim);
-    hc_add ["4*tokens", "1", "1"; 256] (h: Update(BF16), y: Read(BF16), inject: Read(BF16), tokens: Dim);
 
+    gdn_conv_prefill_vec ["tokens", "4", "1"; 256] (rows: Read(BF16), weight: Read(BF16), taps: Read(U32), conv: Write(F32), tokens: Dim, row_cap: Dim);
     ple_ngram_gather ["tokens", "16", "1"; 32] (table: Read(FP8E4M3), rows: Read(U32), scale: Read(BF16), embedding: Write(BF16), tokens: Dim);
     ple_gate_bf16 ["4*tokens", "1", "1"; 256] (key: Read(BF16), query: Read(BF16), value: Read(BF16), gate: Write(BF16), tokens: Dim);
     ple_conv_load ["chunks", "1", "1"; 512] (history: State(BF16), sources: Read(U32), rows: Write(BF16), chunks: Dim, seq_slots_m1: Dim);
@@ -364,6 +364,9 @@ declare_ops! {
     moe_merge ["8*tokens", "1", "1"; 256] (routed: Read(BF16), weights: Read(BF16), shared: Read(BF16), shared_gate: Read(BF16), y: Write(BF16), tokens: Dim);
     gather_tail_masked ["seqs", "1", "1"; 256] (x: Read(BF16), tail_indices: Read(U32), tail: Write(BF16), seqs: Dim, max_rows: Dim);
     logits_argmax_parallel ["seqs", "1", "1"; 512] (raw: Read(BF16), logits: Write(F32), sampled: Write(U32), seqs: Dim);
+
+    // Append the prefill-only producer to preserve captured decode operation IDs.
+    hc_silu_inject_prefill ["tokens", "1", "1"; 256] (projected: Read(BF16), low: Write(BF16), beta: Write(F32), tokens: Dim);
 }
 
 #[cfg(test)]
