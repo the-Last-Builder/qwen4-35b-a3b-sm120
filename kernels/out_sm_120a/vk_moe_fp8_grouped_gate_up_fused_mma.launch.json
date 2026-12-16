@@ -1,8 +1,8 @@
 {
-  "entry": "vk_moe_fp8_grouped_gate_up_mma",
+  "entry": "vk_moe_fp8_grouped_gate_up_fused_mma",
   "target_sm": "sm_120a",
   "grid": [
-    "4",
+    "8",
     "tiles",
     "1"
   ],

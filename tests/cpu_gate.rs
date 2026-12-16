@@ -162,9 +162,9 @@ fn graph_roles_profiles_and_layer_counts() {
         let grouped = matches!(program.name.as_str(), "decode_grouped" | "prefill_grouped");
         let calls = match program.name.as_str() {
             "prefill" => 1705,
-            "prefill_grouped" => 2105,
+            "prefill_grouped" => 2065,
             "decode" => 1221,
-            "decode_grouped" => 1661,
+            "decode_grouped" => 1621,
             name => panic!("unexpected program {name}"),
         };
         assert_eq!(program.calls.len(), calls);
@@ -251,10 +251,6 @@ fn graph_roles_profiles_and_layer_counts() {
             count("moe_fp8_quant_act_bf16"),
             if grouped { 0 } else { 120 }
         );
-        assert_eq!(
-            count("moe_fp8_grouped_gate_up_mma"),
-            if grouped { 80 } else { 0 }
-        );
         for op in [
             "moe_fp8_quant_act_e4m3",
             "moe_pad_experts_16",
@@ -266,6 +262,7 @@ fn graph_roles_profiles_and_layer_counts() {
             "moe_group_sort",
             "moe_group_tiles",
             "moe_pack_e4m3",
+            "moe_fp8_grouped_gate_up_fused_mma",
             "moe_group_swiglu",
             "moe_fp8_grouped_down_mma",
         ] {
@@ -389,7 +386,7 @@ fn audit_verikernel_certificates() {
     let dir = root().join(ARTIFACTS);
     let strict = dir.join("manifest.json").try_exists().unwrap()
         || std::env::var_os("MAKOS_REQUIRE_VK_CERTS").is_some_and(|v| v == "1");
-    // Strict load verifies both file hashes, native dual-solver issuance, proof inputs,
+    // Strict load verifies both file hashes, native certificate issuance, proof inputs,
     // target and symbol for every record. Cross-check every graph launch independently.
     let manifest = if strict {
         KernelManifest::load(&dir)
@@ -625,9 +622,9 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
     let view = inspect(graph);
     for (name, calls) in [
         ("prefill", 1705),
-        ("prefill_grouped", 2105),
+        ("prefill_grouped", 2065),
         ("decode", 1221),
-        ("decode_grouped", 1661),
+        ("decode_grouped", 1621),
     ] {
         assert_eq!(
             view.programs
@@ -1932,7 +1929,7 @@ fn grouped_experts_pad_routing_but_gather_only_real_destinations() {
     for program in ["decode_grouped", "prefill_grouped"] {
         let grouped = view.programs.iter().find(|p| p.name == program).unwrap();
         let mut layer = 0;
-        let mut projections = ["gate", "up"].into_iter();
+        let mut projected = false;
         for call in &grouped.calls {
             let op = &view.ops[call.op.index()];
             let args = &call.args;
@@ -2005,22 +2002,25 @@ fn grouped_experts_pad_routing_but_gather_only_real_destinations() {
                     layer += 1;
                     &tokens
                 }
-                "moe_fp8_grouped_gate_up_mma" => {
-                    let projection = projections.next().unwrap();
-                    let path = format!(
-                        "model.language_model.layers.{layer}.mlp.experts.{projection}_proj"
-                    );
+                "moe_fp8_grouped_gate_up_fused_mma" => {
+                    assert!(!projected);
+                    projected = true;
                     assert_eq!(args[0], buffer("moe_sorted"));
                     assert_eq!(args[1], buffer("moe_tile_experts"));
                     assert_eq!(args[2], buffer("moe_sorted_scales"));
-                    assert_eq!(args[3], buffer(&format!("{path}.weight")));
-                    assert_eq!(args[4], buffer(&format!("{path}.weight_scale_inv")));
-                    assert_eq!(args[5], buffer(&format!("moe_{projection}")));
+                    for (p, projection) in ["gate", "up"].into_iter().enumerate() {
+                        let path = format!(
+                            "model.language_model.layers.{layer}.mlp.experts.{projection}_proj"
+                        );
+                        assert_eq!(args[3 + 2 * p], buffer(&format!("{path}.weight")));
+                        assert_eq!(args[4 + 2 * p], buffer(&format!("{path}.weight_scale_inv")));
+                        assert_eq!(args[7 + p], buffer(&format!("moe_{projection}")));
+                    }
                     &tiles
                 }
                 "moe_group_swiglu" => {
-                    assert_eq!(projections.next(), None);
-                    projections = ["gate", "up"].into_iter();
+                    assert!(projected);
+                    projected = false;
                     assert_eq!(args[0], buffer("moe_gate"));
                     assert_eq!(args[1], buffer("moe_up"));
                     assert_eq!(args[2], buffer("moe_quantized"));

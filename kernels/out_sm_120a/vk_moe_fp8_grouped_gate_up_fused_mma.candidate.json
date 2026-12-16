@@ -1,14 +1,14 @@
 {
-  "op": "moe_fp8_grouped_gate_up_mma",
+  "op": "moe_fp8_grouped_gate_up_fused_mma",
   "provenance": {
     "target_sm": "sm_120a",
-    "repro_cmd": "verikernel compile --ptx vk_moe_fp8_grouped_gate_up_mma.ptx --spec vk_moe_fp8_grouped_gate_up_mma.spec.json --launch vk_moe_fp8_grouped_gate_up_mma.launch.json --out-cubin vk_moe_fp8_grouped_gate_up_mma.cubin --out-candidate vk_moe_fp8_grouped_gate_up_mma.candidate.json --op moe_fp8_grouped_gate_up_mma --module-name vk_moe_fp8_grouped_gate_up_mma --timeout-ms 30000"
+    "repro_cmd": "verikernel compile --ptx vk_moe_fp8_grouped_gate_up_fused_mma.ptx --spec vk_moe_fp8_grouped_gate_up_fused_mma.spec.json --launch vk_moe_fp8_grouped_gate_up_fused_mma.launch.json --out-cubin vk_moe_fp8_grouped_gate_up_fused_mma.cubin --out-candidate vk_moe_fp8_grouped_gate_up_fused_mma.candidate.json --op moe_fp8_grouped_gate_up_fused_mma --module-name vk_moe_fp8_grouped_gate_up_fused_mma --timeout-ms 30000"
   },
   "modules": [
     {
-      "name": "vk_moe_fp8_grouped_gate_up_mma",
-      "sha256": "4622e8a8599637fa6625f66f30e83519734cead4c6b27719dae3865a0f4a5c0f",
-      "source": "vk_moe_fp8_grouped_gate_up_mma.cubin",
+      "name": "vk_moe_fp8_grouped_gate_up_fused_mma",
+      "sha256": "61514eb895830a239a709128ac4edb6468d48b2fbb6c4ae482543ce1aa536e51",
+      "source": "vk_moe_fp8_grouped_gate_up_fused_mma.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
     }
@@ -20,13 +20,13 @@
       "action": {
         "Kernel": {
           "module": 0,
-          "entry": "vk_moe_fp8_grouped_gate_up_mma",
+          "entry": "vk_moe_fp8_grouped_gate_up_fused_mma",
           "grid": [
             {
-              "Const": 4
+              "Const": 8
             },
             {
-              "Param": 6
+              "Param": 9
             },
             {
               "Const": 1
@@ -104,9 +104,39 @@
               }
             },
             {
+              "Slice": {
+                "resource": {
+                  "Param": 6
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 7
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 8
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
               "Dim": {
                 "expr": {
-                  "Param": 6
+                  "Param": 9
                 },
                 "dtype": "U32"
               }
