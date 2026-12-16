@@ -221,41 +221,6 @@ pub fn load8(k: &mut KernelBuilder, addr: Reg64, offset: i32) -> [RegF32; 8] {
     std::array::from_fn(|i| pairs[i / 2][i % 2])
 }
 
-// Each of 256 threads widens one contiguous BF16 vector once. A separate
-// shared plane per vector element lets every warp reuse the FP32 operands.
-pub fn stage_bf16_stripe(
-    k: &mut KernelBuilder,
-    row: Reg64,
-    tid: Reg32,
-    width: u32,
-    stripe: u32,
-) -> Vec<Reg32> {
-    let values = match width {
-        256 => vec![load(k, row, tid)],
-        512 => {
-            let p = k.global_addr_1d(row, tid, 4);
-            let pair = k.ld_global_u32(p);
-            let (lo, hi) = k.unpack_bf16x2_to_f32(pair);
-            vec![lo, hi]
-        }
-        _ => {
-            let p = k.global_addr_1d(row, tid, 16);
-            load8(k, p, (4096 * stripe) as i32).to_vec()
-        }
-    };
-    values
-        .into_iter()
-        .enumerate()
-        .map(|(i, v)| {
-            let region = k.declare_shared(format!("x_{stripe}_{i}"), SmemAlign::B16, "f32", 4, 256);
-            let base = k.smem_base(&region);
-            let addr = k.mad_lo_u32_imm(tid, 4, base);
-            k.st_shared_f32(addr, v);
-            base
-        })
-        .collect()
-}
-
 pub fn store8(k: &mut KernelBuilder, addr: Reg64, offset: i32, x: [RegF32; 8]) {
     let pairs = std::array::from_fn(|i| k.cvt_rn_bf16x2_f32(x[i * 2 + 1], x[i * 2]));
     k.st_global_v4_b32(addr, offset, pairs);

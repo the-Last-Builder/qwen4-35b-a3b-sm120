@@ -299,8 +299,13 @@ fn route() -> Kernel {
     s.finish(k, "parallel", ["tokens", "1", "1"], 128)
 }
 
-// Sixteen lanes each load eight contiguous BF16 elements. The other lanes
-// contribute zero and rejoin before the full-warp reduction for each head.
+// Each eight-lane subgroup reads two contiguous 128-byte stripes per head.
+fn score_stripes(k: &mut KernelBuilder, ptr: Reg64, offset: i32) -> [RegF32; 16] {
+    let lo = load8(k, ptr, offset);
+    let hi = load8(k, ptr, offset + 128);
+    std::array::from_fn(|i| if i < 8 { lo[i] } else { hi[i - 8] })
+}
+
 pub(super) fn score(fast: bool) -> Kernel {
     let (mut s, mut k) = OpSpec::new(if fast {
         "qsa_index_score_fast"
@@ -333,28 +338,37 @@ pub(super) fn score(fast: bool) -> Kernel {
     let tile = k.ctaid_x();
     let t = k.ctaid_y();
     let lane = k.laneid();
-    // Stage a single query before any warp can take a different mask branch.
-    let (g, shared) = if fast {
+    let (g, index) = if fast {
         let tid = k.tid_x();
-        let warp = k.warpid();
-        let g = k.mad_lo_u32_imm(tile, 8, warp);
-        let src = k.global_addr_1d(iq, t, 1024);
-        let bases = stage_bf16_stripe(&mut k, src, tid, 512, 0);
-        k.bar_sync();
-        let tail = k.setp_ge_u32(g, width);
-        k.return_if(tail);
-        (g, bases)
+        let group = k.shr_u32_imm(tid, 3);
+        let g = k.mad_lo_u32_imm(tile, 8, group);
+        // All four subgroups must reach the full-mask shuffles on a tail.
+        let last = k.sub_s32_imm(width, 1);
+        (g, k.min_u32(g, last))
     } else {
-        (tile, Vec::new())
+        (tile, tile)
     };
     let p = id_at(&mut k, positions, t);
     let length = k.add_u32_imm(p, 1);
     let n = k.shr_u32_imm(length, 2);
-    let rank = id_at(&mut k, ranks, g);
+    let rank = id_at(&mut k, ranks, index);
     let stride = k.mul_lo_u32_imm(width, 4);
     let start = k.mad_wide_u32(t, stride, scores);
     let out = k.global_addr_1d(start, g, 4);
-    let leader = k.setp_eq_u32_imm(lane, 0);
+    let leader = if fast {
+        // Pin the low bits separately for the output coverage proof.
+        let low = k.and_b32_imm(lane, 1);
+        let mut leader = k.setp_eq_u32_imm(low, 0);
+        for shift in 1..3 {
+            let shifted = k.shr_u32_imm(lane, shift);
+            let bit = k.and_b32_imm(shifted, 1);
+            let clear = k.setp_eq_u32_imm(bit, 0);
+            leader = k.and_pred(leader, clear);
+        }
+        leader
+    } else {
+        k.setp_eq_u32_imm(lane, 0)
+    };
     let invalid = k.setp_ge_u32(rank, n);
     let value = k.const_f32(0.);
     let scale = 128_f32.sqrt().recip();
@@ -362,60 +376,81 @@ pub(super) fn score(fast: bool) -> Kernel {
         let seq = id_at(k, seqs, t);
         let sequence_rows = k.mad_wide_u32(seq, stride, rows);
         let in_table = k.setp_lt_u32(seq, seq_slots);
-        let first = k.setp_lt_u32_imm(lane, 16);
-        let first = if fast {
-            let valid = k.setp_lt_u32(rank, n);
-            k.and_pred(first, valid)
-        } else {
-            first
-        };
+        let first = (!fast).then(|| k.setp_lt_u32_imm(lane, 16));
         let dots: [_; 4] = std::array::from_fn(|_| k.const_f32(0.));
         let zero = k.const_f32(0.);
-        k.if_then(first, |k| {
-            let xs = [(); 8].map(|_| k.const_f32(0.));
-            k.if_then(in_table, |k| {
-                let row = id_at(k, sequence_rows, g);
+        if let Some(first) = first {
+            k.if_then(first, |k| {
+                let xs = [(); 8].map(|_| k.const_f32(0.));
+                k.if_then(in_table, |k| {
+                    let row = id_at(k, sequence_rows, g);
+                    let in_plane = k.setp_lt_u32(row, bound);
+                    k.if_then(in_plane, |k| {
+                        let key = k.global_addr_2d(plane, row, 256, lane, 16);
+                        for (dst, x) in xs.into_iter().zip(load8(k, key, 0)) {
+                            k.assign_f32(dst, x);
+                        }
+                    });
+                });
+                let query = k.global_addr_2d(iq, t, 1024, lane, 16);
+                for (h, acc) in dots.into_iter().enumerate() {
+                    let qs = load8(k, query, h as i32 * 256);
+                    let mut dot = zero;
+                    for (q, x) in qs.into_iter().zip(xs) {
+                        dot = k.fma_f32(q, x, dot);
+                    }
+                    k.assign_f32(acc, dot);
+                }
+            });
+        } else {
+            // Express the stripe number in bytes to keep the channel term
+            // affine in laneid throughout the symbolic shuffle reduction.
+            let bytes = k.mul_lo_u32_imm(lane, 16);
+            let stripe = k.shr_u32_imm(bytes, 7);
+            let base = k.mul_lo_u32_imm(stripe, 8);
+            let local = k.sub_u32(lane, base);
+            let xs = [(); 16].map(|_| k.const_f32(0.));
+            let valid = k.setp_lt_u32(rank, n);
+            let active = k.and_pred(valid, in_table);
+            k.if_then(active, |k| {
+                let row = id_at(k, sequence_rows, index);
                 let in_plane = k.setp_lt_u32(row, bound);
                 k.if_then(in_plane, |k| {
-                    let key = k.global_addr_2d(plane, row, 256, lane, 16);
-                    for (dst, x) in xs.into_iter().zip(load8(k, key, 0)) {
+                    let key = k.global_addr_2d(plane, row, 256, local, 16);
+                    for (dst, x) in xs.into_iter().zip(score_stripes(k, key, 0)) {
                         k.assign_f32(dst, x);
                     }
                 });
             });
-            let query = shared
-                .is_empty()
-                .then(|| k.global_addr_2d(iq, t, 1024, lane, 16));
+            let query = k.global_addr_2d(iq, t, 1024, local, 16);
             for (h, acc) in dots.into_iter().enumerate() {
-                let qs = if let Some(query) = query {
-                    load8(k, query, h as i32 * 256)
-                } else {
-                    // Pair j/2 of this lane's eight channels lives in two FP32 planes.
-                    std::array::from_fn(|j| {
-                        let p = k.mad_lo_u32_imm(lane, 16, shared[j % 2]);
-                        let p = k.add_u32_imm(p, (h * 256 + j / 2 * 4) as u32);
-                        k.ld_shared_f32(p)
-                    })
-                };
-                let mut dot = zero;
+                let qs = score_stripes(k, query, h as i32 * 256);
                 for (q, x) in qs.into_iter().zip(xs) {
-                    dot = k.fma_f32(q, x, dot);
+                    k.fma_f32_into(acc, q, x, acc);
                 }
-                k.assign_f32(acc, dot);
             }
-        });
+        }
         let mut total = zero;
         for acc in dots {
-            let dot = k.warp_reduce_sum_f32(acc);
+            let dot = if fast {
+                let mut sum = acc;
+                for distance in [4, 2, 1] {
+                    let peer = k.shfl_bfly_f32(sum, distance);
+                    sum = k.add_f32(sum, peer);
+                }
+                sum
+            } else {
+                k.warp_reduce_sum_f32(acc)
+            };
             let relu = k.max_f32(dot, zero);
             total = k.add_f32(total, relu);
         }
         k.mul_f32_imm(total, scale)
     };
     if fast {
-        // Keep every in-bounds warp converged through the shuffles. Only
-        // valid groups load a key; the mask is applied after reduction.
         let scaled = evaluate(&mut k);
+        let tail = k.setp_ge_u32(g, width);
+        k.return_if(tail);
         let pad = k.const_f32(-1.);
         let selected = k.selp_f32(pad, scaled, invalid);
         k.assign_f32(value, selected);
@@ -445,14 +480,29 @@ pub(super) fn score(fast: bool) -> Kernel {
         gather("keys", "padded_table", "token_seq_indices"),
         reshape("key", "keys", &["tokens", "max_groups", "1", "128"]),
         pw("product", "mul", &["iq", "key"]),
+    ]);
+    let (product, lanes, channels) = if fast {
+        s.math.extend([
+            reshape(
+                "stripes",
+                "product",
+                &["tokens", "max_groups", "4", "2", "8", "8"],
+            ),
+            json!({"op":"transpose","input":"stripes","out":"ordered","perm":[0,1,2,4,3,5]}),
+        ]);
+        ("ordered", "8", 16)
+    } else {
+        ("product", "16", 8)
+    };
+    s.math.extend([
         reshape(
             "vectors",
-            "product",
-            &["tokens", "max_groups", "4", "16", "8"],
+            product,
+            &["tokens", "max_groups", "4", lanes, &channels.to_string()],
         ),
         slice("sum0", "vectors", 4, 0, 1),
     ]);
-    for d in 1..8 {
+    for d in 1..channels {
         let lane = format!("element{d}");
         s.math.push(slice(&lane, "vectors", 4, d, d + 1));
         s.math.push(pw(
@@ -461,11 +511,22 @@ pub(super) fn score(fast: bool) -> Kernel {
             &[&format!("sum{}", d - 1), &lane],
         ));
     }
+    s.math.push(reshape(
+        "sums",
+        &format!("sum{}", channels - 1),
+        &["tokens", "max_groups", "4", lanes],
+    ));
+    let sums = if fast {
+        "sums"
+    } else {
+        s.math.extend([
+            constant("zero_lanes", "scale", "sums", 0.),
+            json!({"op":"concat","out":"padded","inputs":["sums","zero_lanes"],"axis":3}),
+        ]);
+        "padded"
+    };
     s.math.extend([
-        reshape("sums", "sum7", &["tokens", "max_groups", "4", "16"]),
-        constant("zero_lanes", "scale", "sums", 0.),
-        json!({"op":"concat","out":"padded","inputs":["sums","zero_lanes"],"axis":3}),
-        json!({"op":"reduce","kind":"sum","out":"dots","input":"padded","axis":3}),
+        json!({"op":"reduce","kind":"sum","out":"dots","input":sums,"axis":3}),
         constant("relu", "max", "dots", 0.),
         slice("h0", "relu", 2, 0, 1),
         slice("h1", "relu", 2, 1, 2),
@@ -479,7 +540,7 @@ pub(super) fn score(fast: bool) -> Kernel {
         mask,
     ]);
     if fast {
-        s.finish(k, "paged", ["cdiv(max_groups, 8)", "tokens", "1"], 256)
+        s.finish(k, "paged", ["cdiv(max_groups, 8)", "tokens", "1"], 64)
     } else {
         s.finish(k, "paged", ["max_groups", "tokens", "1"], 32)
     }
@@ -920,94 +981,131 @@ mod tests {
     }
 
     #[test]
-    fn qsa_index_score_fast_reuses_the_query_and_preserves_the_score_contract() {
+    fn qsa_index_score_fast_shares_a_warp_between_four_groups() {
         let baseline = score(false);
         let fast = score(true);
         assert_eq!(fast.spec.params, baseline.spec.params);
         assert_eq!(fast.spec.dims, baseline.spec.dims);
-        assert_eq!(fast.spec.math, baseline.spec.math);
+        // Only the grouping of the 128-channel reduction changes.
+        let outside_dot = |k: &Kernel| {
+            let math = &k.spec.math;
+            let start = math
+                .iter()
+                .position(|node| node["out"] == "product")
+                .unwrap();
+            let end = math.iter().position(|node| node["out"] == "relu").unwrap();
+            [&math[..=start], &math[end..]].concat()
+        };
+        assert_eq!(outside_dot(&fast), outside_dot(&baseline));
         assert_eq!(fast.launch.grid, ["cdiv(max_groups, 8)", "tokens", "1"]);
-        assert_eq!(fast.launch.block, [256, 1, 1]);
-        let (stage, dot) = fast.ptx.split_once("bar.sync 0;").unwrap();
-        assert_eq!(stage.matches("ld.global.u32").count(), 1);
-        assert_eq!(stage.matches("st.shared.f32").count(), 2);
-        assert_eq!(dot.matches("ld.global.v4.b32").count(), 1);
-        assert_eq!(dot.matches("ld.shared.f32").count(), 32);
-        assert_eq!(dot.matches("fma.rn.f32").count(), 32);
-        assert_eq!(dot.matches("shfl.sync.bfly.b32").count(), 20);
+        assert_eq!(fast.launch.block, [64, 1, 1]);
+        assert!(!fast.ptx.contains("bar.sync"));
+        assert!(!fast.ptx.contains(".shared"));
+        assert_eq!(fast.ptx.matches("ld.global.v4.b32").count(), 10);
+        assert_eq!(fast.ptx.matches("fma.rn.f32").count(), 64);
+        let distances: Vec<_> = fast
+            .ptx
+            .lines()
+            .filter(|line| line.contains("shfl.sync.bfly.b32"))
+            .map(|line| line.split(", ").nth(2).unwrap())
+            .collect();
+        assert_eq!(distances, ["4", "2", "1"].repeat(4));
     }
 
     #[test]
     fn qsa_index_score_fast_matches_dense_dots_and_partial_group_masks() {
-        // Dyadic BF16 inputs make the independent scalar dot exact in FP32.
-        let query: [f32; 512] = std::array::from_fn(|i| ((i * 13 % 59) as f32 - 29.) / 32.);
-        let shared: [[f32; 256]; 2] =
-            std::array::from_fn(|p| std::array::from_fn(|tid| query[tid * 2 + p]));
-        let key = |row: usize, j: usize| ((row * 3 + j * 7) % 37) as f32 / 32. - 0.5;
+        // Signed BF16 values with varying exponents exercise FP32 reassociation.
+        let sample = |i: usize| {
+            let x = (i as u32).wrapping_mul(2_654_435_761);
+            (x as i32 >> 24) as f32 * 2f32.powi(-7 - ((x >> 8) & 7) as i32)
+        };
         let mut error = 0f32;
-        for (width, pos) in [
-            (512usize, 0),
-            (513, 31),
-            (513, 2051),
-            (1024, 2050),
-            (1024, 4095),
-        ] {
-            let mut scores = vec![f32::NAN; width];
-            let n = (pos + 1) / 4;
-            for tile in 0..width.div_ceil(8) {
-                for warp in 0..8 {
-                    let g = 8 * tile + warp;
-                    if g >= width {
-                        continue;
-                    }
-                    let row = (g * 19 + 3) % width;
-                    if g >= n {
-                        scores[g] = -1.;
-                        continue;
-                    }
-                    let mut total = 0.;
-                    for h in 0..4 {
-                        let mut lanes = [0f32; 32];
-                        for (lane, dot) in lanes[..16].iter_mut().enumerate() {
-                            for j in 0..8 {
-                                let q = shared[j % 2][64 * h + 4 * lane + j / 2];
-                                *dot = q.mul_add(key(row, lane * 8 + j), *dot);
+        for width in (512usize..520).chain([1024]) {
+            // The mask uses the supplied ranks, not the output coordinates.
+            let ranks: Vec<_> = (0..width).map(|g| (g + 7) % width).collect();
+            let rows: Vec<_> = (0..2 * width).map(|i| (i * 19 + 3) % 2649).collect();
+            for (seq, pos, pages_m1) in [
+                (1, 0, 0),
+                (0, 31, 0),
+                (1, 2050, 1),
+                (0, 4095, 1),
+                (2, 4095, 1),
+            ] {
+                let limit = 2640 * pages_m1 + 8;
+                let n = (pos + 1) / 4;
+                let query: [[f32; 128]; 4] = std::array::from_fn(|h| {
+                    std::array::from_fn(|d| sample(512 * pos + 128 * h + d))
+                });
+                let key = |row: usize, d: usize| sample(128 * row + d + 47);
+                let mut scores = vec![f32::NAN; width];
+                for tile in 0..width.div_ceil(8) {
+                    for warp in 0..2 {
+                        let first = 8 * tile + 4 * warp;
+                        let mut totals = [0f32; 4];
+                        for head in query {
+                            let mut lanes = [0f32; 32];
+                            for (lane, dot) in lanes.iter_mut().enumerate() {
+                                let g = (first + lane / 8).min(width - 1);
+                                if ranks[g] >= n || seq >= 2 {
+                                    continue;
+                                }
+                                let row = rows[seq * width + g];
+                                if row < limit {
+                                    for stripe in [0, 64] {
+                                        for j in 0..8 {
+                                            let d = stripe + 8 * (lane % 8) + j;
+                                            *dot = head[d].mul_add(key(row, d), *dot);
+                                        }
+                                    }
+                                }
+                            }
+                            for distance in [4, 2, 1] {
+                                let prev = lanes;
+                                for (i, dot) in lanes.iter_mut().enumerate() {
+                                    *dot += prev[i ^ distance];
+                                }
+                            }
+                            for (group, total) in totals.iter_mut().enumerate() {
+                                *total += lanes[group * 8].max(0.);
                             }
                         }
-                        for d in [16, 8, 4, 2, 1] {
-                            for i in 0..d {
-                                lanes[i] += lanes[i + d];
+                        for (group, total) in totals.into_iter().enumerate() {
+                            let g = first + group;
+                            if g < width {
+                                assert!(scores[g].is_nan());
+                                scores[g] = if ranks[g] < n {
+                                    total * 128_f32.sqrt().recip()
+                                } else {
+                                    -1.
+                                };
                             }
                         }
-                        total += lanes[0].max(0.);
                     }
-                    scores[g] = total * 128_f32.sqrt().recip();
+                }
+                for (g, score) in scores.into_iter().enumerate() {
+                    assert!(score.is_finite());
+                    if ranks[g] >= n {
+                        assert_eq!(score, -1.);
+                    } else if let Some(&row) = rows.get(seq * width + g).filter(|&&r| r < limit) {
+                        let expected = query
+                            .iter()
+                            .map(|head| {
+                                head.iter()
+                                    .enumerate()
+                                    .map(|(d, q)| q * key(row, d))
+                                    .sum::<f32>()
+                                    .max(0.)
+                            })
+                            .sum::<f32>()
+                            * 128_f32.sqrt().recip();
+                        error = error.max((score - expected).abs());
+                    } else {
+                        assert_eq!(score, 0.);
+                    }
                 }
             }
-            for (g, score) in scores.into_iter().enumerate() {
-                let expected = if g < n {
-                    let row = (g * 19 + 3) % width;
-                    query
-                        .as_chunks::<128>()
-                        .0
-                        .iter()
-                        .map(|q| {
-                            q.iter()
-                                .enumerate()
-                                .map(|(j, x)| x * key(row, j))
-                                .sum::<f32>()
-                                .max(0.)
-                        })
-                        .sum::<f32>()
-                        * 128_f32.sqrt().recip()
-                } else {
-                    -1.
-                };
-                assert!(score.is_finite());
-                error = error.max((score - expected).abs());
-            }
         }
-        assert!(error < 1e-6);
+        assert!(error < 1e-6, "max_abs={error:.9e}");
         println!("QSA score parity: max_abs={error:.9e}");
     }
 

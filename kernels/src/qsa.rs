@@ -217,7 +217,10 @@ fn prefill_attention(
     let tile = k.smem_base(&tile);
     let dst = k.mad_lo_u32_imm(warp, PITCH, tile);
     let dst = k.mad_lo_u32_imm(lane, 16, dst);
+    // Only the page index and physical row change between tiles.
+    let pages = k.global_addr_1d(table, token, 513 * 4);
     let base = k.mad_lo_u32_imm(kv_head, 32, lane);
+    let kv = kv.map(|ptr| k.global_addr_1d(ptr, base, 16));
     let bytes = k.const_u32(16);
     let row16 = k.and_b32_imm(lane, 15);
     let row8 = k.and_b32_imm(lane, 7);
@@ -240,13 +243,12 @@ fn prefill_attention(
             let rank = k.add_u32_imm(first, 4 * group);
             let rank = k.min_u32(rank, last);
             let index = k.shr_u32_imm(rank, 2);
-            let entry = k.mad_lo_u32_imm(token, 513, index);
-            let page = id_at(k, table, entry);
+            let page = id_at(k, pages, index);
             let page = k.min_u32(page, last_page);
             let offset = k.and_b32_imm(rank, 3);
             let id = k.mad_lo_u32_imm(page, 4, offset);
             for (plane, src) in kv.into_iter().enumerate() {
-                let ptr = k.global_addr_2d(src, id, 1024, base, 16);
+                let ptr = k.global_addr_1d(src, id, 1024);
                 let addr = k.add_u32_imm(dst, 4 * group * PITCH + plane as u32 * PLANE);
                 k.cp_async_16b_zfill(addr, ptr, bytes);
             }
@@ -299,7 +301,11 @@ fn prefill_attention(
         for (i, tile) in acc.iter_mut().enumerate() {
             let ptr = k.add_u32_imm(vs, PLANE + i as u32 * 16);
             let b = k.ldmatrix_x2_trans_b16(ptr);
-            tile.scale_in_place_f32(k, alpha, alpha);
+            // MMA rows 8..16 are independent, never read by the epilogue.
+            // Only rescale the two live FP32 accumulators per lane.
+            for &x in &tile.regs()[..2] {
+                k.mul_f32_into(x, x, alpha);
+            }
             tile.mma_bf16(k, [lo, lo, hi, hi], b);
         }
         k.assign_f32(m, next);

@@ -1032,6 +1032,8 @@ mod tests {
                 .count(),
             40
         );
+        // Four score scales and two live accumulators per PV fragment.
+        assert_eq!(ptx.matches("mul.f32").count(), 4 + 2 * 8);
         assert_eq!(ptx.matches("selp.f32").count(), 4);
         assert_eq!(ptx.matches("cvt.rn.bf16x2.f32").count(), 2);
         assert_eq!(ptx.matches("st.global.f32").count(), 16);

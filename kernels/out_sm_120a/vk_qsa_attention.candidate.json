@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_qsa_attention",
-      "sha256": "e1a5dee32d71e7d7611836e0c1f7bd64ceb071974b872887f9ff03a44f2f9bb6",
+      "sha256": "d7c7d7fc190872a834a8649f0e42e028e8e7589d22250f1a9abd3ed42c5a3d38",
       "source": "vk_qsa_attention.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
