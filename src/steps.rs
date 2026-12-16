@@ -293,14 +293,18 @@ impl Workspace {
             DType::BF16,
             [MAX_BATCH_TOKENS + 3 * MAX_BATCH_SEQS as u64 + 1, WIDTH],
         );
+        let down_inject = b.workspace("down_inject", DType::BF16, [t.clone(), 260.into()]);
+        let low_rank = b.workspace("low_rank", DType::BF16, [t.clone(), 256.into()]);
+        // Only decode materializes the projection, one row per sequence.
+        let up = b.workspace("mix_up", DType::BF16, [s.clone(), WIDTH.into()]);
         let mut bf16 =
             |name: &str, width: u64| b.workspace(name, DType::BF16, [t.clone(), width.into()]);
         Self {
             h,
             norm,
-            down_inject: bf16("down_inject", 260),
-            low_rank: bf16("low_rank", 256),
-            up: bf16("mix_up", WIDTH),
+            down_inject,
+            low_rank,
+            up,
             inject: bf16("inject", 4),
             y: bf16("branch", HIDDEN),
             ple_embedding: bf16("ple_embedding", HIDDEN),
@@ -530,13 +534,16 @@ impl Step<'_> {
             };
             self.rows(op, &[w.down_inject, w.low_rank, gain], t);
         }
-        self.project(w.low_rank, m.up, w.up, t);
-        let mix = if self.decode {
-            ops.hc_mix
+        if self.decode {
+            self.project(w.low_rank, m.up, w.up, self.batch.seqs);
+            self.rows(ops.hc_mix, &[w.norm, w.up, w.x], t);
         } else {
-            ops.hc_mix_prefill
-        };
-        self.rows(mix, &[w.norm, w.up, w.x], t);
+            self.rows(
+                ops.fused_hc_up_mix_prefill,
+                &[w.low_rank, m.up.weight, w.norm, w.x],
+                t,
+            );
+        }
     }
 
     fn ple(&mut self, p: &Ple) {

@@ -2,7 +2,7 @@
   "entry": "vk_gdn_wy_gather_out",
   "target_sm": "sm_120a",
   "grid": [
-    "32",
+    "4",
     "tokens",
     "1"
   ],
@@ -11,5 +11,5 @@
     1,
     1
   ],
-  "static_smem_bytes": 16
+  "static_smem_bytes": 0
 }
