@@ -3,13 +3,13 @@
   "target_sm": "sm_120a",
   "grid": [
     "chunks",
-    "32",
-    "4"
+    "16",
+    "8"
   ],
   "block": [
     256,
     1,
     1
   ],
-  "static_smem_bytes": 24576
+  "static_smem_bytes": 0
 }

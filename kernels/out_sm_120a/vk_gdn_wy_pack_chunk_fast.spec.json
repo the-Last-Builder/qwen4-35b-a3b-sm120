@@ -88,9 +88,9 @@
       "name": "q_chunk",
       "shape": [
         "chunks",
-        "32",
-        "64",
-        "128"
+        "16",
+        "16",
+        "512"
       ]
     },
     {
@@ -100,9 +100,9 @@
       "name": "k_chunk",
       "shape": [
         "chunks",
-        "32",
-        "64",
-        "128"
+        "16",
+        "16",
+        "512"
       ]
     },
     {
@@ -113,8 +113,8 @@
       "shape": [
         "chunks",
         "32",
-        "16",
-        "512"
+        "128",
+        "64"
       ]
     },
     {
@@ -125,8 +125,8 @@
       "shape": [
         "chunks",
         "32",
-        "16",
-        "512"
+        "128",
+        "64"
       ]
     },
     {
@@ -137,8 +137,8 @@
       "shape": [
         "chunks",
         "32",
-        "16",
-        "512"
+        "128",
+        "64"
       ]
     },
     {
@@ -189,7 +189,6 @@
     },
     {
       "input": "valid",
-      "inputs": null,
       "op": "reshape",
       "out": "mask",
       "shape": [
@@ -201,14 +200,12 @@
     },
     {
       "indices": "chunk_rows",
-      "inputs": null,
       "op": "gather",
       "out": "norm",
       "table": "qk"
     },
     {
       "indices": "chunk_rows",
-      "inputs": null,
       "op": "gather",
       "out": "raw",
       "table": "qkv"
@@ -217,7 +214,6 @@
       "axis": 2,
       "end": "64",
       "input": "raw",
-      "inputs": null,
       "op": "slice",
       "out": "values",
       "start": "32"
@@ -234,7 +230,6 @@
     },
     {
       "input": "vpad",
-      "inputs": null,
       "op": "transpose",
       "out": "v",
       "perm": [
@@ -248,7 +243,6 @@
       "axis": 2,
       "end": "16",
       "input": "norm",
-      "inputs": null,
       "op": "slice",
       "out": "q_src",
       "start": "0"
@@ -265,43 +259,8 @@
     },
     {
       "input": "q_pad",
-      "inputs": null,
-      "op": "reshape",
-      "out": "q_head",
-      "shape": [
-        "chunks",
-        "64",
-        "16",
-        "1",
-        "128"
-      ]
-    },
-    {
-      "axis": 3,
-      "inputs": [
-        "q_head",
-        "q_head"
-      ],
-      "op": "concat",
-      "out": "q_pair"
-    },
-    {
-      "input": "q_pair",
-      "inputs": null,
-      "op": "reshape",
-      "out": "q_flat",
-      "shape": [
-        "chunks",
-        "64",
-        "32",
-        "128"
-      ]
-    },
-    {
-      "input": "q_flat",
-      "inputs": null,
       "op": "transpose",
-      "out": "query",
+      "out": "q_single",
       "perm": [
         0,
         2,
@@ -310,10 +269,37 @@
       ]
     },
     {
+      "const_f64": 0.08838834764831843,
+      "func": "scale",
+      "inputs": [
+        "q_single"
+      ],
+      "op": "pointwise",
+      "out": "query"
+    },
+    {
+      "input": "query",
+      "op": "reshape",
+      "out": "q_compact",
+      "shape": [
+        "chunks",
+        "16",
+        "16",
+        "512"
+      ]
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "q_compact"
+      ],
+      "op": "pointwise",
+      "out": "q_chunk"
+    },
+    {
       "axis": 2,
       "end": "32",
       "input": "norm",
-      "inputs": null,
       "op": "slice",
       "out": "k_src",
       "start": "16"
@@ -330,7 +316,36 @@
     },
     {
       "input": "k_pad",
-      "inputs": null,
+      "op": "transpose",
+      "out": "k_single",
+      "perm": [
+        0,
+        2,
+        1,
+        3
+      ]
+    },
+    {
+      "input": "k_single",
+      "op": "reshape",
+      "out": "k_compact",
+      "shape": [
+        "chunks",
+        "16",
+        "16",
+        "512"
+      ]
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "k_compact"
+      ],
+      "op": "pointwise",
+      "out": "k_chunk"
+    },
+    {
+      "input": "k_pad",
       "op": "reshape",
       "out": "k_head",
       "shape": [
@@ -352,7 +367,6 @@
     },
     {
       "input": "k_pair",
-      "inputs": null,
       "op": "reshape",
       "out": "k_flat",
       "shape": [
@@ -364,9 +378,8 @@
     },
     {
       "input": "k_flat",
-      "inputs": null,
       "op": "transpose",
-      "out": "k_chunk_fp32",
+      "out": "key",
       "perm": [
         0,
         2,
@@ -375,19 +388,9 @@
       ]
     },
     {
-      "const_f64": 0.08838834764831843,
-      "func": "scale",
-      "inputs": [
-        "query"
-      ],
-      "op": "pointwise",
-      "out": "q_chunk_fp32"
-    },
-    {
       "axis": 2,
       "end": "64",
       "input": "prefix",
-      "inputs": null,
       "op": "slice",
       "out": "last",
       "start": "63"
@@ -436,7 +439,6 @@
     },
     {
       "input": "total",
-      "inputs": null,
       "op": "reshape",
       "out": "chunk_decay",
       "shape": [
@@ -455,7 +457,6 @@
     },
     {
       "input": "bd",
-      "inputs": null,
       "op": "reshape",
       "out": "w_raw_coeff",
       "shape": [
@@ -469,14 +470,32 @@
       "func": "mul",
       "inputs": [
         "w_raw_coeff",
-        "k_chunk_fp32"
+        "key"
       ],
       "op": "pointwise",
       "out": "w_raw_fp32"
     },
     {
+      "input": "w_raw_fp32",
+      "op": "transpose",
+      "out": "w_raw_transposed",
+      "perm": [
+        0,
+        1,
+        3,
+        2
+      ]
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "w_raw_transposed"
+      ],
+      "op": "pointwise",
+      "out": "w_raw"
+    },
+    {
       "input": "beta_chunk",
-      "inputs": null,
       "op": "reshape",
       "out": "u_raw_coeff",
       "shape": [
@@ -496,8 +515,26 @@
       "out": "u_raw_fp32"
     },
     {
+      "input": "u_raw_fp32",
+      "op": "transpose",
+      "out": "u_raw_transposed",
+      "perm": [
+        0,
+        1,
+        3,
+        2
+      ]
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "u_raw_transposed"
+      ],
+      "op": "pointwise",
+      "out": "u_raw"
+    },
+    {
       "input": "post",
-      "inputs": null,
       "op": "reshape",
       "out": "k_scaled_coeff",
       "shape": [
@@ -511,90 +548,10 @@
       "func": "mul",
       "inputs": [
         "k_scaled_coeff",
-        "k_chunk_fp32"
+        "key"
       ],
       "op": "pointwise",
       "out": "k_scaled_fp32"
-    },
-    {
-      "func": "cast_bf16",
-      "inputs": [
-        "q_chunk_fp32"
-      ],
-      "op": "pointwise",
-      "out": "q_chunk"
-    },
-    {
-      "func": "cast_bf16",
-      "inputs": [
-        "k_chunk_fp32"
-      ],
-      "op": "pointwise",
-      "out": "k_chunk"
-    },
-    {
-      "input": "w_raw_fp32",
-      "inputs": null,
-      "op": "transpose",
-      "out": "w_raw_transposed",
-      "perm": [
-        0,
-        1,
-        3,
-        2
-      ]
-    },
-    {
-      "input": "w_raw_transposed",
-      "inputs": null,
-      "op": "reshape",
-      "out": "w_raw_flat",
-      "shape": [
-        "chunks",
-        "32",
-        "16",
-        "512"
-      ]
-    },
-    {
-      "func": "cast_bf16",
-      "inputs": [
-        "w_raw_flat"
-      ],
-      "op": "pointwise",
-      "out": "w_raw"
-    },
-    {
-      "input": "u_raw_fp32",
-      "inputs": null,
-      "op": "transpose",
-      "out": "u_raw_transposed",
-      "perm": [
-        0,
-        1,
-        3,
-        2
-      ]
-    },
-    {
-      "input": "u_raw_transposed",
-      "inputs": null,
-      "op": "reshape",
-      "out": "u_raw_flat",
-      "shape": [
-        "chunks",
-        "32",
-        "16",
-        "512"
-      ]
-    },
-    {
-      "func": "cast_bf16",
-      "inputs": [
-        "u_raw_flat"
-      ],
-      "op": "pointwise",
-      "out": "u_raw"
     },
     {
       "input": "k_scaled_fp32",
@@ -608,20 +565,9 @@
       ]
     },
     {
-      "input": "k_scaled_transposed",
-      "op": "reshape",
-      "out": "k_scaled_flat",
-      "shape": [
-        "chunks",
-        "32",
-        "16",
-        "512"
-      ]
-    },
-    {
       "func": "cast_bf16",
       "inputs": [
-        "k_scaled_flat"
+        "k_scaled_transposed"
       ],
       "op": "pointwise",
       "out": "k_scaled_t"

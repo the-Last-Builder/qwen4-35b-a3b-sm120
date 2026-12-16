@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_wy_transform_mma",
-      "sha256": "61c0bd65376a99c9551d527bd65bdeb24aacf78dd68d0d6682465291838060e8",
+      "sha256": "9194eb233d5d1521fe5bafb0c5da4858652f8a12531d8eb91a32174f16bb5393",
       "source": "vk_gdn_wy_transform_mma.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"

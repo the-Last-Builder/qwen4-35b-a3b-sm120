@@ -2,9 +2,9 @@
   "entry": "vk_gdn_wy_gram_mma",
   "target_sm": "sm_120a",
   "grid": [
-    "64*chunks",
+    "32*chunks",
     "2",
-    "1"
+    "2"
   ],
   "block": [
     128,

@@ -20,9 +20,9 @@ pub fn kernels() -> Vec<Kernel> {
         recurrent(Recurrence::Prefill),
         recurrent(Recurrence::Direct),
         gates(false),
-        output(false, false),
-        output(true, false),
-        output(false, true),
+        output(Output::Dense),
+        output(Output::Scatter),
+        output(Output::Materialized),
     ]
 }
 
@@ -296,13 +296,22 @@ pub(super) fn gates(log_decay: bool) -> Kernel {
     }
 }
 
-fn output(prefill: bool, materialize: bool) -> Kernel {
-    let (mut s, mut k) = OpSpec::new(if materialize {
-        "gdn_output_bf16"
-    } else if prefill {
-        "gdn_output_prefill"
-    } else {
-        "gdn_output"
+pub(super) enum Output {
+    Dense,
+    Scatter,
+    Materialized,
+    Wy,
+}
+
+pub(super) fn output(layout: Output) -> Kernel {
+    let compact = matches!(layout, Output::Wy);
+    let prefill = matches!(layout, Output::Scatter);
+    let materialize = matches!(layout, Output::Materialized | Output::Wy);
+    let (mut s, mut k) = OpSpec::new(match layout {
+        Output::Dense => "gdn_output",
+        Output::Scatter => "gdn_output_prefill",
+        Output::Materialized => "gdn_output_bf16",
+        Output::Wy => "gdn_wy_gather_out",
     });
     let shape = ["tokens", "32", "128"];
     let physical = if prefill {
@@ -310,7 +319,28 @@ fn output(prefill: bool, materialize: bool) -> Kernel {
     } else {
         shape
     };
-    let o = s.buffer(&mut k, "o", "f32", &shape, "in", Some((-1e12, 1e12)));
+    let (o, source_rows) = if compact {
+        let o = s.buffer(
+            &mut k,
+            "o_chunk",
+            "bf16",
+            &["96", "32", "64", "128"],
+            "in",
+            Some((-1e14, 1e14)),
+        );
+        let rows = s.ids(&mut k, "source_rows", &["tokens"], 6144);
+        s.math.extend([
+            json!({"op":"transpose","input":"o_chunk","out":"tokens_first","perm":[0,2,1,3]}),
+            reshape("table", "tokens_first", &["6144", "32", "128"]),
+            gather("o", "table", "source_rows"),
+        ]);
+        (o, Some(rows))
+    } else {
+        (
+            s.buffer(&mut k, "o", "f32", &shape, "in", Some((-1e12, 1e12))),
+            None,
+        )
+    };
     let z = if materialize {
         s.math.extend([
             slice("z_flat", "projected", 1, 8192, 12288),
@@ -333,7 +363,11 @@ fn output(prefill: bool, materialize: bool) -> Kernel {
         &physical,
         if prefill { "in_out" } else { "out" },
     );
-    s.tokens(&mut k);
+    if compact {
+        s.dim(&mut k, "tokens", 1, MAX_BATCH_TOKENS);
+    } else {
+        s.tokens(&mut k);
+    }
     let h = k.ctaid_x();
     let t = k.ctaid_y();
     let row = k.mad_lo_u32_imm(t, 32, h);
@@ -345,11 +379,21 @@ fn output(prefill: bool, materialize: bool) -> Kernel {
     }
     let head = k.mad_lo_u32_imm(packed, 32, h);
     let tid = reduction_thread(&mut k);
-    let i = k.mad_lo_u32_imm(row, 128, tid);
-    let v = load_f32(&mut k, o, i);
+    let v = if let Some(rows) = source_rows {
+        let idx = id_at(&mut k, rows, t);
+        let chunk = k.shr_u32_imm(idx, 6);
+        let token = k.and_b32_imm(idx, 63);
+        let head = k.mad_lo_u32_imm(chunk, 32, h);
+        let r = k.mad_lo_u32_imm(head, 64, token);
+        let i = k.mad_lo_u32_imm(r, 128, tid);
+        load(&mut k, o, i)
+    } else {
+        let i = k.mad_lo_u32_imm(row, 128, tid);
+        load_f32(&mut k, o, i)
+    };
     // The attention output is BF16 at the RMSNorm input. Keep the normalization,
     // learned weight and sigmoid product in FP32 until the output store.
-    let (v, input) = if materialize {
+    let (v, input) = if matches!(layout, Output::Materialized) {
         s.math.push(pw("attention", "cast_bf16", &["o"]));
         (round_bf16(&mut k, v), "attention")
     } else {
@@ -407,7 +451,11 @@ fn output(prefill: bool, materialize: bool) -> Kernel {
     }
     s.finish(
         k,
-        if prefill { "prefill" } else { "stage" },
+        if prefill || compact {
+            "prefill"
+        } else {
+            "stage"
+        },
         ["32", "tokens", "1"],
         128,
     )

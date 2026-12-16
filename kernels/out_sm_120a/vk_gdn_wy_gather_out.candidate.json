@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_wy_gather_out",
-      "sha256": "407d18da271dc0b80343aa1ab4452f9c2e49b9e0f5ddd7ef6e628d8edca32436",
+      "sha256": "ef0f75331be40b71848c25bb02e2599416102cc346c9025e58378b3669745e88",
       "source": "vk_gdn_wy_gather_out.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -23,17 +23,17 @@
           "entry": "vk_gdn_wy_gather_out",
           "grid": [
             {
-              "Param": 3
+              "Const": 32
             },
             {
-              "Const": 32
+              "Param": 5
             },
             {
               "Const": 1
             }
           ],
           "block": [
-            32,
+            128,
             1,
             1
           ],
@@ -74,9 +74,29 @@
               }
             },
             {
+              "Slice": {
+                "resource": {
+                  "Param": 3
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 4
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
               "Dim": {
                 "expr": {
-                  "Param": 3
+                  "Param": 5
                 },
                 "dtype": "U32"
               }

@@ -300,8 +300,8 @@ declare_ops! {
     gdn_recurrent_decode_direct ["32", "tokens", "4"; 32] (qk: Read(F32), qkv: Read(BF16), decay: Read(F32), beta: Read(F32), destinations: Read(U32), positions: Read(U32), matrix: MutState(F32), o: Write(F32), tokens: Dim, seq_slots_m1: Dim);
     gdn_log_gates ["tokens", "8", "1"; 128] (projected: Read(BF16), a_log: Read(BF16), dt_bias: Read(BF16), g: Write(F32), beta: Write(F32), raw: Write(BF16), tokens: Dim);
     gdn_wy_prefix ["chunks", "64", "1"; 32] (g: Read(F32), beta: Read(F32), chunk_rows: Read(U32), tril: Read(F32), prefix: Write(F32), beta_chunk: Write(F32), sentinel: Read(U32), chunks: Dim, max_rows: Dim);
-    gdn_wy_pack_chunk_fast ["chunks", "32", "4"; 256] (qk: Read(F32), qkv: Read(BF16), chunk_rows: Read(U32), prefix: Read(F32), beta_chunk: Read(F32), q_chunk: Write(BF16), k_chunk: Write(BF16), w_raw: Write(BF16), u_raw: Write(BF16), k_scaled_t: Write(BF16), chunk_decay: Write(F32), sentinel: Read(U32), chunks: Dim);
-    gdn_wy_gram_mma ["64*chunks", "2", "1"; 128] (q_chunk: Read(BF16), k_chunk: Read(BF16), prefix: Read(F32), beta_chunk: Read(F32), ranks: Read(U32), a_kk: Write(F32), a_qk: Write(BF16), chunks: Dim);
+    gdn_wy_pack_chunk_fast ["chunks", "16", "8"; 256] (qk: Read(F32), qkv: Read(BF16), chunk_rows: Read(U32), prefix: Read(F32), beta_chunk: Read(F32), q_chunk: Write(BF16), k_chunk: Write(BF16), w_raw: Write(BF16), u_raw: Write(BF16), k_scaled_t: Write(BF16), chunk_decay: Write(F32), sentinel: Read(U32), chunks: Dim);
+    gdn_wy_gram_mma ["32*chunks", "2", "2"; 128] (q_chunk: Read(BF16), k_chunk: Read(BF16), prefix: Read(F32), beta_chunk: Read(F32), ranks: Read(U32), a_kk: Write(F32), a_qk: Write(BF16), chunks: Dim);
     gdn_wy_tril_inv2 ["32*chunks", "1", "1"; 32] (a_kk: Read(F32), indices: Read(U32), inverse: Write(F32), chunks: Dim);
     gdn_wy_tril_inv4 ["32*chunks", "2", "1"; 32] (a_kk: Read(F32), indices: Read(U32), diag: Read(F32), inverse: Write(F32), chunks: Dim);
     gdn_wy_tril_inv8 ["32*chunks", "4", "1"; 32] (a_kk: Read(F32), indices: Read(U32), diag: Read(F32), inverse: Write(F32), chunks: Dim);
@@ -310,11 +310,11 @@ declare_ops! {
     gdn_wy_tril_inv32 ["32*chunks", "16", "1"; 32] (mid: Read(F32), left_rows: Read(F32), right_rows: Read(F32), inverse: Write(F32), chunks: Dim);
     gdn_wy_inverse_product ["32*chunks", "1", "1"; 256] (a_kk: Read(F32), diag: Read(F32), left_rows: Write(F32), right_rows: Write(F32), mid: Write(F32), chunks: Dim);
     gdn_wy_inverse ["32*chunks", "4", "2"; 256] (mid: Read(F32), left_rows: Read(F32), right_rows: Read(F32), inverse: Write(BF16), chunks: Dim);
-    gdn_wy_transform_mma ["64*chunks", "4", "1"; 128] (inverse: Read(BF16), w_raw: Read(BF16), u_raw: Read(BF16), w: Write(BF16), u: Write(F32), chunks: Dim);
+    gdn_wy_transform_mma ["64*chunks", "4", "1"; 128] (inverse: Read(BF16), w_raw: Read(BF16), u_raw: Read(BF16), w: Write(BF16), u: Write(BF16), chunks: Dim);
     gdn_wy_matrix_load ["heads", "8", "1"; 512] (state: State(F32), sources: Read(U32), matrix: Write(F32), matrix_bf16: Write(BF16), heads: Dim, seq_slots_m1: Dim);
-    gdn_wy_project_mma ["128*seqs", "2", "1"; 128] (w: Read(BF16), q_chunk: Read(BF16), u: Read(F32), prefix: Read(F32), matrix_bf16: Read(BF16), v_new: Write(BF16), prior: Write(F32), seqs: Dim);
-    gdn_wy_update_mma ["128*seqs", "2", "1"; 128] (v_new: Read(BF16), prior: Read(F32), a_qk: Read(BF16), k_scaled_t: Read(BF16), chunk_decay: Read(F32), matrix: Update(F32), matrix_bf16: Write(BF16), o_chunk: Write(F32), seqs: Dim);
-    gdn_wy_gather_out ["tokens", "32", "1"; 32] (o_chunk: Read(F32), source_rows: Read(U32), o: Write(F32), tokens: Dim);
+    gdn_wy_project_mma ["128*seqs", "2", "1"; 128] (w: Read(BF16), q_chunk: Read(BF16), u: Read(BF16), prefix: Read(F32), matrix_bf16: Read(BF16), v_new: Write(BF16), prior: Write(BF16), seqs: Dim);
+    gdn_wy_update_mma ["128*seqs", "2", "1"; 128] (v_new: Read(BF16), prior: Read(BF16), a_qk: Read(BF16), k_scaled_t: Read(BF16), chunk_decay: Read(F32), matrix: Update(F32), matrix_bf16: Write(BF16), o_chunk: Write(BF16), seqs: Dim);
+    gdn_wy_gather_out ["32", "tokens", "1"; 128] (o_chunk: Read(BF16), source_rows: Read(U32), projected: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
     gdn_wy_matrix_commit ["heads", "8", "1"; 512] (matrix: Read(F32), destinations: Read(U32), state: MutState(F32), heads: Dim, seq_slots_m1: Dim);
     gdn_output_bf16 ["32", "tokens", "1"; 128] (o: Read(F32), projected: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
 

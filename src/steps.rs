@@ -119,17 +119,21 @@ impl WyWorkspace {
             right: chunk("wy_right", F32, 32 * 32),
             mid: chunk("wy_mid", F32, 32 * 32),
             views: std::array::from_fn(|i| {
-                let mut view = |name: &str, dtype, cols: u64| {
-                    b.workspace(format!("wy_{name}_{i}"), dtype, [MAX_CHUNKS, 32, 64, cols])
+                let mut view = |name: &str, heads, rows, cols| {
+                    b.workspace(
+                        format!("wy_{name}_{i}"),
+                        BF16,
+                        [MAX_CHUNKS, heads, rows, cols],
+                    )
                 };
                 WyViews {
-                    q: view("q", BF16, 128),
-                    k: view("k", BF16, 128),
-                    k_scaled_t: view("k_scaled_t", BF16, 128),
-                    a_qk: view("a_qk", BF16, 64),
-                    w: view("w", BF16, 128),
-                    u: view("u", F32, 128),
-                    o_chunk: view("o_chunk", F32, 128),
+                    q: view("q", 16, 64, 128),
+                    k: view("k", 16, 64, 128),
+                    k_scaled_t: view("k_scaled_t", 32, 128, 64),
+                    a_qk: view("a_qk", 32, 64, 64),
+                    w: view("w", 32, 64, 128),
+                    u: view("u", 32, 64, 128),
+                    o_chunk: view("o_chunk", 32, 64, 128),
                 }
             }),
             prefix: b.workspace("wy_prefix", F32, [MAX_CHUNKS, 32, 64]),
@@ -140,7 +144,7 @@ impl WyWorkspace {
                 [batch.seqs + 1, 32.into(), 128.into(), 128.into()],
             ),
             v_new: b.workspace("wy_v_new", BF16, [DEPTH_SLOTS as u64, 32, 128, 64]),
-            prior: b.workspace("wy_prior", F32, [DEPTH_SLOTS as u64, 32, 128, 64]),
+            prior: b.workspace("wy_prior", BF16, [DEPTH_SLOTS as u64, 32, 128, 64]),
         }
     }
 }
@@ -576,7 +580,7 @@ impl Step<'_> {
         self.project(w.x, g.input, projected, b.tokens);
         let conv = state::CONV + layer * state::CONV_LAYER;
         let matrix = layer * state::MATRIX_LAYER;
-        let output = if self.decode {
+        if self.decode {
             // Only the convolution transfer table has a reserved prefix.
             // Fresh real slots still have nonzero destinations.
             self.program.call(ops.gdn_conv_decode_direct, |c| {
@@ -614,7 +618,11 @@ impl Step<'_> {
                     .dim(b.tokens)
                     .dim(b.per_seq_slots_m1);
             });
-            w.o
+            self.rows(
+                ops.gdn_output_bf16,
+                &[w.o, projected, g.norm, w.heads],
+                b.tokens,
+            );
         } else {
             self.rows(
                 ops.gdn_log_gates,
@@ -643,7 +651,7 @@ impl Step<'_> {
                     .dim((b.seqs + 1) * 32)
                     .dim(b.per_seq_slots_m1);
             });
-            self.wy_prefill(layer as usize);
+            self.wy_prefill(layer as usize, g.norm);
             self.program.call(ops.gdn_wy_matrix_commit, |c| {
                 c.buf(w.matrix)
                     .buf(b.matrix_destinations)
@@ -651,13 +659,7 @@ impl Step<'_> {
                     .dim((b.seqs + 1) * 32)
                     .dim(b.per_seq_slots_m1);
             });
-            w.qk
-        };
-        self.rows(
-            ops.gdn_output_bf16,
-            &[output, projected, g.norm, w.heads],
-            b.tokens,
-        );
+        }
         self.project(w.heads, g.out, w.y, b.tokens);
     }
 
@@ -676,7 +678,7 @@ impl Step<'_> {
         }
     }
 
-    fn wy_prefill(&mut self, layer: usize) {
+    fn wy_prefill(&mut self, layer: usize, norm: BufId) {
         let (w, ops, batch) = (self.scratch, self.ops, self.batch);
         let (a, x) = (&batch.wy, &w.wy);
         let v = &x.views[layer];
@@ -770,8 +772,8 @@ impl Step<'_> {
             let active = DimExpr::var(a.depths).clamp(d as u64, 1);
             self.program.call(ops.gdn_wy_project_mma, |c| {
                 c.buf_at(v.w, offset * VECTOR_BYTES)
-                    .buf_at(v.q, offset * VECTOR_BYTES)
-                    .buf_at(v.u, offset * (2 * VECTOR_BYTES))
+                    .buf_at(v.q, offset * (VECTOR_BYTES / 2))
+                    .buf_at(v.u, offset * VECTOR_BYTES)
                     .buf_at(x.prefix, offset * (32 * 64 * 4))
                     .buf_at(x.matrix_bf16, MATRIX_BYTES / 2)
                     .buf(x.v_new)
@@ -787,14 +789,14 @@ impl Step<'_> {
                     .buf_at(x.decay, offset * (32 * 4))
                     .buf_at(w.matrix, MATRIX_BYTES)
                     .buf_at(x.matrix_bf16, MATRIX_BYTES / 2)
-                    .buf_at(v.o_chunk, offset * (2 * VECTOR_BYTES))
+                    .buf_at(v.o_chunk, offset * VECTOR_BYTES)
                     .dim(seqs)
                     .dim(active);
             });
         }
         self.rows(
             ops.gdn_wy_gather_out,
-            &[v.o_chunk, a.source_rows, w.qk],
+            &[v.o_chunk, a.source_rows, w.gdn_input[layer], norm, w.heads],
             batch.tokens,
         );
     }

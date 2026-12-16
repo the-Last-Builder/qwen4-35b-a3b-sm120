@@ -9,14 +9,14 @@
   "params": [
     {
       "access": "in",
-      "dtype": "f32",
+      "dtype": "bf16",
       "kind": "buffer",
       "name": "o_chunk",
       "shape": [
         "96",
-        "128",
+        "32",
         "64",
-        "32"
+        "128"
       ],
       "value_range": {
         "max": 100000000000000.0,
@@ -37,10 +37,37 @@
       }
     },
     {
-      "access": "out",
-      "dtype": "f32",
+      "access": "in",
+      "dtype": "bf16",
       "kind": "buffer",
-      "name": "o",
+      "name": "projected",
+      "shape": [
+        "tokens",
+        "12352"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "weight",
+      "shape": [
+        "128"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "y",
       "shape": [
         "tokens",
         "32",
@@ -78,25 +105,93 @@
       "out": "table",
       "shape": [
         "6144",
-        "128",
-        "32"
+        "32",
+        "128"
       ]
     },
     {
       "indices": "source_rows",
       "op": "gather",
-      "out": "flat",
+      "out": "o",
       "table": "table"
     },
     {
-      "input": "flat",
+      "axis": 1,
+      "end": "12288",
+      "input": "projected",
+      "op": "slice",
+      "out": "z_flat",
+      "start": "8192"
+    },
+    {
+      "input": "z_flat",
       "op": "reshape",
-      "out": "o",
+      "out": "z",
       "shape": [
         "tokens",
         "32",
         "128"
       ]
+    },
+    {
+      "axis": 2,
+      "eps": 9.999999974752427e-7,
+      "input": "o",
+      "keepdims": true,
+      "kind": "mean_sq",
+      "op": "reduce",
+      "out": "var"
+    },
+    {
+      "func": "rsqrt",
+      "inputs": [
+        "var"
+      ],
+      "op": "pointwise",
+      "out": "inv"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "o",
+        "inv"
+      ],
+      "op": "pointwise",
+      "out": "scaled"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "scaled",
+        "weight"
+      ],
+      "op": "pointwise",
+      "out": "weighted"
+    },
+    {
+      "func": "sigmoid",
+      "inputs": [
+        "z"
+      ],
+      "op": "pointwise",
+      "out": "gate"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "weighted",
+        "gate"
+      ],
+      "op": "pointwise",
+      "out": "prod"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "prod"
+      ],
+      "op": "pointwise",
+      "out": "y"
     }
   ]
 }

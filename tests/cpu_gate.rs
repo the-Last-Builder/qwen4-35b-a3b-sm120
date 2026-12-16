@@ -156,8 +156,8 @@ fn graph_roles_profiles_and_layer_counts() {
         let prefill = matches!(program.name.as_str(), "prefill" | "prefill_grouped");
         let grouped = matches!(program.name.as_str(), "decode_grouped" | "prefill_grouped");
         let calls = match program.name.as_str() {
-            "prefill" => 5655,
-            "prefill_grouped" => 6015,
+            "prefill" => 5625,
+            "prefill_grouped" => 5985,
             "decode" => 1221,
             "decode_grouped" => 1621,
             name => panic!("unexpected program {name}"),
@@ -183,7 +183,7 @@ fn graph_roles_profiles_and_layer_counts() {
         ] {
             assert_eq!(count(op), if prefill { 0 } else { 30 }, "{op}");
         }
-        assert_eq!(count("gdn_output_bf16"), 30);
+        assert_eq!(count("gdn_output_bf16"), if prefill { 0 } else { 30 });
         assert_eq!(count("gdn_matrix_load"), if prefill { 3 } else { 0 });
         for op in [
             "gdn_conv_silu",
@@ -532,8 +532,8 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
     let graph = verified.graph();
     let view = inspect(graph);
     for (name, calls) in [
-        ("prefill", 5655),
-        ("prefill_grouped", 6015),
+        ("prefill", 5625),
+        ("prefill_grouped", 5985),
         ("decode", 1221),
         ("decode_grouped", 1621),
     ] {
@@ -561,6 +561,16 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
             DimExpr::Const(rows),
             "{name}"
         );
+    }
+    for (name, heads) in [
+        ("wy_q_0", 16),
+        ("wy_k_0", 16),
+        ("wy_w_0", 32),
+        ("wy_u_0", 32),
+        ("wy_o_chunk_0", 32),
+    ] {
+        let shape = &view.buffers[graph.buf_id(name).unwrap().index()].shape;
+        assert_eq!(*shape, [96, heads, 64, 128].map(DimExpr::Const), "{name}");
     }
     // Only the CLI exports the planner's arena size. The offline graph-only
     // harness can omit the production manifest, but the CLI cannot.
@@ -1336,7 +1346,6 @@ fn wy_full_batch_uses_exactly_sixty_four_depths() {
     let log_gates = graph.op_id("gdn_log_gates").unwrap();
     let gather = graph.op_id("gdn_wy_gather_out").unwrap();
     let commit = graph.op_id("gdn_wy_matrix_commit").unwrap();
-    let output = graph.op_id("gdn_output_bf16").unwrap();
     for program in &view.programs {
         let mut count = 0;
         let mut projected = None;
@@ -1349,9 +1358,8 @@ fn wy_full_batch_uses_exactly_sixty_four_depths() {
             }
             if first.op == gather {
                 assert_eq!(second.op, commit);
-                assert_eq!(after.op, output);
-                assert_eq!(after.args[0], first.args[2]);
-                assert_eq!(Some(&after.args[1]), projected.take());
+                assert_eq!(Some(&first.args[2]), projected.take());
+                assert_eq!(after.args[0], first.args[4]);
             }
             if first.op != project {
                 continue;
@@ -1375,8 +1383,12 @@ fn wy_full_batch_uses_exactly_sixty_four_depths() {
                 buf(&format!("wy_w_{layer}"), offset * 524288)
             );
             assert_eq!(
+                first.args[1],
+                buf(&format!("wy_q_{layer}"), offset * 262144)
+            );
+            assert_eq!(
                 first.args[2],
-                buf(&format!("wy_u_{layer}"), offset * 1048576)
+                buf(&format!("wy_u_{layer}"), offset * 524288)
             );
             assert_eq!(
                 second.args[2],
@@ -1390,7 +1402,7 @@ fn wy_full_batch_uses_exactly_sixty_four_depths() {
             assert_eq!(second.args[6], buf("wy_matrix_bf16", 1048576u64.into()));
             assert_eq!(
                 second.args[7],
-                buf(&format!("wy_o_chunk_{layer}"), offset * 1048576)
+                buf(&format!("wy_o_chunk_{layer}"), offset * 524288)
             );
             assert_eq!(after.op, if depth == 63 { gather } else { project });
             count += 1;

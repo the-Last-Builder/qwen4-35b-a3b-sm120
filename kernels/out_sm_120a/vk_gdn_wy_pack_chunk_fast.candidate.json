@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_wy_pack_chunk_fast",
-      "sha256": "e3c5ff17e989c099f4066d2662ad09b1c592acc909a924ecb69812cf648edcc6",
+      "sha256": "9b847ae88a4e3e105ffac52e45eca3098dc97e796a85cff9e0d5fb48492e028c",
       "source": "vk_gdn_wy_pack_chunk_fast.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -26,10 +26,10 @@
               "Param": 12
             },
             {
-              "Const": 32
+              "Const": 16
             },
             {
-              "Const": 4
+              "Const": 8
             }
           ],
           "block": [
