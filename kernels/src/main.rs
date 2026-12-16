@@ -44,6 +44,7 @@ const GROUPED: &str = "grouped_moe_manifest.json";
 const QSA_VEC_SMEM: &str = "qsa_vec_smem_manifest.json";
 const QSA_SCORE_WY: &str = "qsa_score_wy_manifest.json";
 const LONGCTX: &str = "longctx_topk_manifest.json";
+const DECODE_M16: &str = "decode_moe_m16_manifest.json";
 const PAD16: &str = "pad16_moe_manifest.json";
 const SMALL_N: &str = "gemv_smalln_manifest.json";
 const PREVIOUS: &str = "wave2c_manifest.json";
@@ -427,6 +428,7 @@ fn inventory(name: &str) -> &'static str {
             "manifest.json"
         }
         op if op.starts_with("decode_gemv_bf16_") && op.ends_with("_1r") => SMALL_N,
+        op if op.starts_with("moe_") && op.ends_with("_m16") => DECODE_M16,
         op if op.starts_with("moe_group_") => GROUPED,
         "moe_pack_e4m3"
         | "moe_unpack_bf16"
@@ -475,7 +477,9 @@ fn included(name: &str, op: &str) -> bool {
     match inventory(op) {
         GROUPED => return matches!(name, GROUPED | PAD16 | "manifest.json"),
         LONGCTX => return name == LONGCTX,
-        FUSION | PAD16 | QSA_SCORE_WY => return name == "manifest.json" || name == inventory(op),
+        FUSION | PAD16 | DECODE_M16 | QSA_SCORE_WY => {
+            return name == "manifest.json" || name == inventory(op);
+        }
         _ => (),
     }
     if inventory(op) == SMALL_N && name != "manifest.json" {
@@ -547,7 +551,7 @@ fn main() -> Result<()> {
         {
             return Err("unified manifests require a full build; use a separate manifest for filtered builds".into());
         }
-        name @ (GROUPED | PAD16 | FUSION | LONGCTX | SMALL_N | PREVIOUS | UNIFIED
+        name @ (GROUPED | PAD16 | DECODE_M16 | FUSION | LONGCTX | SMALL_N | PREVIOUS | UNIFIED
         | "manifest.json" | QSA_VEC_SMEM | QSA_SCORE_WY) => {
             kernels.retain(|k| included(name, &k.spec.op_name))
         }
@@ -1187,6 +1191,7 @@ mod tests {
         assert_inventory(QSA_VEC_SMEM);
         assert_inventory(QSA_SCORE_WY);
         assert_inventory(PAD16);
+        assert_inventory(DECODE_M16);
         assert_inventory(PREVIOUS);
         assert_inventory(UNIFIED);
         assert_inventory("manifest.json");

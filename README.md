@@ -1,10 +1,10 @@
 # Qwen4-35B-A3B-FP8 for Makos · sm_120a
 
-Standalone **text-only** model package for one NVIDIA RTX PRO 6000 Blackwell 96 GB. Both profiles select a VeriKernel BF16 GEMV for 1–8 decode rows or one prefill row, cuBLASLt for larger projections, and one VeriKernel cubin per custom entry. See [KERNEL_ABI.md](KERNEL_ABI.md) for the 117 required symbols, argument order, launch geometry, state offsets and numerical contract. No vision tower, speculative head, weight conversion, or alternative kernel backend is required.
+Standalone **text-only** model package for one NVIDIA RTX PRO 6000 Blackwell 96 GB. Both profiles select a VeriKernel BF16 GEMV for 1–8 decode rows or one prefill row, cuBLASLt for larger projections, and one VeriKernel cubin per custom entry. See [KERNEL_ABI.md](KERNEL_ABI.md) for the 123 required symbols, argument order, launch geometry, state offsets and numerical contract. No vision tower, speculative head, weight conversion, or alternative kernel backend is required.
 
 **An offline CPU pass is not a deployment certificate.** A complete `kernels/out_sm_120a/manifest.json` plus matching artifacts is required for CLI execution, including weightless `verify`. `--help` and argument errors are handled first. The CPU test harness alone can construct a graph with zero SHA-256s when the manifest is absent. A present but incomplete or invalid manifest always fails. Set `MAKOS_REQUIRE_VK_CERTS=1` to prohibit the offline path.
 
-The [deployment manifest](kernels/out_sm_120a/manifest.json) includes a parallel 256-to-8 router, four fixed-width bitonic group selectors and matching page gathers, full-context fallbacks, [Tensor Core GQA prefill](kernels/QSA_PREFILL_OPT_REPORT.md), [16-way Tensor Core split decode attention](kernels/WAVE10B_QSA_SPLIT_HMMA_REPORT.md), [direct-state GDN and decode fusions](kernels/DECODE_FUSION_REPORT.md), [prefill residual normalization and vector convolution](kernels/WAVE10A_HC_PREFILL_REPORT.md), [direct GDN prefill convolution](kernels/WAVE12A_DIRECT_CONV_REPORT.md), [fused GDN prefill SiLU and Q/K normalization](kernels/WAVE11A_GDN_ELEMENTWISE_REPORT.md), [subgroup QSA scoring](kernels/WAVE8D_QSA_INDEX_MMA_REPORT.md), [persistent BF16 Tensor Core WY prefill with FP32 recurrent state](kernels/WAVE14B_PERSISTENT_WY_REPORT.md), direct FP8 projections and the [17 grouped expert kernels](KERNEL_ABI.md#grouped-experts). The [hierarchical Top-512 kernels](kernels/LONGCTX_TOPK_REPORT.md) remain separate candidates, not part of the execution graph. The static weight scales cover 128×128 tiles; both the expert input and the post-SwiGLU activation use dynamic 1×128 E4M3 scaling. Intermediate rounding follows the checkpoint execution conventions, not a guarantee that another inference engine will return bit-identical logits.
+The [deployment manifest](kernels/out_sm_120a/manifest.json) includes a parallel 256-to-8 router, four fixed-width bitonic group selectors and matching page gathers, full-context fallbacks, [Tensor Core GQA prefill](kernels/QSA_PREFILL_OPT_REPORT.md), [16-way Tensor Core split decode attention](kernels/WAVE10B_QSA_SPLIT_HMMA_REPORT.md), [direct-state GDN and decode fusions](kernels/DECODE_FUSION_REPORT.md), [prefill residual normalization and vector convolution](kernels/WAVE10A_HC_PREFILL_REPORT.md), [direct GDN prefill convolution](kernels/WAVE12A_DIRECT_CONV_REPORT.md), [fused GDN prefill SiLU and Q/K normalization](kernels/WAVE11A_GDN_ELEMENTWISE_REPORT.md), [subgroup QSA scoring](kernels/WAVE8D_QSA_INDEX_MMA_REPORT.md), [persistent BF16 Tensor Core WY prefill with FP32 recurrent state](kernels/WAVE14B_PERSISTENT_WY_REPORT.md), direct FP8 projections and the [23 grouped expert kernels](KERNEL_ABI.md#grouped-experts). The [hierarchical Top-512 kernels](kernels/LONGCTX_TOPK_REPORT.md) remain separate candidates, not part of the execution graph. The static weight scales cover 128×128 tiles; both the expert input and the post-SwiGLU activation use dynamic 1×128 E4M3 scaling. Intermediate rounding follows the checkpoint execution conventions, not a guarantee that another inference engine will return bit-identical logits.
 
 ## Package map
 
@@ -24,8 +24,8 @@ The graph declares 48 inputs, two outputs and two state arenas. Each program sta
 
 | Program | Dispatch | Active inputs | Calls at 4,096 / 8,192 token limits |
 |---|---|---:|---:|
-| `decode` | All queries have length one, 1–23 tokens; captured direct GDN, split QSA and direct MoE | 29 | 1,221 / 1,221 |
-| `decode_grouped` | All queries have length one, 24–96 tokens; captured direct GDN, split QSA and grouped MoE | 31 | 1,661 / 1,661 |
+| `decode` | All queries have length one, 1–15 tokens; captured direct GDN, split QSA and direct MoE | 29 | 1,221 / 1,221 |
+| `decode_grouped` | All queries have length one, 16–96 tokens; captured direct GDN, split QSA and [M16 grouped MoE](kernels/WAVE15C_DECODE_MOE_M16_REPORT.md) | 31 | 1,661 / 1,661 |
 | `prefill_grouped` | Otherwise, 16–8,192 tokens; eager WY and sentinel-padded grouped FP8 MMA | 44 | 2,105 / 2,105 |
 | `prefill` | Other packed or mixed queries below 16 tokens; eager WY and direct FP8 projections | 42 | 1,705 / 1,705 |
 
@@ -48,7 +48,7 @@ just audit package models/qwen4-35b-a3b-sm120
 
 The container mounts the host model store at `/models` read-only. The checkpoint test discovers `/models/Qwen4-35B-A3B-FP8` or `/data/nvme2/lvjf/models/Qwen4-35B-A3B-FP8` if available. Set `MAKOS_MODEL_DIR` to require a specific directory. It compares the full text key set, types, resolved shapes and byte counts against the index and all shard headers, reading only the three small PLE hash tensors as payloads. The bundled `tokenizer-compat` frontend is exercised when present.
 
-To recheck the decode GEMVs using the pinned Z3 CLI, then check all deployment sidecars and the graph (see the [GEMV report](kernels/WAVE15A_DECODE_GEMV_REPORT.md) for isolated rebuilds):
+To recheck the [decode GEMVs](kernels/WAVE15A_DECODE_GEMV_REPORT.md) and [M16 decode inventory](kernels/WAVE15C_DECODE_MOE_M16_REPORT.md) with the pinned Z3-only CLI, then check all deployed sidecars and the graph:
 
 ```sh
 ./script/verify exec bash -ec '
@@ -56,18 +56,16 @@ cd /workspace/models/qwen4-35b-a3b-sm120/kernels
 export VERIKERNEL=$PWD/target/release/verikernel-z3 CARGO_TARGET_DIR=$PWD/target
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo build --offline --locked
-for file in out_sm_120a/vk_decode_gemv_bf16_k*_{single,batch}.ptx; do
-  name=${file##*/}
-  target/debug/qwen4-vk-kernels build --out target/recheck --manifest-out manifest.json --filter "${name%.ptx}" --verify-only
-done
+cargo build --release --offline --locked
+bin=target/release/qwen4-vk-kernels
+$bin build --out target/recheck --manifest-out decode_moe_m16_manifest.json --verify-only
 cargo test --offline --locked'
 ./script/dev exec bash -lc 'set -e; cd models/qwen4-35b-a3b-sm120
 MAKOS_REQUIRE_VK_CERTS=1 cargo test --test cpu_gate
 cargo run --bin makos -- verify --profile profiles/reference_sm120a.toml --check-artifacts'
 ```
 
-The native compiler issues a sidecar only after all five domains pass. New certificates use `solver = "z3"`; existing `"dual"` certificates remain valid. The schema has verification metadata, **not** a separate `status` field. The gate checks issuance metadata and file hashes; it does not rerun the solvers or establish numerical agreement with Hugging Face. Run GPU parity before freezing any logits baseline. `profiles/optimized_sm120a.toml` inherits the same `when` guards as the reference graph. The CPU gate checks each projection’s static output width and both sides of the packed-row split for all five GEMV widths. See the [decode GEMV report](kernels/WAVE15A_DECODE_GEMV_REPORT.md) for the current launch policy, proof results and hardware checks still needed.
+The native compiler issues a sidecar only after all five domains pass. New certificates use `solver = "z3"`; existing `"dual"` certificates remain valid. The schema has verification metadata, **not** a separate `status` field. The gate checks issuance metadata and file hashes; it does not rerun the solvers or establish numerical agreement with Hugging Face. Run GPU parity before freezing any logits baseline. `profiles/optimized_sm120a.toml` inherits the same `when` guards as the reference graph. The CPU gate checks each projection’s static output width and both sides of the packed-row split for all five GEMV widths. See the [decode GEMV report](kernels/WAVE15A_DECODE_GEMV_REPORT.md) and [M16 decode report](kernels/WAVE15C_DECODE_MOE_M16_REPORT.md) for the current launch policy, proof results and hardware checks still needed.
 
 ## Capacity and serving
 

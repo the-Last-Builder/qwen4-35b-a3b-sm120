@@ -1,41 +1,43 @@
-//! One expert per 32-row tile. Gate and up are separate launches of the same
-//! projection; fused SwiGLU/quantization consumes their rounded BF16 outputs.
+//! One expert per tile: 16 rows for decode, 32 for prefill. Gate and up
+//! launch separately. Fused SwiGLU consumes their rounded BF16 outputs.
 use crate::common::*;
 use serde_json::json;
 use verikernel_dsl::{MmaAcc, SmemRegion, SwizzleLayout};
 
 pub fn kernels() -> Vec<Kernel> {
     vec![
-        projection("moe_fp8_grouped_gate_up_mma", 512, HIDDEN),
-        projection("moe_fp8_grouped_down_mma", HIDDEN, 512),
+        projection::<32>("moe_fp8_grouped_gate_up_mma", 512, HIDDEN),
+        projection::<32>("moe_fp8_grouped_down_mma", HIDDEN, 512),
+        projection::<16>("moe_fp8_grouped_gate_up_mma_m16", 512, HIDDEN),
+        projection::<16>("moe_fp8_grouped_down_mma_m16", HIDDEN, 512),
     ]
 }
 
-const M: u32 = 32;
 const N: u32 = 128;
 const THREADS: u32 = 128;
 const LAYOUT: SwizzleLayout = SwizzleLayout::Xor64B;
 // A partial last tile costs fewer than M rows per nonempty expert.
 pub const MAX_TILES: u32 = MAX_BATCH_TOKENS.div_ceil(16) * 4 + 256;
-pub const MAX_ROWS: u32 = MAX_TILES * M;
+pub const MAX_ROWS: u32 = MAX_TILES * 32;
 
-fn projection(name: &str, rows: u32, width: u32) -> Kernel {
+fn projection<const M: u32>(name: &str, rows: u32, width: u32) -> Kernel {
     let (mut s, mut k) = OpSpec::new(name);
-    // Four 128-thread blocks fit the register file at this cap.
-    k.maxnreg(128);
+    k.maxnreg(if M == 16 { 80 } else { 128 });
+    let tile_rows = M.to_string();
+    let padded = format!("tiles*{M}");
     let blocks = width / 128;
     let groups = rows / 128;
     let b = blocks.to_string();
     let g = groups.to_string();
     let r = rows.to_string();
     let d = width.to_string();
-    let x = s.buffer(&mut k, "x", "e4m3", &["tiles*32", &d], "in", None);
+    let x = s.buffer(&mut k, "x", "e4m3", &[&padded, &d], "in", None);
     let ids = s.ids(&mut k, "tile_expert_ids", &["tiles"], 257);
     let xs = s.buffer(
         &mut k,
         "x_scale",
         "f32",
-        &["tiles*32", &b],
+        &[&padded, &b],
         "in",
         Some((0., 147.)),
     );
@@ -56,10 +58,10 @@ fn projection(name: &str, rows: u32, width: u32) -> Kernel {
         "in",
         Some((0., 65536.)),
     );
-    let y = s.bf16(&mut k, "y", &["tiles*32", &r], "out");
+    let y = s.bf16(&mut k, "y", &[&padded, &r], "out");
     s.dim(&mut k, "tiles", 1, MAX_TILES);
     s.math = vec![
-        reshape("activation", "x", &["tiles", "32", &d]),
+        reshape("activation", "x", &["tiles", &tile_rows, &d]),
         reshape("experts", "w", &["256", &r, &d]),
     ];
     // The zero bank is virtual: surplus CTAs write defined zero rows without
@@ -68,7 +70,7 @@ fn projection(name: &str, rows: u32, width: u32) -> Kernel {
     s.math.extend(padded_table("scale_banks", "w_scale"));
     s.math.extend([
         gather("weights", "weight_banks", "tile_expert_ids"),
-        reshape("sx", "x_scale", &["tiles", "32", "1", &b]),
+        reshape("sx", "x_scale", &["tiles", &tile_rows, "1", &b]),
         gather("sw", "scale_banks", "tile_expert_ids"),
         reshape("weight_scale", "sw", &["tiles", "1", &g, &b]),
     ]);
@@ -82,7 +84,7 @@ fn projection(name: &str, rows: u32, width: u32) -> Kernel {
             slice(&n("rhs"), "weights", 2, i * 128, (i + 1) * 128),
             json!({"op":"contract", "out":n("dots"), "lhs":n("lhs"),
                    "rhs":n("rhs"), "transpose_rhs":true}),
-            reshape(&n("partial"), &n("dots"), &["tiles", "32", &g, "128"]),
+            reshape(&n("partial"), &n("dots"), &["tiles", &tile_rows, &g, "128"]),
             slice(&n("x_scale"), "sx", 3, i, i + 1),
             slice(&n("w_scale"), "weight_scale", 3, i, i + 1),
             pw(&n("scale"), "mul", &[&n("x_scale"), &n("w_scale")]),
@@ -99,27 +101,37 @@ fn projection(name: &str, rows: u32, width: u32) -> Kernel {
         constant("active", "cmp_lt", "tile_expert_ids", 256.),
         reshape("mask", "active", &["tiles", "1", "1", "1"]),
         masked("valid", "mask", &sum),
-        reshape("flat", "valid", &["tiles*32", &r]),
+        reshape("flat", "valid", &[&padded, &r]),
         pw("y", "cast_bf16", &["flat"]),
     ]);
-    let stages = [0, 1].map(|stage| {
-        (
-            k.declare_shared(
-                format!("a{stage}"),
-                LAYOUT.align(),
-                "b8",
-                1,
-                M * LAYOUT.row_bytes(),
-            ),
-            k.declare_shared(
-                format!("b{stage}"),
-                LAYOUT.align(),
-                "b8",
-                1,
-                N * LAYOUT.row_bytes(),
-            ),
-        )
-    });
+    // Prefill double-buffers K64; decode stages the full activation block
+    // once and reuses a single K64 weight panel to fit six resident CTAs.
+    let decode = M == 16;
+    let a_layout = if decode {
+        SwizzleLayout::Xor128B
+    } else {
+        LAYOUT
+    };
+    let stages: Vec<_> = (0..if decode { 1 } else { 2 })
+        .map(|stage| {
+            (
+                k.declare_shared(
+                    format!("a{stage}"),
+                    a_layout.align(),
+                    "b8",
+                    1,
+                    M * a_layout.row_bytes(),
+                ),
+                k.declare_shared(
+                    format!("b{stage}"),
+                    LAYOUT.align(),
+                    "b8",
+                    1,
+                    N * LAYOUT.row_bytes(),
+                ),
+            )
+        })
+        .collect();
     let tid = k.tid_x();
     let lane = k.laneid();
     let warp = k.shr_u32_imm(tid, 5);
@@ -136,7 +148,7 @@ fn projection(name: &str, rows: u32, width: u32) -> Kernel {
     let lane_hi = k.shr_u32_imm(lane, 3);
     let copy_col = k.shl_b32_imm(lane_hi, 4);
 
-    // Four warps each own 32 rows by 32 columns. The B load places
+    // Four warps each own M rows by 32 columns. The B load places
     // consecutive K halves together for each of two adjacent 8-column MMAs.
     let lo16 = k.and_b32_imm(lane, 15);
     let bit4 = k.shr_u32_imm(lane, 4);
@@ -152,8 +164,8 @@ fn projection(name: &str, rows: u32, width: u32) -> Kernel {
     let nr = k.mad_lo_u32_imm(warp, 32, pair_col);
     let m = k.add_u32(m0, gid);
     let n = k.add_u32(n0, nr);
-    let out_rows = [0, 8, 16, 24].map(|i| k.add_u32_imm(m, i));
-    let total: [_; 8] = std::array::from_fn(|_| MmaAcc::zero(&mut k).regs());
+    let out_rows: Vec<_> = (0..M).step_by(8).map(|i| k.add_u32_imm(m, i)).collect();
+    let total: Vec<_> = (0..M / 4).map(|_| MmaAcc::zero(&mut k).regs()).collect();
     let start = k.const_u32(0);
     let end = k.const_u32(blocks);
     // CTA-uniform: no thread may bypass a barrier in a live tile.
@@ -162,41 +174,58 @@ fn projection(name: &str, rows: u32, width: u32) -> Kernel {
         // Hoist both sides of the shared-memory swizzle out of the K loop.
         // A weight bank spans at most 2^28 bytes (256*512*2048); activation
         // buffers are smaller. Only the final pointer addition needs 64 bits.
-        let copies = stages.each_ref().map(|(a, b)| {
-            [
-                (a, x, m0, 0),
-                (b, w, w0, 0),
-                (b, w, w0, 32),
-                (b, w, w0, 64),
-                (b, w, w0, 96),
-            ]
-            .map(|(smem, src, base, off)| {
-                let row = k.add_u32_imm(copy_row, off);
-                let index = k.add_u32(base, row);
-                let offset = k.mad_lo_u32_imm(index, width, copy_col);
-                let dst = address(k, smem, row, copy_col);
-                (src, offset, dst)
+        let (a_copy_row, a_copy_col) = if decode {
+            let row = k.and_b32_imm(tid, 15);
+            let stripe = k.shr_u32_imm(tid, 4);
+            (row, k.shl_b32_imm(stripe, 4))
+        } else {
+            (copy_row, copy_col)
+        };
+        let copies: Vec<_> = stages
+            .iter()
+            .map(|(a, b)| {
+                [
+                    (a, x, m0, 0, a_copy_row, a_copy_col, a_layout),
+                    (b, w, w0, 0, copy_row, copy_col, LAYOUT),
+                    (b, w, w0, 32, copy_row, copy_col, LAYOUT),
+                    (b, w, w0, 64, copy_row, copy_col, LAYOUT),
+                    (b, w, w0, 96, copy_row, copy_col, LAYOUT),
+                ]
+                .map(|(smem, src, base, off, row, col, layout)| {
+                    let row = k.add_u32_imm(row, off);
+                    let index = k.add_u32(base, row);
+                    let offset = k.mad_lo_u32_imm(index, width, col);
+                    let dst = address(k, smem, row, col, layout);
+                    (src, offset, dst)
+                })
             })
-        });
-        let fragments = stages.each_ref().map(|(a, b)| {
+            .collect();
+        let fragments = [0, 1].map(|half| {
+            let (a, b) = &stages[if decode { 0 } else { half }];
             [0, 32].map(|offset| {
-                let ac = k.add_u32_imm(a_col, offset);
+                let ac = k.add_u32_imm(a_col, offset + if decode { 64 * half as u32 } else { 0 });
                 let bc = k.add_u32_imm(b_col, offset);
-                let lhs = [0, 16].map(|i| {
-                    let row = k.add_u32_imm(lo16, i);
-                    address(k, a, row, ac)
-                });
+                let lhs: Vec<_> = (0..M)
+                    .step_by(16)
+                    .map(|i| {
+                        let row = k.add_u32_imm(lo16, i);
+                        address(k, a, row, ac, a_layout)
+                    })
+                    .collect();
                 let rhs = [0, 16].map(|i| {
                     let row = k.add_u32_imm(b_row, i);
-                    address(k, b, row, bc)
+                    address(k, b, row, bc, LAYOUT)
                 });
                 (lhs, rhs)
             })
         });
         k.while_lt_u32_step(start, end, 1, |k, block| {
-            // Commit the two K=64 halves separately so the first half can
-            // feed QMMA while the second is still in flight.
-            for (i, copies) in copies.iter().enumerate() {
+            let copy = |k: &mut KernelBuilder, i: usize| {
+                let copies = if decode && i == 1 {
+                    &copies[0][1..]
+                } else {
+                    &copies[i][..]
+                };
                 let off = k.const_u32(i as u32 * LAYOUT.row_bytes());
                 let col = k.mad_lo_u32_imm(block, 128, off);
                 for &(src, offset, dst) in copies {
@@ -206,22 +235,33 @@ fn projection(name: &str, rows: u32, width: u32) -> Kernel {
                     k.cp_async_16b_zfill(dst, p, bytes);
                 }
                 k.cp_async_commit_group();
+            };
+            copy(k, 0);
+            if !decode {
+                copy(k, 1);
             }
             let weight = load_f32(k, ws, block);
-            let scale = out_rows.map(|row| {
-                let at = k.mad_lo_u32_imm(row, blocks, block);
-                let activation = load_f32(k, xs, at);
-                k.mul_f32(activation, weight)
-            });
-            let mut acc: [_; 8] = std::array::from_fn(|_| MmaAcc::zero(k));
+            let scale: Vec<_> = out_rows
+                .iter()
+                .map(|&row| {
+                    let at = k.mad_lo_u32_imm(row, blocks, block);
+                    let activation = load_f32(k, xs, at);
+                    k.mul_f32(activation, weight)
+                })
+                .collect();
+            let mut acc: Vec<_> = (0..M / 4).map(|_| MmaAcc::zero(k)).collect();
             for (i, fragments) in fragments.iter().enumerate() {
-                k.cp_async_wait_group(1 - i as u32);
+                if decode && i == 1 {
+                    k.bar_sync();
+                    copy(k, 1);
+                }
+                k.cp_async_wait_group(if decode { 0 } else { 1 - i as u32 });
                 k.bar_sync();
-                for &(lhs, rhs) in fragments {
-                    let af = lhs.map(|aa| k.ldmatrix_x4_b16(aa));
-                    for (n, ba) in rhs.into_iter().enumerate() {
+                for (lhs, rhs) in fragments {
+                    let af: Vec<_> = lhs.iter().map(|&aa| k.ldmatrix_x4_b16(aa)).collect();
+                    for (n, &ba) in rhs.iter().enumerate() {
                         let bf = k.ldmatrix_x4_b16(ba);
-                        for (m, af) in af.into_iter().enumerate() {
+                        for (m, &af) in af.iter().enumerate() {
                             acc[4 * m + 2 * n].mma_fp8(k, af, [bf[0], bf[1]], false, false);
                             acc[4 * m + 2 * n + 1].mma_fp8(k, af, [bf[2], bf[3]], false, false);
                         }
@@ -230,7 +270,7 @@ fn projection(name: &str, rows: u32, width: u32) -> Kernel {
             }
             // Each 16-row half has four 8-column fragments. The two pairs of
             // registers per fragment use the scales for rows m and m+8.
-            for (j, (tile, dst)) in acc.into_iter().zip(total).enumerate() {
+            for (j, (tile, dst)) in acc.into_iter().zip(&total).enumerate() {
                 for (i, partial) in tile.regs().into_iter().enumerate() {
                     k.fma_f32_into(dst[i], partial, scale[2 * (j / 4) + i / 2], dst[i]);
                 }
@@ -252,12 +292,18 @@ fn projection(name: &str, rows: u32, width: u32) -> Kernel {
 
 // SwizzledTile::swizzled_addr addresses only column zero. XOR the complete
 // linear byte address, including the 16-byte column offset, exactly once.
-fn address(k: &mut KernelBuilder, tile: &SmemRegion, row: Reg32, col: Reg32) -> Reg32 {
+fn address(
+    k: &mut KernelBuilder,
+    tile: &SmemRegion,
+    row: Reg32,
+    col: Reg32,
+    layout: SwizzleLayout,
+) -> Reg32 {
     let base = k.smem_base(tile);
-    let off = k.mul_lo_u32_imm(row, LAYOUT.row_bytes());
+    let off = k.mul_lo_u32_imm(row, layout.row_bytes());
     let r = k.add_u32(base, off);
     let linear = k.add_u32(r, col);
-    let mask = k.and_b32_imm(row, LAYOUT.row_mask());
+    let mask = k.and_b32_imm(row, layout.row_mask());
     let swizzle = k.shl_b32_imm(mask, 4);
     k.xor_b32(linear, swizzle)
 }
@@ -268,7 +314,10 @@ mod tests {
 
     #[test]
     fn grouped_projections_have_one_contract_per_scale_block() {
-        for (op, blocks) in kernels().into_iter().zip([16, 4]) {
+        for (op, blocks) in kernels().into_iter().zip([16, 4, 16, 4]) {
+            let decode = op.spec.op_name.ends_with("_m16");
+            let rows = if decode { 16 } else { 32 };
+            assert_eq!(op.spec.params[0]["shape"][0], format!("tiles*{rows}"));
             assert_eq!(op.launch.block, [128, 1, 1]);
             assert_eq!(op.spec.params[0]["dtype"], "e4m3");
             assert_eq!(op.spec.params[3]["dtype"], "e4m3");
@@ -293,19 +342,29 @@ mod tests {
             assert!(!guard.contains("cp.async"));
             assert!(!guard.contains("ld.global.f32"));
             let (loop_body, epilogue) = body.split_once("L_ENDIF_0:").unwrap();
-            assert_eq!(loop_body.matches("cp.async.cg.shared.global").count(), 10);
-            assert_eq!(epilogue.matches("st.global.b32").count(), 16);
-            assert_eq!(ptx.matches("ldmatrix.sync.aligned.m8n8.x4").count(), 16);
+            assert_eq!(
+                loop_body.matches("cp.async.cg.shared.global").count(),
+                if decode { 9 } else { 10 }
+            );
+            assert_eq!(epilogue.matches("st.global.b32").count(), rows / 2);
+            assert_eq!(
+                ptx.matches("ldmatrix.sync.aligned.m8n8.x4").count(),
+                if decode { 12 } else { 16 }
+            );
             assert_eq!(
                 ptx.matches("mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32")
                     .count(),
-                32
+                rows
             );
-            assert_eq!(ptx.matches("fma.rn.f32").count(), 32);
-            let (first, second) = ptx.split_once("cp.async.wait_group 0;").unwrap();
-            assert!(first.contains("cp.async.wait_group 1;"));
-            assert_eq!(first.matches("mma.sync.").count(), 16);
-            assert_eq!(second.matches("mma.sync.").count(), 16);
+            assert_eq!(ptx.matches("fma.rn.f32").count(), rows);
+            let (first, second) = ptx.rsplit_once("cp.async.wait_group 0;").unwrap();
+            assert!(first.contains(if decode {
+                "cp.async.wait_group 0;"
+            } else {
+                "cp.async.wait_group 1;"
+            }));
+            assert_eq!(first.matches("mma.sync.").count(), rows / 2);
+            assert_eq!(second.matches("mma.sync.").count(), rows / 2);
         }
     }
 

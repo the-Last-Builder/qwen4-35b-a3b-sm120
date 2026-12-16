@@ -19,7 +19,7 @@ pub const PREFILL: &str = "prefill";
 pub const PREFILL_GROUPED: &str = "prefill_grouped";
 pub const DECODE: &str = "decode";
 pub const DECODE_GROUPED: &str = "decode_grouped";
-const DECODE_GROUPED_MIN_TOKENS: usize = 24;
+const DECODE_GROUPED_MIN_TOKENS: usize = 16;
 const PREFILL_GROUPED_MIN_TOKENS: usize = 16;
 pub const QSA_SPLITS: u64 = 16;
 pub const QSA_SPLIT_GROUPS: u64 = 513u64.div_ceil(QSA_SPLITS);
@@ -782,15 +782,21 @@ fn attention(
     out.set_u32_slice("tails", &tails);
 }
 
-fn grouped_inputs(out: &mut StepInputs) {
-    static TABLES: std::sync::OnceLock<(Vec<u32>, Vec<u8>)> = std::sync::OnceLock::new();
-    let (ids, ceil_tiles) = TABLES.get_or_init(|| {
-        (
-            (0..MAX_MOE_TILES as u32).collect(),
-            (0..TILE_COUNTS)
-                .flat_map(|n| (n.div_ceil(32) as f32).to_le_bytes())
-                .collect(),
-        )
+fn grouped_inputs(out: &mut StepInputs, decode: bool) {
+    use std::sync::OnceLock;
+    static IDS: OnceLock<Vec<u32>> = OnceLock::new();
+    static DECODE_TILES: OnceLock<Vec<u8>> = OnceLock::new();
+    static PREFILL_TILES: OnceLock<Vec<u8>> = OnceLock::new();
+    let ids = IDS.get_or_init(|| (0..MAX_MOE_TILES as u32).collect());
+    let (table, tile_rows) = if decode {
+        (&DECODE_TILES, 16)
+    } else {
+        (&PREFILL_TILES, 32)
+    };
+    let ceil_tiles = table.get_or_init(|| {
+        (0..TILE_COUNTS)
+            .flat_map(|n| (n.div_ceil(tile_rows) as f32).to_le_bytes())
+            .collect()
     });
     out.set_u32_slice(MOE_IDS, ids);
     // Encode the immutable 65,537-entry FP32 table only once.
@@ -863,7 +869,7 @@ pub fn plan_step(
     };
     let grouped = batch.tokens.len() >= grouped_min;
     if grouped {
-        grouped_inputs(out);
+        grouped_inputs(out, decode);
     }
     let program = match (decode, grouped) {
         (true, false) => DECODE,
