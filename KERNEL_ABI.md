@@ -247,7 +247,7 @@ Pad `[T,8]` to `[chunks,128]` with expert 256. Histogram and sort consume the pa
 
 Initialize the first `R` rows of packed codes and scales once per grouped program, before the first pack. Retain the same buffers across layers. Later layers use `pad_rows[e,j] = 32*offsets[e] + counts[e] + j` if `counts[e] + j < 32*sizes[e]`, else zero. The nonzero destinations must be distinct and below `R`; row zero is always a real route. Clear just those nonzero rows before pack. One CTA per token copies all eight routes. Both scatters bind `padded_rows=R`; the physical packed buffers and BF16 down view have capacity 73728 rows. Empty experts own zero tiles. Surplus tiles have expert ID 256 and may retain stale packed data; neither projection reads it. Both bypass the K loop and write zero outputs.
 
-Call [`vk_moe_fp8_grouped_gate_up_fused_mma`](kernels/WAVE16A_MOE_FUSED_GATE_UP_REPORT.md) once per layer. CTA `bx` writes columns `64*bx..64*bx+64` of both BF16 outputs using independent gate and up weights and scale group `bx/2` (integer division). Each warp computes 16 matching columns of both projections. `vk_moe_group_swiglu` rounds the SwiGLU product to BF16 before quantizing it to E4M3: four 512-wide rows form a 2048-wide quantizer row, preserving 128-column scale boundaries.
+Call `vk_moe_fp8_grouped_gate_up_mma` separately for gate and up, each with its own weights, scales and BF16 output. `vk_moe_group_swiglu` rounds the SwiGLU product to BF16 before quantizing it to E4M3: four 512-wide rows form a 2048-wide quantizer row, preserving 128-column scale boundaries.
 
 * **`vk_moe_fp8_quant_act_e4m3` · `vk_moe_fp8_quant_act_e4m3.cubin` · grid `[tokens,4,1]` · 128 threads**
   `x:bf16[tokens,16,128], out x_q:e4m3[tokens,16,128], out x_scale:f32[tokens,16,1], tokens:u32`
@@ -273,8 +273,8 @@ Call [`vk_moe_fp8_grouped_gate_up_fused_mma`](kernels/WAVE16A_MOE_FUSED_GATE_UP_
   `pad_rows:u32[256,32], column_ids:u32[1,1,2048], io sorted:e4m3[padded_rows,2048], io scales:f32[padded_rows,16], padded_rows:u32`
 * **`vk_moe_pack_e4m3` · `vk_moe_pack_e4m3.cubin` · grid `[tokens,1,1]` · 256 threads**
   `x:e4m3[tokens,1,2048], scale:f32[tokens,1,16], destinations:u32[tokens,8], io sorted:e4m3[padded_rows,2048], io scales:f32[padded_rows,16], tokens:u32, padded_rows:u32`
-* **`vk_moe_fp8_grouped_gate_up_fused_mma` · `vk_moe_fp8_grouped_gate_up_fused_mma.cubin` · grid `[8,tiles,1]` · 128 threads**
-  `x:e4m3[tiles*32,2048], tile_expert_ids:u32[tiles], x_scale:f32[tiles*32,16], gate_w:e4m3[131072,2048], gate_w_scale:f32[256,4,16], up_w:e4m3[131072,2048], up_w_scale:f32[256,4,16], out gate:bf16[tiles*32,512], out up:bf16[tiles*32,512], tiles:u32`
+* **`vk_moe_fp8_grouped_gate_up_mma` · `vk_moe_fp8_grouped_gate_up_mma.cubin` · grid `[4,tiles,1]` · 128 threads**
+  `x:e4m3[tiles*32,2048], tile_expert_ids:u32[tiles], x_scale:f32[tiles*32,16], w:e4m3[131072,2048], w_scale:f32[256,4,16], out y:bf16[tiles*32,512], tiles:u32`
 * **`vk_moe_group_swiglu` · `vk_moe_group_swiglu.cubin` · grid `[8*tiles,4,1]` · 128 threads**
   `gate:bf16[8*tiles,16,128], up:bf16[8*tiles,16,128], out x_q:e4m3[8*tiles,16,128], out x_scale:f32[8*tiles,16,1], tiles:u32`
 * **`vk_moe_fp8_grouped_down_mma` · `vk_moe_fp8_grouped_down_mma.cubin` · grid `[16,tiles,1]` · 128 threads**

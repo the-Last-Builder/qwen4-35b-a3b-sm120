@@ -33,28 +33,25 @@
       "spills": 0
     },
     {
-      "op_name": "moe_fp8_grouped_gate_up_fused_mma",
+      "op_name": "moe_fp8_grouped_gate_up_mma",
       "variant": "stage",
-      "symbol": "vk_moe_fp8_grouped_gate_up_fused_mma",
-      "cubin": "vk_moe_fp8_grouped_gate_up_fused_mma.cubin",
-      "cubin_sha256": "61514eb895830a239a709128ac4edb6468d48b2fbb6c4ae482543ce1aa536e51",
-      "vkcert": "vk_moe_fp8_grouped_gate_up_fused_mma.cubin.vkcert.json",
-      "vkcert_sha256": "46953fc91422f2722c8512c7539514cccc32b988ffc5236e44440000267f3e20",
-      "candidate": "vk_moe_fp8_grouped_gate_up_fused_mma.candidate.json",
+      "symbol": "vk_moe_fp8_grouped_gate_up_mma",
+      "cubin": "vk_moe_fp8_grouped_gate_up_mma.cubin",
+      "cubin_sha256": "4622e8a8599637fa6625f66f30e83519734cead4c6b27719dae3865a0f4a5c0f",
+      "vkcert": "vk_moe_fp8_grouped_gate_up_mma.cubin.vkcert.json",
+      "vkcert_sha256": "417b73b10685880df4d43e8a4483c0906cc3f490385fd67dcb9735364b85e785",
+      "candidate": "vk_moe_fp8_grouped_gate_up_mma.candidate.json",
       "params": [
         "x",
         "tile_expert_ids",
         "x_scale",
-        "gate_w",
-        "gate_w_scale",
-        "up_w",
-        "up_w_scale",
-        "gate",
-        "up",
+        "w",
+        "w_scale",
+        "y",
         "tiles"
       ],
       "grid": [
-        "8",
+        "4",
         "tiles",
         "1"
       ],
@@ -63,7 +60,7 @@
         1,
         1
       ],
-      "regs": 127,
+      "regs": 128,
       "spills": 0
     },
     {
