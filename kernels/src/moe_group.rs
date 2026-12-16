@@ -428,8 +428,8 @@ fn clear() -> Kernel {
     s.finish(k, "stage", ["tiles", "32", "1"], 256)
 }
 
-// Widening and repacking a finite E4M3 pair preserves both bytes. This keeps
-// the StepGraph buffer typed as FP8E4M3 from quantization through MMA.
+// One CTA loads a token once, then broadcasts it to all eight expert rows.
+// Adjacent lanes must store adjacent E4M3 pairs, not pairs 16 bytes apart.
 fn pack() -> Kernel {
     let (mut s, mut k) = OpSpec::new("moe_pack_e4m3");
     let x = s.buffer(&mut k, "x", "e4m3", &["tokens", "1", "2048"], "in", None);
@@ -461,28 +461,39 @@ fn pack() -> Kernel {
     s.tokens(&mut k);
     let padded_rows = s.dim(&mut k, "padded_rows", 1, MAX_ROWS);
     let t = k.ctaid_x();
-    let rank = k.ctaid_y();
     let tid = k.tid_x();
-    let slot = k.mad_lo_u32_imm(t, 8, rank);
-    let dst = id_at(&mut k, ids, slot);
-    let skip = k.setp_ge_u32(dst, padded_rows);
-    k.return_if(skip);
-    let p = k.global_addr_2d(x, t, 2048, tid, 16);
-    let q = k.global_addr_2d(sorted, dst, 2048, tid, 16);
-    let words = k.ld_global_v4_b32(p, 0);
-    for (i, word) in words.into_iter().enumerate() {
-        let [a, b, c, d] = k.unpack_e4m3x4_to_f32(word);
-        let dst = k.add_u64_imm(q, (4 * i) as u64);
-        k.st_global_f32x2_as_e4m3x2(dst, b, a);
-        let dst = k.add_u64_imm(dst, 2);
-        k.st_global_f32x2_as_e4m3x2(dst, d, c);
+    let destinations = [0, 1, 2, 3, 4, 5, 6, 7].map(|rank| {
+        let rank = k.const_u32(rank);
+        let slot = k.mad_lo_u32_imm(t, 8, rank);
+        id_at(&mut k, ids, slot)
+    });
+    // Exact widening keeps the proof and the StepGraph buffers typed as E4M3.
+    let values = [0, 256, 512, 768].map(|off| {
+        let col = k.add_u32_imm(tid, off);
+        let p = k.global_addr_2d(x, t, 2048, col, 2);
+        let (lo, hi) = k.ld_global_e4m3x2_as_f32(p);
+        (col, lo, hi)
+    });
+    for dst in destinations {
+        let valid = k.setp_lt_u32(dst, padded_rows);
+        k.if_then(valid, |k| {
+            for (col, lo, hi) in values {
+                let q = k.global_addr_2d(sorted, dst, 2048, col, 2);
+                k.st_global_f32x2_as_e4m3x2(q, hi, lo);
+            }
+        });
     }
     let active = k.setp_lt_u32_imm(tid, 16);
     k.if_then(active, |k| {
         let src = k.global_addr_2d(scale, t, 64, tid, 4);
         let val = k.ld_global_f32(src);
-        let out = k.global_addr_2d(scales, dst, 64, tid, 4);
-        k.st_global_f32(out, val);
+        for dst in destinations {
+            let valid = k.setp_lt_u32(dst, padded_rows);
+            k.if_then(valid, |k| {
+                let out = k.global_addr_2d(scales, dst, 64, tid, 4);
+                k.st_global_f32(out, val);
+            });
+        }
     });
     s.math = vec![
         json!({"op":"concat","out":"codes","axis":1,"inputs":vec!["x";8]}),
@@ -490,7 +501,7 @@ fn pack() -> Kernel {
         scatter("sorted", "destinations", "codes", false),
         scatter("scales", "destinations", "factors", false),
     ];
-    s.finish(k, "stage", ["tokens", "8", "1"], 128)
+    s.finish(k, "stage", ["tokens", "1", "1"], 256)
 }
 
 fn unpack() -> Kernel {
@@ -730,9 +741,8 @@ mod tests {
             assert_eq!(op.spec.params[0]["shape"], pad.spec.params[1]["shape"]);
         }
         assert_eq!(histogram().spec.params[1]["value_range"]["max"], 255.);
-        for op in [pack(), unpack()] {
-            assert_eq!(op.launch.grid, ["tokens", "8", "1"]);
-        }
+        assert_eq!(pack().launch.grid, ["tokens", "1", "1"]);
+        assert_eq!(unpack().launch.grid, ["tokens", "8", "1"]);
     }
 
     #[test]
@@ -755,9 +765,13 @@ mod tests {
         assert_eq!(p.spec.params[0]["dtype"], "e4m3");
         assert_eq!(p.spec.params[3]["dtype"], "e4m3");
         assert_eq!(clear().spec.params[3]["dtype"], "e4m3");
-        assert_eq!(p.ptx.matches("ld.global.v4.b32").count(), 1);
-        assert_eq!(p.ptx.matches("cvt.rn.f16x2.e4m3x2").count(), 8);
-        assert_eq!(p.ptx.matches("cvt.rn.satfinite.e4m3x2.f32").count(), 8);
+        assert_eq!(p.launch.block, [256, 1, 1]);
+        assert_eq!(p.ptx.matches("ld.global.b16").count(), 4);
+        assert_eq!(p.ptx.matches("ld.global.f32").count(), 1);
+        assert_eq!(p.ptx.matches("st.global.b16").count(), 32);
+        assert_eq!(p.ptx.matches("st.global.f32").count(), 8);
+        assert_eq!(p.ptx.matches("cvt.rn.f16x2.e4m3x2").count(), 4);
+        assert_eq!(p.ptx.matches("cvt.rn.satfinite.e4m3x2.f32").count(), 32);
         let q = crate::moe_stages::kernels()
             .into_iter()
             .find(|k| k.spec.op_name == "moe_fp8_quant_act_e4m3")
@@ -765,20 +779,12 @@ mod tests {
         assert_eq!(q.spec.params[1]["dtype"], "e4m3");
         assert_eq!(q.ptx.matches("st.global.b16").count(), 2);
         assert_eq!(q.ptx.matches("shfl.sync.bfly.b32").count(), 5);
-        assert_eq!(q.spec.dims["tokens"]["max"], MAX_BATCH_TOKENS);
+        assert_eq!(q.spec.dims["tokens"]["max"], 8 * MAX_TILES);
         assert_eq!(q.launch.block[0], 128);
     }
 
     #[test]
-    fn moe_group_swiglu_rounds_before_scaling_and_merge_gathers_whole_vectors() {
-        let op = crate::moe_stages::kernels()
-            .into_iter()
-            .find(|k| k.spec.op_name == "moe_group_swiglu")
-            .unwrap();
-        assert_eq!(op.spec.math[2], pw("x", "cast_bf16", &["product"]));
-        let (swiglu, quant) = op.ptx.split_once("abs.f32").unwrap();
-        assert_eq!(swiglu.matches("cvt.rn.bf16x2.f32").count(), 4);
-        assert_eq!(quant.matches("cvt.rn.satfinite.e4m3x2.f32").count(), 2);
+    fn moe_group_merge_gathers_whole_vectors() {
         let unpack = unpack();
         assert!(!unpack.ptx.contains("cvt."));
         let merge = merge();
