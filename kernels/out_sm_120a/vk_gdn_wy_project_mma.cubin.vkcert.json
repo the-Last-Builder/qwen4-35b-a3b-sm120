@@ -1,11 +1,11 @@
 {
-  "cubin_sha256": "841c18f77d41c37bfaa584eb8dab416118b43b08875f87205336f72bc29acf3c",
+  "cubin_sha256": "f9868eba7dafc420a2011aae40a8d73158271b5332d4c32a50838c33f3dafeb6",
   "entry": "vk_gdn_wy_project_mma",
   "format_version": 1,
   "launch_sha256": "9663c21784b973b5517c41cf7a50265c5b581ce45af452b66789c3fb933d5a7b",
   "multicast_verified": false,
-  "ptx_sha256": "d3b44246acec6ee2c907ffeb38926e93f3c51bd73b4fb12adbe32df2f01630ca",
+  "ptx_sha256": "8e4a630da9fc7e714b49126a075fa214b49f84d54f5dbc78a471f231ebb48873",
   "solver": "dual",
-  "spec_sha256": "87c7d4759db272459026438d1c0c4a1f0c8695cec2c750346e2a3a39b4820dc6",
+  "spec_sha256": "46faa8c48ba7382305203fe6c2756eb298a9c32458cd9f0c819ffc7f0b974b4a",
   "target_sm": "sm_120a"
 }

@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_wy_gram_mma",
-      "sha256": "69f33782a5829eab4a1404314501e6d971d461c48adafac959556d3d9dbe9ba2",
+      "sha256": "b9f965f33bb8a94e17acb3613ba6fcc112b2fcebd43f9eb430779a33081355b9",
       "source": "vk_gdn_wy_gram_mma.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -25,7 +25,7 @@
             {
               "Mul": [
                 {
-                  "Const": 64
+                  "Const": 32
                 },
                 {
                   "Param": 7
@@ -36,7 +36,7 @@
               "Const": 2
             },
             {
-              "Const": 1
+              "Const": 2
             }
           ],
           "block": [

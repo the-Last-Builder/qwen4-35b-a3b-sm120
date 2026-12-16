@@ -27,7 +27,7 @@
       "kind": "buffer",
       "name": "q_chunk",
       "shape": [
-        "2048*seqs",
+        "1024*seqs",
         "128"
       ],
       "value_range": {
@@ -37,7 +37,7 @@
     },
     {
       "access": "in",
-      "dtype": "f32",
+      "dtype": "bf16",
       "kind": "buffer",
       "name": "u",
       "shape": [
@@ -89,7 +89,7 @@
     },
     {
       "access": "out",
-      "dtype": "f32",
+      "dtype": "bf16",
       "kind": "buffer",
       "name": "prior",
       "shape": [
@@ -126,7 +126,7 @@
       "op": "reshape",
       "out": "query",
       "shape": [
-        "32*seqs",
+        "16*seqs",
         "64",
         "128"
       ]
@@ -187,11 +187,31 @@
       "transpose_rhs": true
     },
     {
-      "lhs": "state",
+      "input": "matrix_bf16",
+      "op": "reshape",
+      "out": "grouped",
+      "shape": [
+        "16*seqs",
+        "256",
+        "128"
+      ]
+    },
+    {
+      "lhs": "grouped",
       "op": "contract",
-      "out": "qs",
+      "out": "grouped_qs",
       "rhs": "query",
       "transpose_rhs": true
+    },
+    {
+      "input": "grouped_qs",
+      "op": "reshape",
+      "out": "qs",
+      "shape": [
+        "32*seqs",
+        "128",
+        "64"
+      ]
     },
     {
       "func": "sub",
@@ -229,7 +249,15 @@
       ]
     },
     {
-      "input": "scaled",
+      "func": "cast_bf16",
+      "inputs": [
+        "scaled"
+      ],
+      "op": "pointwise",
+      "out": "prior_bf16"
+    },
+    {
+      "input": "prior_bf16",
       "op": "reshape",
       "out": "prior",
       "shape": [

@@ -21,7 +21,7 @@ pub fn kernels() -> Vec<Kernel> {
         mma::transform(),
         mma::inverse_product(),
         mma::inverse(),
-        gather_output(),
+        gdn::output(gdn::Output::Wy),
         scale_tril(),
     ];
     for n in HALVES {
@@ -366,9 +366,9 @@ pub(super) fn pack(fast: bool) -> Kernel {
     let outs = ["q_chunk", "k_chunk", "w_raw", "u_raw"].map(|name| {
         if fast {
             let shape = if matches!(name, "q_chunk" | "k_chunk") {
-                VECTORS
+                ["chunks", "16", "16", "512"]
             } else {
-                ["chunks", "32", "16", "512"]
+                ["chunks", "32", "128", "64"]
             };
             s.bf16(&mut k, name, &shape, "out")
         } else {
@@ -376,7 +376,7 @@ pub(super) fn pack(fast: bool) -> Kernel {
         }
     });
     let scales = if fast {
-        vec![s.bf16(&mut k, "k_scaled_t", &["chunks", "32", "16", "512"], "out")]
+        vec![s.bf16(&mut k, "k_scaled_t", &["chunks", "32", "128", "64"], "out")]
     } else {
         ["q_scaled", "k_scaled"]
             .map(|name| output(&mut s, &mut k, name, &VECTORS))
@@ -391,126 +391,128 @@ pub(super) fn pack(fast: bool) -> Kernel {
     let h = k.ctaid_y();
     let tile = k.ctaid_z();
     let tid = k.tid_x();
-    // Each half warp owns one row of eight-element vectors.
-    let (t, j) = if fast {
-        let scalar = k.mul_lo_u32_imm(tid, 8);
-        let r = k.shr_u32_imm(scalar, 7);
-        let lane = k.and_b32_imm(scalar, 127);
-        (k.mad_lo_u32_imm(tile, 16, r), lane)
-    } else {
-        (tile, tid)
-    };
-    let it = k.mad_lo_u32_imm(c, 64, t);
-    let row = id_at(&mut k, rows, it);
-    let zero = k.const_f32(0.);
-    let valid = k.setp_lt_u32(row, tokens);
     let scale = 1. / 128_f64.sqrt();
-    let half = k.shr_u32_imm(h, 1);
-    let qcol = k.mad_lo_u32_imm(half, 128, j);
-    let qp = k.global_addr_2d(qk, row, 16384, qcol, 4);
-    let kp = k.add_u64_imm(qp, 8192);
-    let vcol = k.mad_lo_u32_imm(h, 128, j);
-    let vp = k.global_addr_2d(qkv, row, 16384, vcol, 2);
-    let vp = k.add_u64_imm(vp, 8192);
-    let inputs = if fast {
-        let xs = [0, 16].map(|off| k.ld_global_v4_f32(qp, off));
-        let ys = [0, 16].map(|off| k.ld_global_v4_f32(kp, off));
-        let values = load8(&mut k, vp, 0);
-        (0..8)
-            .map(|i| (xs[i / 4][i % 4], ys[i / 4][i % 4], values[i]))
-            .collect()
-    } else {
-        vec![(
-            k.ld_global_f32(qp),
-            k.ld_global_f32(kp),
-            k.ld_global_bf16_as_f32(vp),
-        )]
-    };
-    let rows: Vec<_> = inputs
-        .into_iter()
-        .map(|(x, y, z)| {
-            let q = k.selp_f32(x, zero, valid);
+    if fast {
+        // Each half CTA owns one of the two value heads sharing Q and K.
+        // Lane j reads one feature for eight tokens and writes each transposed
+        // panel in a single 16-byte store, without a shared-memory exchange.
+        let side = k.shr_u32_imm(tid, 7);
+        let j = k.and_b32_imm(tid, 127);
+        let head = k.mad_lo_u32_imm(h, 2, side);
+        let bh = k.mad_lo_u32_imm(c, 32, head);
+        let qh = k.mad_lo_u32_imm(c, 16, h);
+        let qcol = k.mad_lo_u32_imm(h, 128, j);
+        let vcol = k.mad_lo_u32_imm(head, 128, j);
+        let zero = k.const_f32(0.);
+        let end = k.const_u32(63);
+        let last = k.mad_lo_u32_imm(bh, 64, end);
+        let total = load_f32(&mut k, logs, last);
+        let mut panel = [[zero; 8]; 3];
+        for offset in 0..8 {
+            let r = k.const_u32(offset);
+            let t = k.mad_lo_u32_imm(tile, 8, r);
+            let it = k.mad_lo_u32_imm(c, 64, t);
+            let row = id_at(&mut k, rows, it);
+            let valid = k.setp_lt_u32(row, tokens);
+            let qp = k.global_addr_2d(qk, row, 16384, qcol, 4);
+            let kp = k.add_u64_imm(qp, 8192);
+            let vp = k.global_addr_2d(qkv, row, 16384, vcol, 2);
+            let vp = k.add_u64_imm(vp, 8192);
+            let i = k.mad_lo_u32_imm(bh, 64, t);
+            let g = load_f32(&mut k, logs, i);
+            let b = load_f32(&mut k, beta, i);
+            let d = gdn::exp(&mut k, g);
+            let diff = k.sub_f32(total, g);
+            let diff = k.min_f32(diff, zero);
+            let suffix = gdn::exp(&mut k, diff);
+            let bd = k.mul_f32(b, d);
+            let y = k.ld_global_f32(kp);
+            let z = k.ld_global_bf16_as_f32(vp);
             let key = k.selp_f32(y, zero, valid);
             let v = k.selp_f32(z, zero, valid);
-            (k.mul_f32_imm(q, scale as f32), key, v)
-        })
-        .collect();
-    let bh = k.mad_lo_u32_imm(c, 32, h);
-    let i = k.mad_lo_u32_imm(bh, 64, t);
-    let end = k.const_u32(63);
-    let last = k.mad_lo_u32_imm(bh, 64, end);
-    let g = load_f32(&mut k, logs, i);
-    let total = load_f32(&mut k, logs, last);
-    let b = load_f32(&mut k, beta, i);
-    let d = gdn::exp(&mut k, g);
-    let diff = k.sub_f32(total, g);
-    let diff = k.min_f32(diff, zero);
-    let suffix = gdn::exp(&mut k, diff);
-    let bd = k.mul_f32(b, d);
-    let packed: Vec<_> = rows
-        .into_iter()
-        .map(|(q, key, v)| {
-            let w = k.mul_f32(bd, key);
-            let u = k.mul_f32(b, v);
-            let (qs, ks) = if fast {
-                (d, k.mul_f32(suffix, key))
-            } else {
-                (k.mul_f32(d, q), k.mul_f32(suffix, key))
-            };
-            [q, key, w, u, qs, ks]
-        })
-        .collect();
-    if fast {
-        // Expose the lane and vector factors separately for dense store coverage.
-        let r = k.shr_u32_imm(tid, 4);
-        let t = k.mad_lo_u32_imm(tile, 16, r);
-        let i = k.mad_lo_u32_imm(bh, 64, t);
-        let lane = k.and_b32_imm(tid, 15);
-        let j = k.mul_lo_u32_imm(lane, 8);
-        let dst = k.mad_lo_u32_imm(i, 128, j);
-        for (n, out) in outs[..2].iter().enumerate() {
-            let ptr = k.global_addr_1d(*out, dst, 2);
-            store8(&mut k, ptr, 0, std::array::from_fn(|i| packed[i][n]));
+            panel[0][offset as usize] = k.mul_f32(bd, key);
+            panel[1][offset as usize] = k.mul_f32(b, v);
+            panel[2][offset as usize] = k.mul_f32(suffix, key);
         }
-        // Exchange the token and feature axes once, before the two MMA stages.
-        let panels = [(2, outs[2]), (3, outs[3]), (5, scales[0])].map(|(n, out)| {
-            let planes = std::array::from_fn::<_, 8, _>(|i| {
-                let sm = k.declare_shared(format!("v{n}_{i}"), SmemAlign::B16, "f32", 4, THREADS);
-                let base = k.smem_base(&sm);
-                let p = k.mad_lo_u32_imm(tid, 4, base);
-                k.st_shared_f32(p, packed[i][n]);
-                base
-            });
-            (planes, out)
+        // Each half writes four disjoint Q/K rows for the shared head.
+        let group = k.mad_lo_u32_imm(tile, 2, side);
+        for offset in 0..4 {
+            let r = k.const_u32(offset);
+            let t = k.mad_lo_u32_imm(group, 4, r);
+            let it = k.mad_lo_u32_imm(c, 64, t);
+            let row = id_at(&mut k, rows, it);
+            let valid = k.setp_lt_u32(row, tokens);
+            let qp = k.global_addr_2d(qk, row, 16384, qcol, 4);
+            let x = k.ld_global_f32(qp);
+            let q = k.selp_f32(x, zero, valid);
+            let q = k.mul_f32_imm(q, scale as f32);
+            let kp = k.add_u64_imm(qp, 8192);
+            let y = k.ld_global_f32(kp);
+            let key = k.selp_f32(y, zero, valid);
+            let i = k.mad_lo_u32_imm(qh, 64, t);
+            let dst = k.mad_lo_u32_imm(i, 128, j);
+            store(&mut k, outs[0], dst, q);
+            store(&mut k, outs[1], dst, key);
+        }
+        let col = k.mad_lo_u32_imm(bh, 128, j);
+        for (out, data) in [outs[2], outs[3], scales[0]].into_iter().zip(panel) {
+            let p = k.global_addr_2d(out, col, 128, tile, 16);
+            store8(&mut k, p, 0, data);
+        }
+        let leader = k.setp_lt_u32_imm(tid, 2);
+        let tail = k.setp_eq_u32_imm(tile, 7);
+        let write = k.and_pred(leader, tail);
+        k.if_then(write, |k| {
+            let h = k.mad_lo_u32_imm(qh, 2, tid);
+            let i = k.mad_lo_u32_imm(h, 64, end);
+            let g = load_f32(k, logs, i);
+            let value = gdn::exp(k, g);
+            store_f32(k, decay, h, value);
         });
-        k.bar_sync();
-        let col = k.shr_u32_imm(tid, 4);
-        let row = k.and_b32_imm(tid, 15);
-        let writer = k.mad_lo_u32_imm(row, 16, col);
-        let row = k.mad_lo_u32_imm(tile, 16, row);
-        let col = k.mad_lo_u32_imm(bh, 16, col);
-        for (planes, out) in panels {
-            let p = k.global_addr_2d(out, col, 1024, row, 2);
-            for (i, base) in planes.into_iter().enumerate() {
-                let src = k.mad_lo_u32_imm(writer, 4, base);
-                let x = k.ld_shared_f32(src);
-                let dst = k.add_u64_imm(p, i as u64 * 128);
-                k.st_global_f32_as_bf16(dst, x);
-            }
-        }
     } else {
-        let dst = k.mad_lo_u32_imm(i, 128, j);
-        for (n, out) in outs.into_iter().chain(scales).enumerate() {
-            store_f32(&mut k, out, dst, packed[0][n]);
+        let it = k.mad_lo_u32_imm(c, 64, tile);
+        let row = id_at(&mut k, rows, it);
+        let zero = k.const_f32(0.);
+        let valid = k.setp_lt_u32(row, tokens);
+        let half = k.shr_u32_imm(h, 1);
+        let qcol = k.mad_lo_u32_imm(half, 128, tid);
+        let qp = k.global_addr_2d(qk, row, 16384, qcol, 4);
+        let kp = k.add_u64_imm(qp, 8192);
+        let vcol = k.mad_lo_u32_imm(h, 128, tid);
+        let vp = k.global_addr_2d(qkv, row, 16384, vcol, 2);
+        let vp = k.add_u64_imm(vp, 8192);
+        let x = k.ld_global_f32(qp);
+        let y = k.ld_global_f32(kp);
+        let z = k.ld_global_bf16_as_f32(vp);
+        let q = k.selp_f32(x, zero, valid);
+        let key = k.selp_f32(y, zero, valid);
+        let v = k.selp_f32(z, zero, valid);
+        let q = k.mul_f32_imm(q, scale as f32);
+        let bh = k.mad_lo_u32_imm(c, 32, h);
+        let i = k.mad_lo_u32_imm(bh, 64, tile);
+        let end = k.const_u32(63);
+        let last = k.mad_lo_u32_imm(bh, 64, end);
+        let g = load_f32(&mut k, logs, i);
+        let total = load_f32(&mut k, logs, last);
+        let b = load_f32(&mut k, beta, i);
+        let d = gdn::exp(&mut k, g);
+        let diff = k.sub_f32(total, g);
+        let diff = k.min_f32(diff, zero);
+        let suffix = gdn::exp(&mut k, diff);
+        let bd = k.mul_f32(b, d);
+        let w = k.mul_f32(bd, key);
+        let u = k.mul_f32(b, v);
+        let qs = k.mul_f32(d, q);
+        let ks = k.mul_f32(suffix, key);
+        let dst = k.mad_lo_u32_imm(i, 128, tid);
+        for (out, value) in outs.into_iter().chain(scales).zip([q, key, w, u, qs, ks]) {
+            store_f32(&mut k, out, dst, value);
         }
+        let leader = k.setp_eq_u32_imm(tid, 0);
+        let tail = k.setp_eq_u32_imm(tile, 63);
+        let write = k.and_pred(leader, tail);
+        k.if_then(write, |k| store_f32(k, decay, bh, d));
     }
-    let leader = k.setp_eq_u32_imm(tid, 0);
-    let tail = k.setp_eq_u32_imm(tile, if fast { 3 } else { 63 });
-    let write = k.and_pred(leader, tail);
-    k.if_then(write, |k| {
-        let value = if fast { gdn::exp(k, total) } else { d };
-        store_f32(k, decay, bh, value);
-    });
     s.math = vec![
         pw("valid", "cmp_lt", &["chunk_rows", "sentinel"]),
         reshape("mask", "valid", &["chunks", "64", "1", "1"]),
@@ -520,23 +522,48 @@ pub(super) fn pack(fast: bool) -> Kernel {
         masked("vpad", "mask", "values"),
         json!({"op":"transpose","input":"vpad","out":"v","perm":[0,2,1,3]}),
     ];
-    for (name, off, dst) in [("q", 0, "query"), ("k", 16, "k_chunk")] {
+    let key = if fast { "key" } else { "k_chunk" };
+    for (name, off, dst) in [("q", 0, "query"), ("k", 16, key)] {
         let src = format!("{name}_src");
         let pad = format!("{name}_pad");
+        s.math.extend([
+            slice(&src, "norm", 2, off, off + 16),
+            masked(&pad, "mask", &src),
+        ]);
+        if fast {
+            let single = format!("{name}_single");
+            let compact = format!("{name}_compact");
+            let out = format!("{name}_chunk");
+            s.math
+                .push(json!({"op":"transpose","input":pad,"out":single,"perm":[0,2,1,3]}));
+            let values = if name == "q" {
+                s.math.push(constant("query", "scale", &single, scale));
+                "query"
+            } else {
+                &single
+            };
+            s.math
+                .push(reshape(&compact, values, &["chunks", "16", "16", "512"]));
+            s.math.push(pw(&out, "cast_bf16", &[&compact]));
+            if name == "q" {
+                continue;
+            }
+        }
+        // The raw products use the unrounded key, repeated per value head.
         let head = format!("{name}_head");
         let pair = format!("{name}_pair");
         let flat = format!("{name}_flat");
         s.math.extend([
-            slice(&src, "norm", 2, off, off + 16),
-            masked(&pad, "mask", &src),
             reshape(&head, &pad, &["chunks", "64", "16", "1", "128"]),
             json!({"op":"concat","inputs":[head,head],"axis":3,"out":pair}),
             reshape(&flat, &pair, &["chunks", "64", "32", "128"]),
             json!({"op":"transpose","input":flat,"out":dst,"perm":[0,2,1,3]}),
         ]);
     }
+    if !fast {
+        s.math.push(constant("q_chunk", "scale", "query", scale));
+    }
     s.math.extend([
-        constant("q_chunk", "scale", "query", scale),
         slice("last", "prefix", 2, 63, 64),
         pw("delta", "sub", &["last", "prefix"]),
         constant("suffix", "min", "delta", 0.),
@@ -546,64 +573,44 @@ pub(super) fn pack(fast: bool) -> Kernel {
         reshape("chunk_decay", "total", &["chunks", "32"]),
         pw("bd", "mul", &["beta_chunk", "d"]),
     ]);
-    let products = [
-        ("w_raw", "bd", "k_chunk"),
+    for (name, a, x) in [
+        ("w_raw", "bd", key),
         ("u_raw", "beta_chunk", "v"),
         ("q_scaled", "d", "q_chunk"),
-        ("k_scaled", "post", "k_chunk"),
-    ];
-    for (name, a, x) in products {
+        ("k_scaled", "post", key),
+    ] {
         if fast && name == "q_scaled" {
             continue;
         }
         let coeff = format!("{name}_coeff");
-        s.math.extend([
-            reshape(&coeff, a, &["chunks", "32", "64", "1"]),
-            pw(name, "mul", &[&coeff, x]),
-        ]);
-    }
-    if fast {
-        for (name, out) in [
-            ("q_chunk", "q_chunk"),
-            ("k_chunk", "k_chunk"),
-            ("w_raw", "w_raw"),
-            ("u_raw", "u_raw"),
-            ("k_scaled", "k_scaled_t"),
-        ] {
+        s.math
+            .push(reshape(&coeff, a, &["chunks", "32", "64", "1"]));
+        if fast {
             let src = format!("{name}_fp32");
-            for op in &mut s.math {
-                if op["out"] == name {
-                    op["out"] = json!(src);
-                }
-                if let Some(inputs) = op["inputs"].as_array_mut() {
-                    for x in inputs {
-                        if *x == name {
-                            *x = json!(src);
-                        }
-                    }
-                }
-            }
-            if name.ends_with("_chunk") {
-                s.math.push(pw(out, "cast_bf16", &[&src]));
+            let trans = format!("{name}_transposed");
+            let out = if name == "k_scaled" {
+                "k_scaled_t"
             } else {
-                let trans = format!("{name}_transposed");
-                s.math.extend([
-                    json!({"op":"transpose","input":src,"out":trans,"perm":[0,1,3,2]}),
-                    reshape(
-                        &format!("{name}_flat"),
-                        &trans,
-                        &["chunks", "32", "16", "512"],
-                    ),
-                    pw(out, "cast_bf16", &[&format!("{name}_flat")]),
-                ]);
-            }
+                name
+            };
+            s.math.extend([
+                pw(&src, "mul", &[&coeff, x]),
+                json!({"op":"transpose","input":src,"out":trans,"perm":[0,1,3,2]}),
+                pw(out, "cast_bf16", &[&trans]),
+            ]);
+        } else {
+            s.math.push(pw(name, "mul", &[&coeff, x]));
         }
     }
     s.finish(
         k,
         "prefill",
-        ["chunks", "32", if fast { "4" } else { "64" }],
-        if fast { THREADS } else { 128 },
+        [
+            "chunks",
+            if fast { "16" } else { "32" },
+            if fast { "8" } else { "64" },
+        ],
+        if fast { 256 } else { 128 },
     )
 }
 
@@ -1050,41 +1057,6 @@ fn matrix_transfer(commit: bool) -> Kernel {
     s.finish(k, "strided", ["heads", "8", "1"], 512)
 }
 
-// The planner maps each packed token to a single (chunk, row) after sorting
-// the WY working set. A single gather replaces the old per-depth scatter.
-fn gather_output() -> Kernel {
-    let (mut s, mut k) = OpSpec::new("gdn_wy_gather_out");
-    let o = input(&mut s, &mut k, "o_chunk", &["96", "128", "64", "32"], 1e14);
-    let rows = s.ids(&mut k, "source_rows", &["tokens"], CHUNKS * C);
-    let out = output(&mut s, &mut k, "o", &["tokens", "32", "128"]);
-    s.dim(&mut k, "tokens", 1, MAX_BATCH_TOKENS);
-    let token = k.ctaid_x();
-    let h = k.ctaid_y();
-    let j = k.tid_x();
-    let idx = id_at(&mut k, rows, token);
-    let chunk = k.shr_u32_imm(idx, 6);
-    let t = k.and_b32_imm(idx, 63);
-    let head = k.mad_lo_u32_imm(chunk, 32, h);
-    let part = k.shr_u32_imm(j, 3);
-    let lane = k.and_b32_imm(j, 7);
-    let r = k.mad_lo_u32_imm(head, 4, part);
-    let r = k.mad_lo_u32_imm(r, 64, t);
-    let p = k.global_addr_2d(o, r, 128, lane, 16);
-    let x = k.ld_global_v4_f32(p, 0);
-    let row = k.mad_lo_u32_imm(token, 32, h);
-    let p = k.global_addr_2d(out, row, 512, j, 16);
-    k.st_global_v4_f32(p, 0, x);
-    s.math = vec![
-        json!({"op":"transpose","input":"o_chunk","out":"tokens_first","perm":[0,2,1,3]}),
-        reshape("table", "tokens_first", &["6144", "128", "32"]),
-        gather("flat", "table", "source_rows"),
-        reshape("o", "flat", &["tokens", "32", "128"]),
-    ];
-    s.finish(k, "prefill", ["tokens", "32", "1"], 32)
-}
-
-// State update maps a 32 x 128 strip in four coalesced eight-row bands.
-// The state is flat per head so the scatter has a direct (CTA, thread) inverse.
 fn update_state(
     k: &mut KernelBuilder,
     [x, y, v, entry]: [Reg64; 4],
@@ -1573,10 +1545,10 @@ mod tests {
                     axpy(&mut out[t], q[t][i], row);
                 }
                 for x in &mut out[t] {
-                    *x *= exp(prefix[t]);
+                    *x = cast(*x * exp(prefix[t]));
                 }
             }
-            v_new[t] = std::array::from_fn(|j| cast(u[j] - projected[j]));
+            v_new[t] = std::array::from_fn(|j| cast(cast(u[j]) - projected[j]));
         }
         for (o, coeffs) in out.iter_mut().zip(&aqk) {
             let mut delta = [0.; D];
@@ -1584,7 +1556,7 @@ mod tests {
                 axpy(&mut delta, a, v);
             }
             for (x, y) in o.iter_mut().zip(delta) {
-                *x += y;
+                *x = cast(*x + y);
             }
         }
         let decay = if reset { 0. } else { exp(prefix[C - 1]) };
@@ -1621,39 +1593,44 @@ mod tests {
         assert_eq!(fast.spec.dims["chunks"]["max"], 96);
         assert_eq!(fast.spec.params[0]["shape"][0], "4097");
         assert_eq!(fast.spec.params[1]["shape"][0], "4097");
-        assert_eq!(fast.launch.grid, ["chunks", "32", "4"]);
+        assert_eq!(fast.launch.grid, ["chunks", "16", "8"]);
         assert_eq!(fast.launch.block, [256, 1, 1]);
         for p in &fast.spec.params[5..10] {
             assert_eq!(p["dtype"], "bf16");
         }
-        assert_eq!(fast.ptx.matches("st.global.v4.b32").count(), 2);
+        assert_eq!(fast.ptx.matches("st.global.v4.b32").count(), 3);
+        assert!(!fast.ptx.contains(".shared"));
         for valid in [1, 13, 63, 64] {
-            let mut output = vec![f32::NAN; C * D];
-            let value = |r: usize, d: usize| {
-                if r < valid {
-                    bf16((r * D + d) as f32 / 1023.)
+            let mut shared = vec![f32::NAN; C * D];
+            let mut transposed = vec![f32::NAN; 2 * C * D];
+            let value = |head: usize, token: usize, feature: usize| {
+                if token < valid {
+                    bf16(((head * C + token) * D + feature) as f32 / 1023.)
                 } else {
                     0.
                 }
             };
-            for tile in 0..4 {
-                let mut planes = [[0.; 256]; 8];
+            for tile in 0..8 {
                 for tid in 0..256 {
-                    for (i, p) in planes.iter_mut().enumerate() {
-                        p[tid] = value(tile * 16 + tid / 16, (tid % 16) * 8 + i);
+                    let head = tid / D;
+                    let j = tid % D;
+                    for i in 0..8 {
+                        let dst = (head * D + j) * C + tile * 8 + i;
+                        assert!(transposed[dst].is_nan());
+                        transposed[dst] = value(head, tile * 8 + i, j);
                     }
-                }
-                for tid in 0..256 {
-                    let writer = tid % 16 * 16 + tid / 16;
-                    for (i, p) in planes.iter().enumerate() {
-                        let dst = tid / 16 * 512 + tile * 16 + tid % 16 + i * 64;
-                        assert!(output[dst].is_nan());
-                        output[dst] = p[writer];
+                    for i in 0..4 {
+                        let t = (tile * 2 + head) * 4 + i;
+                        assert!(shared[t * D + j].is_nan());
+                        shared[t * D + j] = value(0, t, j);
                     }
                 }
             }
-            for (i, x) in output.into_iter().enumerate() {
-                assert_eq!(x, value(i % C, i / C));
+            for (i, x) in shared.into_iter().enumerate() {
+                assert_eq!(x, value(0, i / D, i % D));
+            }
+            for (i, x) in transposed.into_iter().enumerate() {
+                assert_eq!(x, value(i / (C * D), i % C, i / C % D));
             }
         }
     }
@@ -1662,7 +1639,7 @@ mod tests {
     fn gdn_wy_mma_keeps_fp32_state_and_refreshes_the_projection_mirror() {
         use super::mma;
         for (kernel, grid, count) in [
-            (mma::gram(), ["64*chunks", "2", "1"], 32),
+            (mma::gram(), ["32*chunks", "2", "2"], 32),
             (mma::transform(), ["64*chunks", "4", "1"], 16),
             (mma::project(), ["128*seqs", "2", "1"], 32),
             (mma::update(), ["128*seqs", "2", "1"], 24),
@@ -1678,11 +1655,19 @@ mod tests {
             );
             assert!(kernel.ptx.contains("ldmatrix.sync.aligned.m8n8.x4"));
             assert!(kernel.ptx.contains("cp.async.cg.shared.global"));
+            assert_eq!(kernel.ptx.matches("cp.async.commit_group").count(), 2);
+            assert!(kernel.ptx.contains("cp.async.wait_group 1;"));
+            assert!(kernel.ptx.contains("cp.async.wait_group 0;"));
         }
+        let project = mma::project();
+        assert_eq!(project.spec.params[1]["shape"][0], "1024*seqs");
+        assert_eq!(project.spec.params[2]["dtype"], "bf16");
+        assert_eq!(project.spec.params[6]["dtype"], "bf16");
         let update = mma::update();
         assert_eq!(update.spec.params[5]["access"], "in_out");
         assert_eq!(update.spec.params[5]["dtype"], "f32");
         assert_eq!(update.spec.params[6]["dtype"], "bf16");
+        assert_eq!(update.spec.params[7]["dtype"], "bf16");
         assert!(
             update
                 .spec
@@ -1692,12 +1677,15 @@ mod tests {
     }
 
     #[test]
-    fn gdn_wy_update_mma_covers_state_and_gather_strips() {
-        let gather = super::gather_output();
-        assert_eq!(gather.launch.block, [32, 1, 1]);
-        assert!(gather.ptx.contains("ld.global.v4.f32"));
+    fn gdn_wy_update_mma_covers_state_and_contiguous_gather_rows() {
+        let gather = super::gdn::output(super::gdn::Output::Wy);
+        assert_eq!(gather.launch.block, [128, 1, 1]);
+        assert_eq!(gather.spec.params[0]["dtype"], "bf16");
+        assert_eq!(gather.spec.params[4]["dtype"], "bf16");
+        assert!(gather.spec.math.iter().any(|op| op["kind"] == "mean_sq"));
+        assert!(gather.spec.math.iter().any(|op| op["func"] == "sigmoid"));
         let mut seen = vec![false; D * D];
-        let mut strips = vec![usize::MAX; C * D];
+        let mut output = vec![false; C * D];
         for m in 0..4 {
             for n in 0..2 {
                 for tid in 0..128 {
@@ -1713,24 +1701,16 @@ mod tests {
                                     true
                                 ));
                             }
-                            // Attention swaps the axes of the matrix product, so each
-                            // head contains four adjacent [token, 32] strips.
                             let token = 32 * n + row;
-                            strips[(m * C + token) * 32 + col] = token * D + 32 * m + col;
+                            let channel = 32 * m + col;
+                            assert!(!std::mem::replace(&mut output[token * D + channel], true));
                         }
                     }
                 }
             }
         }
         assert!(seen.into_iter().all(|x| x));
-        for token in 0..C {
-            for lane in 0..32 {
-                let src = ((lane / 8) * C + token) * 32 + (lane % 8) * 4;
-                for i in 0..4 {
-                    assert_eq!(strips[src + i], token * D + lane * 4 + i);
-                }
-            }
-        }
+        assert!(output.into_iter().all(|x| x));
     }
 
     #[test]
@@ -1813,9 +1793,10 @@ mod tests {
                     let wy = wy_chunk(chunk, &mut actual, reset, mma);
                     output_error = output_error.max(max_error(&wy, &seq));
                     state_error = state_error.max(max_error(&actual, &expected));
-                    let limit = if mma { 5e-3 } else { 1e-6 };
+                    let (output_limit, state_limit) =
+                        if mma { (2e-4, 2.5e-3) } else { (1e-6, 1e-6) };
                     assert!(
-                        output_error <= limit && state_error <= limit,
+                        output_error <= output_limit && state_error <= state_limit,
                         "length={len} fresh={fresh} chunk={c} output={output_error} state={state_error}"
                     );
                 }

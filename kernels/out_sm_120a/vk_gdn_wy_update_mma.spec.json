@@ -23,7 +23,7 @@
     },
     {
       "access": "in",
-      "dtype": "f32",
+      "dtype": "bf16",
       "kind": "buffer",
       "name": "prior",
       "shape": [
@@ -102,13 +102,13 @@
     },
     {
       "access": "out",
-      "dtype": "f32",
+      "dtype": "bf16",
       "kind": "buffer",
       "name": "o_chunk",
       "shape": [
-        "128*seqs",
+        "32*seqs",
         "64",
-        "32"
+        "128"
       ]
     },
     {
@@ -245,35 +245,21 @@
       "out": "rounded"
     },
     {
-      "input": "sum",
-      "op": "reshape",
-      "out": "strips",
-      "shape": [
-        "32*seqs",
-        "64",
-        "4",
-        "32"
-      ]
+      "func": "cast_bf16",
+      "inputs": [
+        "sum"
+      ],
+      "op": "pointwise",
+      "out": "out_bf16"
     },
     {
-      "input": "strips",
-      "op": "transpose",
-      "out": "packed",
-      "perm": [
-        0,
-        2,
-        1,
-        3
-      ]
-    },
-    {
-      "input": "packed",
+      "input": "out_bf16",
       "op": "reshape",
       "out": "o_chunk",
       "shape": [
-        "128*seqs",
+        "32*seqs",
         "64",
-        "32"
+        "128"
       ]
     },
     {

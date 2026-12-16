@@ -61,7 +61,7 @@
     },
     {
       "access": "out",
-      "dtype": "f32",
+      "dtype": "bf16",
       "kind": "buffer",
       "name": "u",
       "shape": [
@@ -145,7 +145,15 @@
       ]
     },
     {
-      "input": "values",
+      "func": "cast_bf16",
+      "inputs": [
+        "values"
+      ],
+      "op": "pointwise",
+      "out": "rounded_u"
+    },
+    {
+      "input": "rounded_u",
       "op": "reshape",
       "out": "u",
       "shape": [

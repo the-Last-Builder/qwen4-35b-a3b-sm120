@@ -131,7 +131,7 @@ fn store_fp32(k: &mut KernelBuilder, p: Reg64, [lo, hi]: [RegF32; 2]) {
 pub(super) fn gram() -> Kernel {
     let (mut s, mut k) = OpSpec::new("gdn_wy_gram_mma");
     let [q, key] =
-        ["q_chunk", "k_chunk"].map(|name| s.bf16(&mut k, name, &["2048*chunks", "128"], "in"));
+        ["q_chunk", "k_chunk"].map(|name| s.bf16(&mut k, name, &["1024*chunks", "128"], "in"));
     let logs = s.buffer(
         &mut k,
         "prefix",
@@ -149,19 +149,24 @@ pub(super) fn gram() -> Kernel {
         Some((0., 1.)),
     );
     let ranks = s.ids(&mut k, "ranks", &["64"], 64);
-    let kk = output(&mut s, &mut k, "a_kk", &["2048*chunks", "64"]);
-    let qk = s.bf16(&mut k, "a_qk", &["2048*chunks", "64"], "out");
+    let kk = output(&mut s, &mut k, "a_kk", &["32*chunks", "64", "64"]);
+    let qk = s.bf16(&mut k, "a_qk", &["32*chunks", "64", "64"], "out");
     s.dim(&mut k, "chunks", 1, CHUNKS);
-    let block = k.ctaid_x();
-    let bh = k.shr_u32_imm(block, 1);
-    let c = k.ctaid_y();
-    let r = k.mul_lo_u32_imm(block, 32);
-    let c = k.mul_lo_u32_imm(c, 32);
-    let n = k.mad_lo_u32_imm(bh, 64, c);
+    let bh = k.ctaid_x();
+    let row = k.ctaid_y();
+    let col = k.ctaid_z();
+    let pair = k.shr_u32_imm(bh, 1);
+    let token = k.mul_lo_u32_imm(row, 32);
+    let r = k.mad_lo_u32_imm(bh, 64, token);
+    let c = k.mul_lo_u32_imm(col, 32);
+    let start = k.mad_lo_u32_imm(pair, 64, token);
+    let n = k.mad_lo_u32_imm(pair, 64, c);
     let tile = Tile::new(&mut k, r, c);
+    // Commit each K=64 half separately: the first two panels can feed
+    // HMMA while the second group is still in flight.
     let stages = [0, 1, 2, 3].map(|i| {
         let col = k.const_u32(i * 32);
-        let panels = [(key, r), (q, r), (key, n)];
+        let panels = [(key, start), (q, start), (key, n)];
         let panels = std::array::from_fn::<_, 3, _>(|j| {
             tile.copy(
                 &mut k,
@@ -172,13 +177,17 @@ pub(super) fn gram() -> Kernel {
                 128,
             )
         });
-        k.cp_async_commit_group();
+        if i % 2 == 1 {
+            k.cp_async_commit_group();
+        }
         panels
     });
     let mut acc: [Pair; 2] = std::array::from_fn(|_| std::array::from_fn(|_| MmaAcc::zero(&mut k)));
     for (i, [a, q, b]) in stages.iter().enumerate() {
-        k.cp_async_wait_group(3 - i as u32);
-        k.bar_sync();
+        if i % 2 == 0 {
+            k.cp_async_wait_group(1 - i as u32 / 2);
+            k.bar_sync();
+        }
         for j in 0..2 {
             let bf = tile.rhs(&mut k, b, j);
             for (sum, lhs) in acc.iter_mut().zip([a, q]) {
@@ -224,29 +233,31 @@ pub(super) fn gram() -> Kernel {
         }
     }
     s.math = vec![
-        reshape("q", "q_chunk", &["32*chunks", "64", "128"]),
-        reshape("k", "k_chunk", &["32*chunks", "64", "128"]),
-        product("kk", "k", "k"),
-        product("qk", "q", "k"),
+        reshape("q", "q_chunk", &["16*chunks", "64", "128"]),
+        reshape("k", "k_chunk", &["16*chunks", "64", "128"]),
+        product("kk_pair", "k", "k"),
+        product("qk_pair", "q", "k"),
+        reshape("kk", "kk_pair", &["16*chunks", "1", "64", "64"]),
+        reshape("qk", "qk_pair", &["16*chunks", "1", "64", "64"]),
         reshape("row", "ranks", &["64", "1"]),
         pw("strict", "cmp_lt", &["ranks", "row"]),
         pw("causal", "cmp_le", &["ranks", "row"]),
-        reshape("gt", "prefix", &["32*chunks", "64", "1"]),
-        reshape("gs", "prefix", &["32*chunks", "1", "64"]),
+        reshape("gt", "prefix", &["16*chunks", "2", "64", "1"]),
+        reshape("gs", "prefix", &["16*chunks", "2", "1", "64"]),
         pw("diff", "sub", &["gt", "gs"]),
         constant("safe", "min", "diff", 0.),
         pw("d", "exp", &["safe"]),
-        reshape("b", "beta_chunk", &["32*chunks", "64", "1"]),
+        reshape("b", "beta_chunk", &["16*chunks", "2", "64", "1"]),
         pw("bd", "mul", &["b", "d"]),
         pw("x", "mul", &["bd", "kk"]),
         pw("y", "mul", &["d", "qk"]),
         masked("strict_kk", "strict", "x"),
         masked("causal_qk", "causal", "y"),
         pw("rounded", "cast_bf16", &["causal_qk"]),
-        reshape("a_kk", "strict_kk", &["2048*chunks", "64"]),
-        reshape("a_qk", "rounded", &["2048*chunks", "64"]),
+        reshape("a_kk", "strict_kk", &["32*chunks", "64", "64"]),
+        reshape("a_qk", "rounded", &["32*chunks", "64", "64"]),
     ];
-    s.finish(k, "prefill", ["64*chunks", "2", "1"], THREADS)
+    s.finish(k, "prefill", ["32*chunks", "2", "2"], THREADS)
 }
 
 fn product(out: &str, a: &str, b: &str) -> Value {
@@ -264,8 +275,9 @@ const SS: [&str; 3] = ["32*seqs", "128", "128"];
 // loads its S strip only once, for both W and the unscaled query.
 pub(super) fn project() -> Kernel {
     let (mut s, mut k) = OpSpec::new("gdn_wy_project_mma");
-    let [w, q] = ["w", "q_chunk"].map(|name| s.bf16(&mut k, name, &X, "in"));
-    let u = input(&mut s, &mut k, "u", &X, 1e8);
+    let w = s.bf16(&mut k, "w", &X, "in");
+    let q = s.bf16(&mut k, "q_chunk", &["1024*seqs", "128"], "in");
+    let u = s.buffer(&mut k, "u", "bf16", &X, "in", Some((-1e8, 1e8)));
     let qd = s.buffer(
         &mut k,
         "prefix",
@@ -276,11 +288,14 @@ pub(super) fn project() -> Kernel {
     );
     let mat = s.bf16(&mut k, "matrix_bf16", &STATE, "in");
     let v = s.bf16(&mut k, "v_new", &RESULT, "out");
-    let prior = output(&mut s, &mut k, "prior", &RESULT);
+    let prior = s.bf16(&mut k, "prior", &RESULT, "out");
     s.dim(&mut k, "seqs", 1, COMPACT_SLOTS);
     let block = k.ctaid_x();
     let n = k.ctaid_y();
     let bh = k.shr_u32_imm(block, 2);
+    let pair = k.shr_u32_imm(bh, 1);
+    let qg = k.mad_lo_u32_imm(pair, 2, n);
+    let qg = k.mul_lo_u32_imm(qg, 32);
     let rg = k.mad_lo_u32_imm(bh, 2, n);
     let rg = k.mul_lo_u32_imm(rg, 32);
     let r = k.mul_lo_u32_imm(block, 32);
@@ -289,16 +304,20 @@ pub(super) fn project() -> Kernel {
     let stages = [0, 1, 2, 3].map(|i| {
         let p = k.const_u32(i * 32);
         let x = tile.copy(&mut k, &format!("w{i}"), w, rg, p, 128);
-        let y = tile.copy(&mut k, &format!("q{i}"), q, rg, p, 128);
+        let y = tile.copy(&mut k, &format!("q{i}"), q, qg, p, 128);
         let b = tile.copy(&mut k, &format!("s{i}"), mat, r, p, 128);
-        k.cp_async_commit_group();
+        if i % 2 == 1 {
+            k.cp_async_commit_group();
+        }
         (x, y, b)
     });
     let mut sums: [Pair; 2] =
         std::array::from_fn(|_| std::array::from_fn(|_| MmaAcc::zero(&mut k)));
     for (i, (x, y, b)) in stages.iter().enumerate() {
-        k.cp_async_wait_group(3 - i as u32);
-        k.bar_sync();
+        if i % 2 == 0 {
+            k.cp_async_wait_group(1 - i as u32 / 2);
+            k.bar_sync();
+        }
         for j in 0..2 {
             let af = tile.lhs(&mut k, b, j);
             for (acc, panel) in sums.iter_mut().zip([x, y]) {
@@ -311,16 +330,16 @@ pub(super) fn project() -> Kernel {
         let p = k.global_addr_2d(v, r, 128, c, 2);
         let rr = k.and_b32_imm(r, 127);
         let cc = k.mad_lo_u32_imm(bh, 64, c);
-        let up = k.global_addr_2d(u, cc, 512, rr, 4);
+        let up = k.global_addr_2d(u, cc, 256, rr, 2);
         let residual = std::array::from_fn(|i| {
-            let at = k.add_u64_imm(up, 512 * i as u64);
-            let u = k.ld_global_f32(at);
+            let at = k.add_u64_imm(up, 256 * i as u64);
+            let u = k.ld_global_bf16_as_f32(at);
             k.sub_f32(u, pair[i])
         });
         store_pair(k, p, residual);
     });
     tile.pairs(&mut k, sums[1], |k, r, c, pair| {
-        let p = k.global_addr_2d(prior, r, 256, c, 4);
+        let p = k.global_addr_2d(prior, r, 128, c, 2);
         let base = k.mad_lo_u32_imm(bh, 64, c);
         let scaled = std::array::from_fn(|i| {
             let at = k.add_u32_imm(base, i as u32);
@@ -328,23 +347,27 @@ pub(super) fn project() -> Kernel {
             let d = gdn::exp(k, g);
             k.mul_f32(d, pair[i])
         });
-        store_fp32(k, p, scaled);
+        store_pair(k, p, scaled);
     });
+
     s.math = vec![
         reshape("weights", "w", &XS),
-        reshape("query", "q_chunk", &XS),
+        reshape("query", "q_chunk", &["16*seqs", "64", "128"]),
         reshape("ut", "u", &XS),
         json!({"op":"transpose","input":"ut","out":"values","perm":[0,2,1]}),
         reshape("state", "matrix_bf16", &SS),
         pw("q_decay", "exp", &["prefix"]),
         reshape("d", "q_decay", &["32*seqs", "1", "64"]),
         product("ws", "state", "weights"),
-        product("qs", "state", "query"),
+        reshape("grouped", "matrix_bf16", &["16*seqs", "256", "128"]),
+        product("grouped_qs", "grouped", "query"),
+        reshape("qs", "grouped_qs", &["32*seqs", "128", "64"]),
         pw("residual", "sub", &["values", "ws"]),
         pw("scaled", "mul", &["d", "qs"]),
         pw("rounded", "cast_bf16", &["residual"]),
         reshape("v_new", "rounded", &RESULT),
-        reshape("prior", "scaled", &RESULT),
+        pw("prior_bf16", "cast_bf16", &["scaled"]),
+        reshape("prior", "prior_bf16", &RESULT),
     ];
     s.finish(k, "fused", ["128*seqs", "2", "1"], THREADS)
 }
@@ -352,7 +375,7 @@ pub(super) fn project() -> Kernel {
 pub(super) fn update() -> Kernel {
     let (mut s, mut k) = OpSpec::new("gdn_wy_update_mma");
     let v = s.buffer(&mut k, "v_new", "bf16", &RESULT, "in", Some((-1e10, 1e10)));
-    let prior = input(&mut s, &mut k, "prior", &RESULT, 1e12);
+    let prior = s.buffer(&mut k, "prior", "bf16", &RESULT, "in", Some((-1e12, 1e12)));
     let m = s.bf16(&mut k, "a_qk", &["2048*seqs", "64"], "in");
     let kt = s.bf16(&mut k, "k_scaled_t", &RESULT, "in");
     let decay = input(&mut s, &mut k, "chunk_decay", &["32*seqs"], 1.01);
@@ -365,7 +388,7 @@ pub(super) fn update() -> Kernel {
         Some((-65536., 65536.)),
     );
     let mirror = s.bf16(&mut k, "matrix_bf16", &STATE, "out");
-    let o = output(&mut s, &mut k, "o_chunk", &["128*seqs", "64", "32"]);
+    let o = s.bf16(&mut k, "o_chunk", &XS, "out");
     s.dim(&mut k, "seqs", 1, COMPACT_SLOTS);
     let block = k.ctaid_x();
     let n = k.ctaid_y();
@@ -395,7 +418,7 @@ pub(super) fn update() -> Kernel {
         k.bar_sync();
         for j in 0..2 {
             // Use both views of the same V panel. Attention produces row-major
-            // token strips for the gather; the matrix stays transposed.
+            // tokens for the fused gather; the matrix stays transposed.
             let a = tile.lhs(&mut k, &b[0], j);
             let values = tile.rhs(&mut k, v, j);
             accumulate(&mut k, &mut sums[0], a, values);
@@ -408,17 +431,20 @@ pub(super) fn update() -> Kernel {
     }
     let zero = k.const_u32(0);
     let output_tile = Tile::new(&mut k, c, zero);
-    let o = k.global_addr_1d(o, block, 8192);
+    let slice = k.and_b32_imm(block, 3);
     output_tile.pairs(&mut k, sums[0], |k, t, j, pair| {
-        let p = k.global_addr_2d(o, t, 128, j, 4);
+        let token = k.mad_lo_u32_imm(bh, 64, t);
+        let channel = k.mad_lo_u32_imm(slice, 32, j);
+        let p = k.global_addr_2d(o, token, 256, channel, 2);
         let row = k.add_u32(r, j);
-        let pp = k.global_addr_2d(prior, row, 256, t, 4);
+        let pp = k.global_addr_2d(prior, row, 128, t, 2);
         let next = std::array::from_fn(|i| {
-            let at = k.add_u64_imm(pp, 256 * i as u64);
-            let x = k.ld_global_f32(at);
+            let at = k.add_u64_imm(pp, 128 * i as u64);
+            let x = k.ld_global_bf16_as_f32(at);
             k.add_f32(x, pair[i])
         });
-        store_fp32(k, p, next);
+        // This is the existing BF16 boundary before the output RMSNorm.
+        store_pair(k, p, next);
     });
     let mut state_tile = tile;
     state_tile.col = k.add_u32(state_tile.col, c);
@@ -450,9 +476,8 @@ pub(super) fn update() -> Kernel {
         pw("old", "mul", &["d", "state"]),
         pw("next", "add", &["old", "update"]),
         pw("rounded", "cast_bf16", &["next"]),
-        reshape("strips", "sum", &["32*seqs", "64", "4", "32"]),
-        json!({"op":"transpose","input":"strips","out":"packed","perm":[0,2,1,3]}),
-        reshape("o_chunk", "packed", &["128*seqs", "64", "32"]),
+        pw("out_bf16", "cast_bf16", &["sum"]),
+        reshape("o_chunk", "out_bf16", &XS),
         reshape("matrix_bf16", "rounded", &STATE),
         reshape("matrix", "next", &STATE),
     ];
@@ -465,7 +490,7 @@ pub(super) fn transform() -> Kernel {
     let [wr, ur] =
         ["w_raw", "u_raw"].map(|name| s.bf16(&mut k, name, &["4096*chunks", "64"], "in"));
     let w = s.bf16(&mut k, "w", &["2048*chunks", "128"], "out");
-    let u = output(&mut s, &mut k, "u", &["2048*chunks", "128"]);
+    let u = s.bf16(&mut k, "u", &["2048*chunks", "128"], "out");
     s.dim(&mut k, "chunks", 1, CHUNKS);
     let block = k.ctaid_x();
     let n = k.ctaid_y();
@@ -499,8 +524,8 @@ pub(super) fn transform() -> Kernel {
         store_pair(k, p, pair);
     });
     tile.pairs(&mut k, acc[1], |k, r, c, pair| {
-        let p = k.global_addr_2d(u, r, 512, c, 4);
-        store_fp32(k, p, pair);
+        let p = k.global_addr_2d(u, r, 256, c, 2);
+        store_pair(k, p, pair);
     });
     let raw = ["32*chunks", "128", "64"];
     let result = ["2048*chunks", "128"];
@@ -512,7 +537,8 @@ pub(super) fn transform() -> Kernel {
         product("values", "inv", "ur"),
         pw("rounded", "cast_bf16", &["weights"]),
         reshape("w", "rounded", &result),
-        reshape("u", "values", &result),
+        pw("rounded_u", "cast_bf16", &["values"]),
+        reshape("u", "rounded_u", &result),
     ];
     s.finish(k, "prefill", ["64*chunks", "4", "1"], THREADS)
 }
