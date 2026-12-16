@@ -369,12 +369,6 @@ declare_ops! {
     // Append new operations without renumbering direct decode operations.
     moe_group_init ["tiles", "32", "1"; 256] (tile_ids: Read(U32), row_ids: Read(U32), column_ids: Read(U32), sorted: Write(FP8E4M3), scales: Write(F32), tiles: Dim);
     gdn_conv_prefill_direct ["tokens", "4", "1"; 256] (projected: Read(BF16), previous: Read(BF16), weight: Read(BF16), taps: Read(U32), conv: Write(F32), tokens: Dim, hist_cap: Dim);
-    moe_group_offsets_m64 ["256", "1", "1"; 256] (sizes: Read(F32), expert_ids: Read(U32), counts: Read(U32), row_ids: Read(U32), pad_rows: Write(U32), offsets: Write(F32), ends: Write(F32));
-    moe_group_sort_m64 ["chunks", "8", "1"; 128] (experts: Read(U32), prefix: Read(F32), bases: Read(F32), offsets: Read(F32), slot_ids: Read(U32), destinations: Write(U32), chunks: Dim);
-    moe_group_init_m64 ["tiles", "64", "1"; 256] (tile_ids: Read(U32), row_ids: Read(U32), column_ids: Read(U32), sorted: Write(FP8E4M3), scales: Write(F32), tiles: Dim);
-    moe_group_clear_m64 ["256", "64", "1"; 256] (pad_rows: Read(U32), column_ids: Read(U32), sorted: Update(FP8E4M3), scales: Update(F32), padded_rows: Dim);
-    moe_fp8_grouped_gate_up_mma_m64 ["4", "tiles", "1"; 256] (x: Read(FP8E4M3), tile_expert_ids: Read(U32), x_scale: Read(F32), w: Read(FP8E4M3), w_scale: Read(F32), y: Write(BF16), tiles: Dim);
-    moe_fp8_grouped_down_mma_m64 ["16", "tiles", "1"; 256] (x: Read(FP8E4M3), tile_expert_ids: Read(U32), x_scale: Read(F32), w: Read(FP8E4M3), w_scale: Read(F32), y: Write(BF16), tiles: Dim);
 }
 
 #[cfg(test)]

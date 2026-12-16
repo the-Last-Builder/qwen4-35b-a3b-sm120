@@ -13,16 +13,14 @@ use makos::model::{
 };
 use makos::step::{BufId, DType, DimExpr, StepBuilder, VarId};
 use std::collections::BTreeSet;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 pub const PREFILL: &str = "prefill";
 pub const PREFILL_GROUPED: &str = "prefill_grouped";
-pub const PREFILL_GROUPED_M64: &str = "prefill_grouped_m64";
 pub const DECODE: &str = "decode";
 pub const DECODE_GROUPED: &str = "decode_grouped";
 const DECODE_GROUPED_MIN_TOKENS: usize = 24;
 const PREFILL_GROUPED_MIN_TOKENS: usize = 16;
-const PREFILL_M64_MIN_TOKENS: usize = 1025;
 pub const QSA_SPLITS: u64 = 16;
 pub const QSA_SPLIT_GROUPS: u64 = 513u64.div_ceil(QSA_SPLITS);
 const TOKENS: &str = "tokens";
@@ -36,7 +34,7 @@ const GROUP_STRIDE: &str = "group_stride";
 const MOE_IDS: &str = "moe_ids";
 const CEIL_TILES: &str = "ceil_tiles";
 // Tile IDs outnumber the 2048 column IDs used by the clear kernel.
-const MAX_MOE_TILES: u64 = 4 * MAX_BATCH_TOKENS.div_ceil(16) + EXPERTS;
+pub const MAX_MOE_TILES: u64 = 4 * MAX_BATCH_TOKENS.div_ceil(16) + EXPERTS;
 const TILE_COUNTS: u64 = MAX_BATCH_TOKENS * 8 + 1;
 const COMPLETED: &str = "completed_groups";
 const PAGES: &str = "page_table";
@@ -272,10 +270,6 @@ pub fn bindings() -> ServingBindings {
         .output(OutputRole::SampledTokens, SAMPLED)
         .program_batch(PREFILL, BatchRole::tokens_and_seqs(TOKENS, SEQS))
         .program_batch(PREFILL_GROUPED, BatchRole::tokens_and_seqs(TOKENS, SEQS))
-        .program_batch(
-            PREFILL_GROUPED_M64,
-            BatchRole::tokens_and_seqs(TOKENS, SEQS),
-        )
         .program_batch(DECODE, BatchRole::tokens_and_seqs(TOKENS, SEQS))
         .program_batch(DECODE_GROUPED, BatchRole::tokens_and_seqs(TOKENS, SEQS));
     for name in [
@@ -808,25 +802,15 @@ fn attention(
     out.set_u32_slice("tails", &tails);
 }
 
-// The graph and the planner must agree on the units of the offsets table.
-pub fn moe_tile_rows(program: &str) -> Option<u64> {
-    match program {
-        PREFILL_GROUPED_M64 => Some(64),
-        PREFILL_GROUPED | DECODE_GROUPED => Some(32),
-        _ => None,
-    }
-}
-
-fn grouped_inputs(out: &mut StepInputs, tile_rows: u64) {
-    static IDS: OnceLock<Vec<u32>> = OnceLock::new();
-    static CEIL_32: OnceLock<Vec<u8>> = OnceLock::new();
-    static CEIL_64: OnceLock<Vec<u8>> = OnceLock::new();
-    let ids = IDS.get_or_init(|| (0..MAX_MOE_TILES as u32).collect());
-    let table = if tile_rows == 64 { &CEIL_64 } else { &CEIL_32 };
-    let ceil_tiles = table.get_or_init(|| {
-        (0..TILE_COUNTS)
-            .flat_map(|n| (n.div_ceil(tile_rows) as f32).to_le_bytes())
-            .collect()
+fn grouped_inputs(out: &mut StepInputs) {
+    static TABLES: std::sync::OnceLock<(Vec<u32>, Vec<u8>)> = std::sync::OnceLock::new();
+    let (ids, ceil_tiles) = TABLES.get_or_init(|| {
+        (
+            (0..MAX_MOE_TILES as u32).collect(),
+            (0..TILE_COUNTS)
+                .flat_map(|n| (n.div_ceil(32) as f32).to_le_bytes())
+                .collect(),
+        )
     });
     out.set_u32_slice(MOE_IDS, ids);
     // Encode the immutable 65,537-entry FP32 table only once.
@@ -903,16 +887,15 @@ pub fn plan_step(
         PREFILL_GROUPED_MIN_TOKENS
     };
     let grouped = batch.tokens.len() >= grouped_min;
+    if grouped {
+        grouped_inputs(out);
+    }
     let program = match (decode, grouped) {
         (true, false) => DECODE,
         (true, true) => DECODE_GROUPED,
         (false, false) => PREFILL,
-        (false, true) if batch.tokens.len() >= PREFILL_M64_MIN_TOKENS => PREFILL_GROUPED_M64,
         (false, true) => PREFILL_GROUPED,
     };
-    if let Some(tile_rows) = moe_tile_rows(program) {
-        grouped_inputs(out, tile_rows);
-    }
     attention(out, &segments, &batch.positions, config.runtime, decode);
     *current = next;
     StepDispatch::program(program)
