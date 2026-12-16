@@ -332,7 +332,7 @@ declare_ops! {
     qsa_topk_select ["tokens", "1", "1"; 512] (scores: Read(F32), positions: Read(U32), ranks: Read(U32), groups: Write(U32), tokens: Dim, max_groups: Dim);
     qsa_attn_score_gather ["tokens", "1", "1"; 512] (group_rows: Read(U32), token_seq_indices: Read(U32), groups: Read(U32), ranks: Read(U32), counts: Read(U32), tails: Read(U32), selected: Write(U32), tokens: Dim, seq_slots: Dim);
     qsa_attention_pack ["16*tokens", "1", "1"; 512] (q: Read(BF16), selected: Read(U32), indices: Read(U32), queries: Write(BF16), pages: Write(U32), tokens: Dim);
-    qsa_attention_split ["2", "tokens", "16"; 256] (q: Read(BF16), k: State(BF16), v: State(BF16), selected: Read(U32), kv_lens: Read(U32), out: Write(F32), lse: Write(F32), tokens: Dim, kv_pages_m1: Dim);
+    qsa_attention_split ["2", "16*tokens", "1"; 128] (q: Read(BF16), k: State(BF16), v: State(BF16), selected: Read(U32), kv_lens: Read(U32), out: Write(F32), lse: Write(F32), tokens: Dim, kv_pages_m1: Dim);
     qsa_attention_reduce_gate ["16", "tokens", "1"; 256] (parts: Read(F32), lse: Read(F32), active: Read(U32), projected: Read(BF16), y: Write(BF16), tokens: Dim, splits: Dim);
     qsa_attention ["2", "tokens", "1"; 128] (q: Read(BF16), k: State(BF16), v: State(BF16), selected: Read(U32), kv_lens: Read(U32), out: Write(F32), tokens: Dim, kv_pages_m1: Dim);
     qsa_attention_gate_bf16 ["16*tokens", "1", "1"; 256] (out: Read(F32), projected: Read(BF16), y: Write(BF16), tokens: Dim);

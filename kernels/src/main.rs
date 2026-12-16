@@ -1012,56 +1012,59 @@ mod tests {
             "where",
             &["is_tail", "tails", "ranked"]
         )));
-        assert_eq!(attention.launch.grid, ["2", "tokens", "1"]);
-        assert_eq!(attention.launch.block, [128, 1, 1]);
-        let ptx = &attention.ptx;
-        assert_eq!(ptx.matches("min.u32").count(), 8);
-        assert_eq!(ptx.matches("cp.async.cg.shared.global").count(), 8);
-        assert_eq!(ptx.matches("cp.async.commit_group;").count(), 1);
-        assert_eq!(ptx.matches("cp.async.wait_group 0;").count(), 1);
-        assert_eq!(
-            ptx.matches("ldmatrix.sync.aligned.m8n8.x2.shared").count(),
-            32
-        );
-        assert_eq!(
-            ptx.matches("ldmatrix.sync.aligned.m8n8.x2.trans").count(),
-            8
-        );
-        assert_eq!(
-            ptx.matches("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32")
-                .count(),
-            40
-        );
-        // Four score scales and two live accumulators per PV fragment.
-        assert_eq!(ptx.matches("mul.f32").count(), 4 + 2 * 8);
-        assert_eq!(ptx.matches("selp.f32").count(), 4);
-        assert_eq!(ptx.matches("cvt.rn.bf16x2.f32").count(), 2);
-        assert_eq!(ptx.matches("st.global.f32").count(), 16);
         let split = generated
             .iter()
             .find(|k| k.spec.op_name == "qsa_attention_split")
             .unwrap();
-        assert_eq!(split.launch.grid, ["2", "tokens", "16"]);
-        assert_eq!(split.launch.block, [256, 1, 1]);
+        assert_eq!(attention.launch.grid, ["2", "tokens", "1"]);
+        assert_eq!(split.launch.grid, ["2", "16*tokens", "1"]);
         assert_eq!(split.spec.math[0]["out_lse"], "lse");
-        assert_eq!(split.ptx.matches("min.u32").count(), 2);
-        assert_eq!(split.ptx.matches("ld.global.v4.b32").count(), 3);
-        assert_eq!(split.ptx.matches("st.global.v4.f32").count(), 2);
-        assert_eq!(split.ptx.matches("st.shared.u32").count(), 8);
-        assert_eq!(split.ptx.matches("ld.shared.u32").count(), 32);
-        for kernel in [attention, split] {
+        assert_eq!(split.spec.params[3]["shape"], json!(["16*tokens", "33"]));
+        assert_eq!(
+            split.spec.params[6]["shape"],
+            json!(["16*tokens", "16", "1"])
+        );
+        for (kernel, lse) in [(attention, 0), (split, 1)] {
+            assert_eq!(kernel.launch.block, [128, 1, 1]);
+            assert_eq!(json!(kernel.launch)["static_smem_bytes"], 16896);
             assert_eq!(
                 kernel.spec.params.last().unwrap()["binds_dim"],
                 "kv_pages_m1"
             );
             assert_eq!(kernel.spec.params.last().unwrap()["positive"], false);
-            assert_eq!(kernel.ptx.matches("bar.sync 0;").count(), 2);
+            let ptx = &kernel.ptx;
+            assert!(!ptx.contains("%ctaid.z"));
+            assert_eq!(ptx.matches("bar.sync 0;").count(), 2);
+            assert_eq!(ptx.matches("min.u32").count(), 8);
+            assert_eq!(ptx.matches("cp.async.cg.shared.global").count(), 8);
+            assert_eq!(ptx.matches("cp.async.commit_group;").count(), 1);
+            assert_eq!(ptx.matches("cp.async.wait_group 0;").count(), 1);
+            assert_eq!(
+                ptx.matches("ldmatrix.sync.aligned.m8n8.x2.shared").count(),
+                32
+            );
+            assert_eq!(
+                ptx.matches("ldmatrix.sync.aligned.m8n8.x2.trans").count(),
+                8
+            );
+            assert_eq!(
+                ptx.matches("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32")
+                    .count(),
+                40
+            );
+            // Four score scales, two live accumulators per PV fragment and optional LSE.
+            assert_eq!(ptx.matches("mul.f32").count(), 4 + 2 * 8 + lse);
+            assert_eq!(ptx.matches("selp.f32").count(), 4);
+            assert_eq!(ptx.matches("cvt.rn.bf16x2.f32").count(), 2);
+            assert_eq!(ptx.matches("lg2.approx.f32").count(), lse);
+            assert_eq!(ptx.matches("st.global.f32").count(), 16 + lse);
         }
         let merge = generated
             .iter()
             .find(|k| k.spec.op_name == "qsa_attention_reduce_gate")
             .unwrap();
-        assert_eq!(merge.launch.block, split.launch.block);
+        assert_eq!(merge.launch.grid, ["16", "tokens", "1"]);
+        assert_eq!(merge.launch.block, [256, 1, 1]);
         assert_eq!(merge.ptx.matches("ld.global.v4.f32").count(), 2);
         assert_eq!(merge.ptx.matches("ld.global.v4.b32").count(), 1);
         assert!(merge.spec.math.ends_with(&[

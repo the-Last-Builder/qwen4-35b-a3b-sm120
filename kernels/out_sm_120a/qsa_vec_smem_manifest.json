@@ -69,9 +69,9 @@
       "variant": "paged",
       "symbol": "vk_qsa_attention_split",
       "cubin": "vk_qsa_attention_split.cubin",
-      "cubin_sha256": "2e8448daad96b2018d0ee48fe7aabcf914cbb409c29b6be9d6def5dfd5e7cf14",
+      "cubin_sha256": "3b67f5cf7ee2b8d1831905493fb479e0c8a145072cafb4aeadc4f3496d9575b4",
       "vkcert": "vk_qsa_attention_split.cubin.vkcert.json",
-      "vkcert_sha256": "514fecbfc06c8b6f8987ca613f54406c9a47eb106b193256b0373ec894d094c4",
+      "vkcert_sha256": "16bfdf1827faf5c527b07dbefb39d19deb85ec3e7baa3d8980061e10dc72becc",
       "candidate": "vk_qsa_attention_split.candidate.json",
       "params": [
         "q",
@@ -86,15 +86,15 @@
       ],
       "grid": [
         "2",
-        "tokens",
-        "16"
+        "16*tokens",
+        "1"
       ],
       "block": [
-        256,
+        128,
         1,
         1
       ],
-      "regs": 39,
+      "regs": 128,
       "spills": 0
     }
   ]

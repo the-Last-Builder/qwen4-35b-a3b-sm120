@@ -4,7 +4,7 @@ type Head = [f32; 256];
 type Kv = [Head; 2];
 
 // Signed BF16 grid: even a sum of 256 products fits exactly in FP32.
-// This isolates staging errors from reassociation of the warp dot.
+// This isolates softmax and PV rounding from reassociation of the dot.
 fn vector(mut seed: u32) -> Head {
     std::array::from_fn(|_| {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -12,108 +12,22 @@ fn vector(mut seed: u32) -> Head {
     })
 }
 
-fn staged_rows(cache: &[Kv], pages: &[usize], len: usize, head: usize) -> Vec<Kv> {
-    let mut rows = Vec::with_capacity(len);
-    let mut tile = [[0u32; 128]; 8];
-    for j in (0..len).step_by(4) {
-        for (warp, stripe) in tile.iter_mut().enumerate() {
-            let rank = (j + warp % 4).min(len - 1);
-            let id = 4 * pages[j / 4] + rank % 4;
-            let src = &cache[2 * id + head][warp / 4];
-            for (lane, chunk) in src.as_chunks::<8>().0.iter().enumerate() {
-                for (word, pair) in chunk.as_chunks::<2>().0.iter().enumerate() {
-                    stripe[32 * word + lane] =
-                        (pair[0].to_bits() >> 16) | (pair[1].to_bits() & 0xffff0000);
-                }
-            }
-        }
-        for pos in 0..4.min(len - j) {
-            rows.push(std::array::from_fn(|plane| {
-                std::array::from_fn(|d| {
-                    let word = tile[4 * plane + pos][32 * ((d % 8) / 2) + d / 8];
-                    f32::from_bits((word >> (16 * (d % 2))) << 16)
-                })
-            }));
-        }
-    }
-    rows
-}
-
-fn attention(q: &Head, rows: &[Kv], packed: bool) -> (Head, f32) {
+// Independent scalar reference in natural units, without a BF16 probability cast.
+fn fp32_attention(q: &Head, rows: &[Kv]) -> (Head, f32) {
     let (mut m, mut l) = (-1e30_f32, 0_f32);
     let mut out = [0_f32; 256];
     for [k, v] in rows {
-        let mut partials = [0_f32; 32];
-        for (lane, dot) in partials.iter_mut().enumerate() {
-            for i in 0..8 {
-                let d = if packed { 8 * lane + i } else { 32 * i + lane };
-                *dot = q[d].mul_add(k[d], *dot);
-            }
-        }
-        for delta in [16, 8, 4, 2, 1] {
-            for i in 0..delta {
-                partials[i] += partials[i + delta];
-            }
-        }
-        let score = partials[0] * (LOG2_E / 16.);
+        let score = q.iter().zip(k).map(|(x, y)| x * y).sum::<f32>() / 16.;
         let next = m.max(score);
-        let alpha = (m - next).exp2();
-        let p = (score - next).exp2();
+        let alpha = (m - next).exp();
+        let p = (score - next).exp();
         l = l.mul_add(alpha, p);
         for (a, &x) in out.iter_mut().zip(v) {
             *a = a.mul_add(alpha, p * x);
         }
         m = next;
     }
-    (out.map(|x| x / l), (m + l.log2()) * LN_2)
-}
-
-#[test]
-fn staged_attention_matches_scalar_outputs_and_split_lse() {
-    let cache: Vec<Kv> = (0..521 * 4 * 2)
-        .map(|i| [vector(2 * i), vector(2 * i + 1)])
-        .collect();
-    for len in [1usize, 5, 512, 2051] {
-        let pages: Vec<_> = (0..len.div_ceil(4)).map(|i| (67 * i + 91) % 521).collect();
-        for kv in 0..2 {
-            let scalar: Vec<_> = (0..len)
-                .map(|j| cache[(pages[j / 4] * 4 + j % 4) * 2 + kv])
-                .collect();
-            let check = |expected: &[Kv], table: &[usize]| {
-                let staged = staged_rows(&cache, table, expected.len(), kv);
-                for warp in 0..8 {
-                    let head = kv * 8 + warp;
-                    let q = vector(10000 + head as u32);
-                    let (out, lse) = attention(&q, expected, false);
-                    let (actual, log_sum) = attention(&q, &staged, true);
-                    assert_eq!(
-                        actual.map(f32::to_bits),
-                        out.map(f32::to_bits),
-                        "len={len} head={head}"
-                    );
-                    assert_eq!(log_sum.to_bits(), lse.to_bits(), "len={len} head={head}");
-                }
-            };
-            check(&scalar, &pages);
-            for split in 0..16 {
-                let table: Vec<_> = pages.iter().copied().skip(split).step_by(16).collect();
-                if table.is_empty() {
-                    // Empty splits still run one valid row, masked by the reducer.
-                    check(&scalar[..1], &pages[..1]);
-                } else {
-                    let rows: Vec<_> = scalar
-                        .chunks(4)
-                        .skip(split)
-                        .step_by(16)
-                        .flatten()
-                        .copied()
-                        .collect();
-                    assert!(table.len() <= 33 && rows.len() <= 132);
-                    check(&rows, &table);
-                }
-            }
-        }
-    }
+    (out.map(|x| x / l), m + l.ln())
 }
 
 fn bf16(x: f32) -> f32 {
@@ -123,7 +37,7 @@ fn bf16(x: f32) -> f32 {
 
 // Model the four lanes of one head. Scores and the denominator use FP32;
 // only the probabilities fed to the value contraction are rounded to BF16.
-fn mma_prefill(q: &Head, cache: &[Kv], pages: &[usize], len: usize, kv: usize) -> Head {
+fn mma_attention(q: &Head, cache: &[Kv], pages: &[usize], len: usize, kv: usize) -> (Head, f32) {
     let mut out = [0_f32; 256];
     let (mut m, mut l) = (-1e30_f32, 0_f32);
     for j in (0..len).step_by(16) {
@@ -170,7 +84,112 @@ fn mma_prefill(q: &Head, cache: &[Kv], pages: &[usize], len: usize, kv: usize) -
         }
         m = next;
     }
-    out.map(|x| x / l)
+    (out.map(|x| x / l), (m + l.log2()) * LN_2)
+}
+
+fn reduce_gate(parts: &[(Head, f32, bool)], gate: &Head) -> (Head, Head) {
+    let max = parts
+        .iter()
+        .filter(|p| p.2)
+        .map(|p| p.1)
+        .fold(-1e20, f32::max);
+    let mut sum = [0_f32; 256];
+    let mut mass = 0.;
+    for (part, lse, active) in parts {
+        let weight = if *active {
+            ((lse - max) * LOG2_E).exp2()
+        } else {
+            0.
+        };
+        mass += weight;
+        for (acc, &x) in sum.iter_mut().zip(part) {
+            *acc = x.mul_add(weight, *acc);
+        }
+    }
+    assert!(mass >= 1.);
+    let normalized = sum.map(|x| x / mass);
+    let gated = std::array::from_fn(|d| {
+        let sigmoid = (1. + (-gate[d]).exp()).recip();
+        bf16(bf16(normalized[d]) * sigmoid)
+    });
+    (normalized, gated)
+}
+
+#[test]
+fn mma_split_lse_and_reduce_gate_track_fp32_split_attention() {
+    let cache: Vec<Kv> = (0..521 * 4 * 2)
+        .map(|i| [vector(2 * i), vector(2 * i + 1)])
+        .collect();
+    // Include one-key dummies, partial groups, 16-key boundaries and all 33 pages.
+    for len in [1usize, 5, 63, 64, 65, 255, 256, 257, 512, 2048, 2051, 2052] {
+        let pages: Vec<_> = (0..len.div_ceil(4)).map(|i| (67 * i + 91) % 521).collect();
+        let mut max_error = [0_f32; 4];
+        for head in 0..16 {
+            let kv = head / 8;
+            let q = vector(10000 + head as u32);
+            let gate = vector(20000 + head as u32);
+            let mut reference = Vec::new();
+            let mut actual = Vec::new();
+            for split in 0..16 {
+                let mut table: Vec<_> = pages.iter().copied().skip(split).step_by(16).collect();
+                let active = !table.is_empty();
+                let mut rows: Vec<_> = (0..len)
+                    .filter(|i| (i / 4) % 16 == split)
+                    .map(|i| cache[2 * (4 * pages[i / 4] + i % 4) + kv])
+                    .collect();
+                if !active {
+                    table.push(pages[0]);
+                    rows.push(cache[8 * pages[0] + kv]);
+                }
+                assert!(table.len() <= 33 && rows.len() <= 132);
+                let (expected, ln_sum) = fp32_attention(&q, &rows);
+                let (part, lse) = mma_attention(&q, &cache, &table, rows.len(), kv);
+                let err = (lse - ln_sum).abs();
+                assert!(
+                    err <= 2e-6,
+                    "len={len} head={head} split={split} LSE error={err}"
+                );
+                max_error[0] = max_error[0].max(err);
+                for (x, y) in part.into_iter().zip(expected) {
+                    let err = (x - y).abs();
+                    assert!(
+                        err <= 2e-3,
+                        "len={len} head={head} split={split} part error={err}"
+                    );
+                    max_error[1] = max_error[1].max(err);
+                }
+                reference.push((expected, ln_sum, active));
+                actual.push((part, lse, active));
+            }
+            let (expected, expected_gate) = reduce_gate(&reference, &gate);
+            let (merged, gated) = reduce_gate(&actual, &gate);
+            if len == 5 && head == 1 {
+                // Straddling a BF16 midpoint before the sigmoid gate moves its
+                // rounded result by one BF16 step despite < 0.001 FP32 error.
+                assert_eq!(
+                    [bf16(expected[62]), bf16(merged[62])],
+                    [-0.87890625, -0.875]
+                );
+                assert_eq!([expected_gate[62], gated[62]], [-0.6015625, -0.59765625]);
+            }
+            for d in 0..256 {
+                let err = (merged[d] - expected[d]).abs();
+                let gate_err = (gated[d] - expected_gate[d]).abs();
+                assert!(
+                    err <= 2e-3 && gate_err.is_finite(),
+                    "len={len} head={head} d={d} merge error={err} gate error={gate_err}"
+                );
+                max_error[2] = max_error[2].max(err);
+                max_error[3] = max_error[3].max(gate_err);
+            }
+        }
+        eprintln!("len={len} max [LSE, part, merge, gate]: {max_error:?}");
+        if len == 5 {
+            assert_eq!(max_error[3], 1. / 256.);
+        } else {
+            assert!(max_error[3] <= 2e-3);
+        }
+    }
 }
 
 #[test]
@@ -193,8 +212,8 @@ fn mma_prefill_covers_every_tile_tail_and_tracks_fp32_attention() {
                 } else {
                     vector(10000 + head as u32)
                 };
-                let (reference, _) = attention(&q, &rows, false);
-                let actual = mma_prefill(&q, &cache, &pages, len, kv);
+                let (reference, _) = fp32_attention(&q, &rows);
+                let (actual, _) = mma_attention(&q, &cache, &pages, len, kv);
                 if gid == 0 || len == 1 {
                     // Uniform weights and the signed fixed-point V grid are exact.
                     assert_eq!(actual.map(f32::to_bits), reference.map(f32::to_bits));
@@ -218,7 +237,8 @@ fn prefill_gate_accepts_bf16_probability_roundup() {
     let mut cache = [[[0.; 256], [65536.; 256]]; 4];
     cache[2][0][0] = -2.;
     // exp(-2/16) rounds up to 0.8828125 in PV, but not in the denominator.
-    let y = mma_prefill(&q, &cache, &[0], 2, 0)[0];
+    let (out, _) = mma_attention(&q, &cache, &[0], 2, 0);
+    let y = out[0];
     assert!(y > 65536.);
     let range = &super::gate(true).spec.params[0]["value_range"];
     assert!(range["min"].as_f64().unwrap() <= -f64::from(y));
@@ -241,7 +261,7 @@ fn mma_prefill_recovers_each_dominant_key_across_tile_boundaries() {
         // exp(-256) rounds to zero and the exact output is the selected V.
         let mut q = [0.; 256];
         q[channel(winner)] = 4096.;
-        let y = mma_prefill(&q, &cache, &pages, len, 1);
+        let (y, _) = mma_attention(&q, &cache, &pages, len, 1);
         assert_eq!(y, cache[id(winner)][1], "winner={winner}");
     }
 }
