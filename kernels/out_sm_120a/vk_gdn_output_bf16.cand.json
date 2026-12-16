@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_output_bf16",
-      "sha256": "7a662d96831e1ea7ce96dc595a2580ae697a9d3f1723183e8d796a340a37153a",
+      "sha256": "8a46d91b90097ffb9e5f9d7eaff15caf11f57be90d62aaad4b31fe5fe0518621",
       "source": "vk_gdn_output_bf16.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"

@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_qsa_attention_reduce_gate",
-      "sha256": "ce14f8e0ec11038673c9702e7dd7998a10c979e030573a5995775c29ecf045d5",
+      "sha256": "8c142624fa4d8a8f6049d7d479592302edd3caccf3e26fc5fe95b367fecec4be",
       "source": "vk_qsa_attention_reduce_gate.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"

@@ -179,9 +179,9 @@
       "variant": "decode_opt",
       "symbol": "vk_hc_mix",
       "cubin": "vk_hc_mix.cubin",
-      "cubin_sha256": "5ed8cba6485ff317a417e6c6293b1859c76d8b2dd63540b65f50ebd73c154697",
+      "cubin_sha256": "2523586db1ddf1060c4701ea8b39d2156349589b90ad75dc40302eeb3f553937",
       "vkcert": "vk_hc_mix.cubin.vkcert.json",
-      "vkcert_sha256": "0478e724bfc1ab7c07fc96ecb9545127277c13bdabf70ca9e80ffc9195bb5eb7",
+      "vkcert_sha256": "f012d8cadd82079e7accf2a31801782438999e2743f5d7c79e3b2a6ae68a8136",
       "candidate": "vk_hc_mix.candidate.json",
       "params": [
         "norm",
@@ -190,16 +190,16 @@
         "tokens"
       ],
       "grid": [
-        "8*tokens",
-        "1",
+        "tokens",
+        "16",
         "1"
       ],
       "block": [
-        32,
+        128,
         1,
         1
       ],
-      "regs": 39,
+      "regs": 17,
       "spills": 0
     }
   ]

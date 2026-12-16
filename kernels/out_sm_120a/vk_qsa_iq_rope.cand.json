@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_qsa_iq_rope",
-      "sha256": "7e1aba5018ac9e62f42f8a309419ba14007fd6bd46fafd7e77e5182e6ff7ef5d",
+      "sha256": "e63c8b7e8225f7136fec4a54b1030e2e6a7774367205c57bfbe52f4ff4ba0e57",
       "source": "vk_qsa_iq_rope.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"

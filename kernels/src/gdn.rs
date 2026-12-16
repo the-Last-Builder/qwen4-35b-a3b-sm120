@@ -90,7 +90,7 @@ fn conv_decode_direct() -> Kernel {
     let (mut s, mut k) = OpSpec::new("gdn_conv_decode_direct");
     let chunks = conv_history::history_chunks(3);
     let shape = ["tokens", "8192"];
-    let raw = s.bf16(&mut k, "raw", &shape, "in");
+    let projected = s.bf16(&mut k, "projected", &["tokens", "12352"], "in");
     let weight = s.bf16(&mut k, "weight", &["8192", "4"], "in");
     let ids = s.destinations(
         &mut k,
@@ -118,7 +118,8 @@ fn conv_decode_direct() -> Kernel {
     let col = k.mad_lo_u32_imm(half, 4096, lane);
     let i = k.mad_lo_u32_imm(t, 8192, col);
     let pos = id_at(&mut k, positions, t);
-    let x = load(&mut k, raw, i);
+    let src = k.global_addr_2d(projected, t, 24704, col, 2);
+    let x = k.ld_global_bf16_as_f32(src);
     let mut taps = [x; 4];
     let first = k.mad_lo_u32_imm(t, 6, half);
     let rows = [0, 1, 2].map(|j| {
@@ -160,6 +161,7 @@ fn conv_decode_direct() -> Kernel {
         masked("previous", "live", "old"),
         reshape("prev", "previous", &["tokens", "3", "8192"]),
         reshape("pos", "positions", &["tokens", "1", "1"]),
+        slice("raw", "projected", 1, 0, 8192),
         reshape("v3", "raw", &["tokens", "1", "8192"]),
         json!({"op":"transpose","out":"wt","input":"weight","perm":[1,0]}),
     ]);
@@ -207,18 +209,34 @@ pub(super) fn gates(log_decay: bool) -> Kernel {
     });
     let coefficient = if log_decay { "g" } else { "decay" };
     let shape = ["tokens", "32"];
-    let a = s.bf16(&mut k, "a", &shape, "in");
-    let b = s.bf16(&mut k, "b", &shape, "in");
+    let projected = s.bf16(&mut k, "projected", &["tokens", "12352"], "in");
     let a_log = s.buffer(&mut k, "a_log", "bf16", &["32"], "in", Some((-16., 16.)));
     let dt_bias = s.bf16(&mut k, "dt_bias", &["32"], "in");
     let decay = s.buffer(&mut k, coefficient, "f32", &shape, "out", None);
     let beta = s.buffer(&mut k, "beta", "f32", &shape, "out", None);
+    let raw = log_decay.then(|| s.bf16(&mut k, "raw", &["tokens", "8192"], "out"));
     s.tokens(&mut k);
     let t = k.ctaid_x();
     let h = k.tid_x();
+    if let Some(raw) = raw {
+        // Prefill's indexed taps require contiguous QKV and history. Copy
+        // just that prefix while computing log gates in the first warp.
+        let tile = k.ctaid_y();
+        let vector = k.mad_lo_u32_imm(tile, 128, h);
+        let src = k.global_addr_2d(projected, t, 24704, vector, 16);
+        let dst = k.global_addr_2d(raw, t, 16384, vector, 16);
+        let data = k.ld_global_v4_b32(src, 0);
+        k.st_global_v4_b32(dst, 0, data);
+        let limit = k.const_u32(32);
+        let skip = k.setp_ge_u32(vector, limit);
+        k.return_if(skip);
+    }
     let i = k.mad_lo_u32_imm(t, 32, h);
-    let av = load(&mut k, a, i);
-    let bv = load(&mut k, b, i);
+    let base = k.global_addr_2d(projected, t, 24704, h, 2);
+    let a = k.add_u64_imm(base, 24576);
+    let b = k.add_u64_imm(base, 24640);
+    let av = k.ld_global_bf16_as_f32(a);
+    let bv = k.ld_global_bf16_as_f32(b);
     let bias = load(&mut k, dt_bias, h);
     let log = load(&mut k, a_log, h);
     let u = k.add_f32(av, bias);
@@ -247,6 +265,8 @@ pub(super) fn gates(log_decay: bool) -> Kernel {
     store_f32(&mut k, decay, i, d);
     store_f32(&mut k, beta, i, g);
     s.math = vec![
+        slice("a", "projected", 1, 12288, 12320),
+        slice("b", "projected", 1, 12320, 12352),
         pw("u", "add", &["a", "dt_bias"]),
         pw("abs", "abs", &["u"]),
         pw("neg", "neg", &["abs"]),
@@ -268,7 +288,12 @@ pub(super) fn gates(log_decay: bool) -> Kernel {
         s.math.push(pw("decay", "exp", &["minus"]));
     }
     s.math.push(pw("beta", "sigmoid", &["b"]));
-    s.finish(k, "stage", ["tokens", "1", "1"], 32)
+    if log_decay {
+        s.math.push(slice("raw", "projected", 1, 0, 8192));
+        s.finish(k, "stage", ["tokens", "8", "1"], 128)
+    } else {
+        s.finish(k, "stage", ["tokens", "1", "1"], 32)
+    }
 }
 
 fn output(prefill: bool, materialize: bool) -> Kernel {
@@ -286,12 +311,20 @@ fn output(prefill: bool, materialize: bool) -> Kernel {
         shape
     };
     let o = s.buffer(&mut k, "o", "f32", &shape, "in", Some((-1e12, 1e12)));
-    let z = s.bf16(
-        &mut k,
-        if prefill { "z_table" } else { "z" },
-        &physical,
-        "in",
-    );
+    let z = if materialize {
+        s.math.extend([
+            slice("z_flat", "projected", 1, 8192, 12288),
+            reshape("z", "z_flat", &shape),
+        ]);
+        s.bf16(&mut k, "projected", &["tokens", "12352"], "in")
+    } else {
+        s.bf16(
+            &mut k,
+            if prefill { "z_table" } else { "z" },
+            &physical,
+            "in",
+        )
+    };
     let rows = prefill.then(|| s.destinations(&mut k, "rows", &["tokens"], MAX_TOKENS, false));
     let weight = s.bf16(&mut k, "weight", &["128"], "in");
     let y = s.bf16(
@@ -338,7 +371,14 @@ fn output(prefill: bool, materialize: bool) -> Kernel {
     let weighted = k.mul_f32(rounded, w);
     let col = k.tid_x();
     let idx = k.mad_lo_u32_imm(head, 128, col);
-    let zv = load(&mut k, z, idx);
+    let zv = if materialize {
+        let channel = k.mad_lo_u32_imm(h, 128, col);
+        let base = k.global_addr_2d(z, t, 24704, channel, 2);
+        let ptr = k.add_u64_imm(base, 16384);
+        k.ld_global_bf16_as_f32(ptr)
+    } else {
+        load(&mut k, z, idx)
+    };
     let g = sigmoid(&mut k, zv);
     let prod = k.mul_f32(weighted, g);
     store(&mut k, y, idx, prod);
@@ -739,7 +779,7 @@ fn recurrent(mode: Recurrence) -> Kernel {
     s.finish(
         k,
         if prefill { "prefill" } else { "decode" },
-        ["32", "tokens", "1"],
+        ["32", "tokens", if direct { "4" } else { "1" }],
         if direct { 32 } else { 128 },
     )
 }
@@ -756,23 +796,23 @@ fn recurrent_direct(
 ) {
     let h = k.ctaid_x();
     let t = k.ctaid_y();
-    let j = k.tid_x();
+    // One warp per 128-byte segment. Every column sees all 128 keys in
+    // order; no partial dot products or inter-CTA communication are needed.
+    let segment = k.ctaid_z();
+    let lane = k.tid_x();
+    let j = k.mad_lo_u32_imm(segment, 32, lane);
     let bh = k.mad_lo_u32_imm(t, 32, h);
     let head = id_at(k, destinations, bh);
     let active = k.setp_ne_u32_imm(head, 0);
     let fits = k.setp_lt_u32(head, bound);
-    let o = [(); 4].map(|_| k.const_f32(0.));
+    let o = k.const_f32(0.);
     let half = k.shr_u32_imm(h, 1);
     let qrow = k.mad_lo_u32_imm(t, 32, half);
     let qp = k.global_addr_1d(qk, qrow, 512);
     let vh = k.mad_lo_u32_imm(t, 64, h);
-    let vp = k.global_addr_2d(qkv, vh, 256, j, 8);
-    let v = [8192, 8196].map(|off| {
-        let ptr = k.add_u64_imm(vp, off);
-        let pair = k.ld_global_u32(ptr);
-        let (a, b) = k.unpack_bf16x2_to_f32(pair);
-        [a, b]
-    });
+    let vp = k.global_addr_2d(qkv, vh, 256, j, 2);
+    let vp = k.add_u64_imm(vp, 8192);
+    let v = k.ld_global_bf16_as_f32(vp);
     let d = load_f32(k, decay, bh);
     let b = load_f32(k, beta, bh);
     let pos = id_at(k, positions, t);
@@ -780,53 +820,51 @@ fn recurrent_direct(
     let zero = k.const_f32(0.);
     k.if_then(fresh, |k| k.assign_f32(d, zero));
     let update = |k: &mut KernelBuilder| {
-        let mat = k.global_addr_2d(matrix, head, 65536, j, 16);
+        let mat = k.global_addr_2d(matrix, head, 65536, j, 4);
         let end = k.const_u32(128);
-        let projected = [(); 4].map(|_| k.const_f32(0.));
-        let mut delta: Option<[RegF32; 4]> = None;
-        // Each lane owns four adjacent columns. Prefetch eight full rows
-        // at a time, preserving the serial FMA order in both passes.
+        let projected = k.const_f32(0.);
+        let mut delta = None;
+        // Prefetch 16 coalesced rows at once, keeping the original serial
+        // FMA chains and vectorizing the warp-uniform Q/K reads.
         for pass in 0..2 {
             let start = k.const_u32(0);
-            k.while_lt_u32_step(start, end, 8, |k, i| {
-                let i = k.shr_u32_imm(i, 3);
-                let i = k.and_b32_imm(i, 15);
-                let i = k.shl_b32_imm(i, 3);
+            k.while_lt_u32_step(start, end, 16, |k, i| {
+                let i = k.and_b32_imm(i, 112);
                 let a = k.global_addr_1d(mat, i, 512);
                 let q = k.global_addr_1d(qp, i, 4);
-                let keys = [8192, 8208].map(|offset| k.ld_global_v4_f32(q, offset));
-                let update =
-                    delta.map(|delta| (delta, [0, 16].map(|offset| k.ld_global_v4_f32(q, offset))));
-                let values: [_; 8] = std::array::from_fn(|u| k.ld_global_v4_f32(a, u as i32 * 512));
-                for (u, row) in values.into_iter().enumerate() {
+                let keys = [0, 16, 32, 48].map(|offset| k.ld_global_v4_f32(q, 8192 + offset));
+                let update = delta.map(|delta| {
+                    (
+                        delta,
+                        [0, 16, 32, 48].map(|offset| k.ld_global_v4_f32(q, offset)),
+                    )
+                });
+                let rows: [_; 16] = std::array::from_fn(|u| {
+                    let addr = k.add_u64_imm(a, u as u64 * 512);
+                    (addr, k.ld_global_f32(addr))
+                });
+                for (u, (addr, value)) in rows.into_iter().enumerate() {
                     let key = keys[u / 4][u % 4];
-                    let decayed = row.map(|x| k.mul_f32(d, x));
+                    let decayed = k.mul_f32(d, value);
                     if let Some((delta, queries)) = update {
                         let query = k.mul_f32_imm(queries[u / 4][u % 4], scale);
-                        let updated = std::array::from_fn(|c| {
-                            let x = k.fma_f32(key, delta[c], decayed[c]);
-                            k.fma_f32_into(o[c], query, x, o[c]);
-                            x
-                        });
-                        k.st_global_v4_f32(a, u as i32 * 512, updated);
+                        let x = k.fma_f32(key, delta, decayed);
+                        k.fma_f32_into(o, query, x, o);
+                        k.st_global_f32(addr, x);
                     } else {
-                        for c in 0..4 {
-                            k.fma_f32_into(projected[c], key, decayed[c], projected[c]);
-                        }
+                        k.fma_f32_into(projected, key, decayed, projected);
                     }
                 }
             });
             if pass == 0 {
-                delta = Some(std::array::from_fn(|c| {
-                    let err = k.sub_f32(v[c / 2][c % 2], projected[c]);
-                    k.mul_f32(b, err)
-                }));
+                let err = k.sub_f32(v, projected);
+                delta = Some(k.mul_f32(b, err));
             }
         }
     };
     k.if_then(active, |k| k.if_then(fits, update));
-    let dst = k.global_addr_2d(out, bh, 512, j, 16);
-    k.st_global_v4_f32(dst, 0, o);
+    let dst = k.global_addr_2d(out, bh, 512, j, 4);
+    k.st_global_f32(dst, o);
 }
 
 fn recurrent_compact(

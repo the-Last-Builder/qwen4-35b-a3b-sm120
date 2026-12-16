@@ -1,13 +1,13 @@
 .version 8.7
 .target sm_120a
 .address_size 64
-.visible .entry vk_qsa_kv_scatter(.param .u64 k, .param .u64 v, .param .u64 rows, .param .u64 kv, .param .u32 tokens, .param .u32 kv_pages_m1)
+.visible .entry vk_qsa_kv_scatter(.param .u64 k, .param .u64 projected, .param .u64 rows, .param .u64 kv, .param .u32 tokens, .param .u32 kv_pages_m1)
 {
     .reg .pred %p<2>;
     .reg .b32 %r<20>;
     .reg .b64 %rd<20>;
     ld.param.u64 %rd0, [k];
-    ld.param.u64 %rd1, [v];
+    ld.param.u64 %rd1, [projected];
     ld.param.u64 %rd2, [rows];
     ld.param.u64 %rd3, [kv];
     ld.param.u32 %r0, [tokens];
@@ -39,13 +39,13 @@ L_ENDIF_0:
     ld.global.u32 %r15, [%rd13];
     setp.lt.u32 %p1, %r15, %r3;
     @!%p1 bra L_ENDIF_1;
-    mul.wide.u32 %rd14, %r4, 1024;
+    mul.wide.u32 %rd14, %r4, 19712;
     mad.wide.u32 %rd15, %r5, 16, %rd14;
     add.u64 %rd16, %rd1, %rd15;
     mul.wide.u32 %rd17, %r15, 1024;
     mad.wide.u32 %rd18, %r5, 16, %rd17;
     add.u64 %rd19, %rd3, %rd18;
-    ld.global.v4.b32 {%r16, %r17, %r18, %r19}, [%rd16];
+    ld.global.v4.b32 {%r16, %r17, %r18, %r19}, [%rd16 + 17408];
     st.global.v4.b32 [%rd19], {%r16, %r17, %r18, %r19};
 L_ENDIF_1:
     ret;

@@ -20,11 +20,6 @@ pub struct Mixer {
     pub up: Linear,
 }
 
-pub struct Connection {
-    pub mixer: Mixer,
-    pub inject: Linear,
-}
-
 pub struct Ple {
     pub table: BufId,
     pub scale: BufId,
@@ -37,10 +32,7 @@ pub struct Ple {
 }
 
 pub struct Gdn {
-    pub qkv: Linear,
-    pub z: Linear,
-    pub a: Linear,
-    pub b: Linear,
+    pub input: Linear,
     pub conv: BufId,
     pub a_log: BufId,
     pub dt_bias: BufId,
@@ -49,10 +41,7 @@ pub struct Gdn {
 }
 
 pub struct Qsa {
-    pub q: Linear,
-    pub k: Linear,
-    pub v: Linear,
-    pub index: Linear,
+    pub input: Linear,
     pub q_norm: BufId,
     pub k_norm: BufId,
     pub iq_norm: BufId,
@@ -71,20 +60,18 @@ pub struct ExpertProjection {
 }
 
 pub struct Moe {
-    pub router: Linear,
+    pub shared_input: Linear,
     pub gate: ExpertProjection,
     pub up: ExpertProjection,
     pub down: ExpertProjection,
-    pub shared_gate: Linear,
-    pub shared_up: Linear,
     pub shared_down: Linear,
     pub shared_router: Linear,
 }
 
 pub struct Layer {
-    pub attn_connection: Connection,
+    pub attn_connection: Mixer,
     pub attention: Attention,
-    pub mlp_connection: Connection,
+    pub mlp_connection: Mixer,
     pub moe: Moe,
 }
 
@@ -130,18 +117,35 @@ impl Checkpoint<'_> {
         }
     }
 
-    fn mixer(&mut self, path: &str) -> Mixer {
-        Mixer {
-            norm: self.bf16(path, "hc_norm.weight", &[WIDTH]),
-            down: self.linear(path, "input_mix_weight_down", 256, WIDTH),
-            up: self.linear(path, "input_mix_weight_up", WIDTH, 256),
-        }
+    fn concat_linear(&mut self, path: &str, name: &str, k: u64, parts: &[(&str, u64)]) -> Linear {
+        let name = format!("{path}.{name}.weight");
+        let n = parts.iter().map(|(_, rows)| rows).sum();
+        let tensors = parts
+            .iter()
+            .map(|(part, _)| WeightBind::tensor(format!("{path}.{part}.weight")))
+            .collect();
+        let weight = self.graph.weight(&name, DType::BF16, [n, k]);
+        self.bindings
+            .bindings
+            .insert(name, WeightBind::concat(0, tensors));
+        self.projection_shapes.insert([n, k]);
+        Linear { weight, n, k }
     }
 
-    fn connection(&mut self, path: &str) -> Connection {
-        Connection {
-            mixer: self.mixer(path),
-            inject: self.linear(path, "block_inject_weight", 4, WIDTH),
+    fn mixer(&mut self, path: &str, inject: bool) -> Mixer {
+        Mixer {
+            norm: self.bf16(path, "hc_norm.weight", &[WIDTH]),
+            down: if inject {
+                self.concat_linear(
+                    path,
+                    "down_inject",
+                    WIDTH,
+                    &[("input_mix_weight_down", 256), ("block_inject_weight", 4)],
+                )
+            } else {
+                self.linear(path, "input_mix_weight_down", 256, WIDTH)
+            },
+            up: self.linear(path, "input_mix_weight_up", WIDTH, 256),
         }
     }
 
@@ -175,10 +179,17 @@ impl Checkpoint<'_> {
 
     fn gdn(&mut self, path: &str) -> Gdn {
         Gdn {
-            qkv: self.linear(path, "in_proj_qkv", 8192, HIDDEN),
-            z: self.linear(path, "in_proj_z", 4096, HIDDEN),
-            a: self.linear(path, "in_proj_a", 32, HIDDEN),
-            b: self.linear(path, "in_proj_b", 32, HIDDEN),
+            input: self.concat_linear(
+                path,
+                "in_proj",
+                HIDDEN,
+                &[
+                    ("in_proj_qkv", 8192),
+                    ("in_proj_z", 4096),
+                    ("in_proj_a", 32),
+                    ("in_proj_b", 32),
+                ],
+            ),
             conv: self.bf16(path, "conv1d.weight", &[8192, 1, 4]),
             a_log: self.bf16(path, "A_log", &[32]),
             dt_bias: self.bf16(path, "dt_bias", &[32]),
@@ -189,10 +200,17 @@ impl Checkpoint<'_> {
 
     fn qsa(&mut self, path: &str) -> Qsa {
         Qsa {
-            q: self.linear(path, "q_proj", 8192, HIDDEN),
-            k: self.linear(path, "k_proj", 512, HIDDEN),
-            v: self.linear(path, "v_proj", 512, HIDDEN),
-            index: self.linear(path, "indexer.index_qk_proj", 640, HIDDEN),
+            input: self.concat_linear(
+                path,
+                "in_proj",
+                HIDDEN,
+                &[
+                    ("q_proj", 8192),
+                    ("k_proj", 512),
+                    ("v_proj", 512),
+                    ("indexer.index_qk_proj", 640),
+                ],
+            ),
             q_norm: self.bf16(path, "q_norm.weight", &[256]),
             k_norm: self.bf16(path, "k_norm.weight", &[256]),
             iq_norm: self.bf16(path, "indexer.q_layernorm.weight", &[128]),
@@ -222,12 +240,19 @@ impl Checkpoint<'_> {
 
     fn moe(&mut self, path: &str) -> Moe {
         Moe {
-            router: self.linear(path, "gate", EXPERTS, HIDDEN),
+            shared_input: self.concat_linear(
+                path,
+                "shared_input",
+                HIDDEN,
+                &[
+                    ("shared_expert.gate_proj", 512),
+                    ("shared_expert.up_proj", 512),
+                    ("gate", EXPERTS),
+                ],
+            ),
             gate: self.experts(path, "gate_proj", 512, HIDDEN),
             up: self.experts(path, "up_proj", 512, HIDDEN),
             down: self.experts(path, "down_proj", HIDDEN, 512),
-            shared_gate: self.linear(path, "shared_expert.gate_proj", 512, HIDDEN),
-            shared_up: self.linear(path, "shared_expert.up_proj", 512, HIDDEN),
             shared_down: self.linear(path, "shared_expert.down_proj", HIDDEN, 512),
             shared_router: self.linear(path, "shared_expert_gate", 1, HIDDEN),
         }
@@ -236,13 +261,13 @@ impl Checkpoint<'_> {
     fn layer(&mut self, i: usize) -> Layer {
         let path = format!("{LM}.layers.{i}");
         Layer {
-            attn_connection: self.connection(&format!("{path}.attn_hyper_connection")),
+            attn_connection: self.mixer(&format!("{path}.attn_hyper_connection"), true),
             attention: if is_qsa(i) {
                 Attention::Qsa(self.qsa(&format!("{path}.self_attn")))
             } else {
                 Attention::Gdn(self.gdn(&format!("{path}.linear_attn")))
             },
-            mlp_connection: self.connection(&format!("{path}.mlp_hyper_connection")),
+            mlp_connection: self.mixer(&format!("{path}.mlp_hyper_connection"), true),
             moe: self.moe(&format!("{path}.mlp")),
         }
     }
@@ -259,7 +284,7 @@ pub fn declare(graph: &mut StepBuilder, ple_on_host: bool) -> (Weights, WeightBi
         embedding: c.bf16(LM, "embed_tokens.weight", &[VOCAB, HIDDEN]),
         ple: c.ple(ple_on_host),
         layers: (0..LAYERS).map(|i| c.layer(i)).collect(),
-        mixer: c.mixer(&format!("{LM}.hyper_connection_mixer")),
+        mixer: c.mixer(&format!("{LM}.hyper_connection_mixer"), false),
         head: c.linear_weight("lm_head", "weight", VOCAB, HIDDEN),
         projection_shapes: c.projection_shapes,
     };

@@ -15,11 +15,10 @@
       "access": "in",
       "dtype": "bf16",
       "kind": "buffer",
-      "name": "index",
+      "name": "projected",
       "shape": [
         "tokens",
-        "5",
-        "128"
+        "9856"
       ],
       "value_range": {
         "max": 65536.0,
@@ -182,20 +181,11 @@
     },
     {
       "axis": 1,
-      "end": "5",
-      "input": "index",
+      "end": "9856",
+      "input": "projected",
       "op": "slice",
-      "out": "ik",
-      "start": "4"
-    },
-    {
-      "input": "ik",
-      "op": "reshape",
       "out": "x",
-      "shape": [
-        "tokens",
-        "128"
-      ]
+      "start": "9728"
     },
     {
       "func": "add",

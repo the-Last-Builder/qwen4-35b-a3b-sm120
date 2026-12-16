@@ -198,7 +198,8 @@ fn shifted_exp(k: &mut KernelBuilder, x: RegF32, maximum: RegF32, zero: RegF32) 
 
 fn route() -> Kernel {
     let (mut s, mut k) = OpSpec::new("moe_route");
-    let scores = s.bf16(&mut k, "scores", &["tokens", "256"], "in");
+    let projected = s.bf16(&mut k, "projected", &["tokens", "1280"], "in");
+    let scores = k.add_u64_imm(projected, 2048);
     let experts = s.buffer(&mut k, "experts", "u32", &["tokens", "8"], "out", None);
     let weights = s.bf16(&mut k, "weights", &["tokens", "8"], "out");
     s.tokens(&mut k);
@@ -210,7 +211,7 @@ fn route() -> Kernel {
     // warps then use the same normalizer to publish disjoint probabilities.
     let inputs: [_; 8] = std::array::from_fn(|stripe| {
         let col = k.add_u32_imm(lane, stripe as u32 * 32);
-        let ptr = k.global_addr_2d(scores, row, 512, col, 2);
+        let ptr = k.global_addr_2d(scores, row, 2560, col, 2);
         k.ld_global_bf16_as_f32(ptr)
     });
     let mut maximum = inputs[0];
@@ -236,7 +237,7 @@ fn route() -> Kernel {
     let indices = k.smem_base(&indices);
     for start in [0, 128] {
         let col = k.add_u32_imm(tid, start);
-        let ptr = k.global_addr_2d(scores, row, 512, col, 2);
+        let ptr = k.global_addr_2d(scores, row, 2560, col, 2);
         let x = k.ld_global_bf16_as_f32(ptr);
         let exp = shifted_exp(&mut k, x, maximum, zero);
         let prob = k.mul_f32(exp, inv);
@@ -270,6 +271,7 @@ fn route() -> Kernel {
         k.st_global_f32_as_bf16(b, weight);
     });
     s.math = vec![
+        slice("scores", "projected", 1, 1024, 1280),
         json!({"op":"reduce","out":"maximum","kind":"max","input":"scores","axis":1,"keepdims":true}),
         pw("gap", "sub", &["maximum", "scores"]),
         constant("nonnegative", "max", "gap", 0.),

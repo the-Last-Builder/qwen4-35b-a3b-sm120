@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_gates",
-      "sha256": "b4c6f591ff1d1a9434f6ef4c4e831697d9380ffd0ae31d02c4762bf099e81e8c",
+      "sha256": "f397d9342895df5c3885f571cf6b0ba3242b6a20f0c841bfe2526499c9046307",
       "source": "vk_gdn_gates.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -23,7 +23,7 @@
           "entry": "vk_gdn_gates",
           "grid": [
             {
-              "Param": 6
+              "Param": 5
             },
             {
               "Const": 1
@@ -94,19 +94,9 @@
               }
             },
             {
-              "Slice": {
-                "resource": {
-                  "Param": 5
-                },
-                "byte_offset": {
-                  "Const": 0
-                }
-              }
-            },
-            {
               "Dim": {
                 "expr": {
-                  "Param": 6
+                  "Param": 5
                 },
                 "dtype": "U32"
               }

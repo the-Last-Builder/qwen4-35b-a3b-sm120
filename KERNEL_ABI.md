@@ -1,6 +1,6 @@
 # Qwen4 text kernel ABI · sm_120a
 
-The package requires **97 custom entries** and cuBLASLt. Each entry uses its own module. Only a complete, validated `kernels/out_sm_120a/manifest.json` enables the CLI. The canonical manifest includes only graph-reachable symbols, including separate decode and prefill FP8 expert projections and four BF16 boundary variants.
+The package requires **98 custom entries** and cuBLASLt. Each entry uses its own module. Only a complete, validated `kernels/out_sm_120a/manifest.json` enables the CLI. The canonical manifest includes only graph-reachable symbols, including separate decode and prefill FP8 expert projections and four BF16 boundary variants.
 
 ## Artifact contract
 
@@ -14,7 +14,7 @@ The native certificate has `format_version=1`, `solver="dual"`, `target_sm="sm_1
 - Sequence-major packing: `a=sum(query_lens[..s])`, `L=query_lens[s]`, `b=seq_lens[s]-L`, `p=b+i` at packed row `a+i`. Enforce `0<=p<1048576`, `token_ids<248320`, `1<=tokens<=4096`, `1<=seqs<=31`. Real sequences use distinct nonzero slots. Padding uses slot zero, one token at position zero, zero state source/destination codes and `active=0`. Repeated padding pages use distinct K/V offsets within the page; no compressed group completes. Empty queries suppress updates and use virtual tail row 4096. Real pages cannot alias any pad page or another writer. The raw `page_table` and `slot_ids`, `seq_lens`, `query_lens` serving roles are op-level dependencies of `qsa_kv_scatter` and `gdn_conv_load` or `gdn_conv_decode_direct`; these extra inputs do **not** enter native kernel arguments.
 - The runtime supplies `kv_pool_pages_m1` (0–262143), `per_seq_slots` (2–256, including slot zero) and `per_seq_slots_m1` (1–255). Bind the minus-one values to `kv_pages_m1` and `seq_slots_m1`, not the number of frames touched. One page binds zero. QSA score and gather use `seq_slots=per_seq_slots` for their zero-based packed sequence tables. In automatic mode the CPU uses the certified page upper bound until the GPU runner overrides it with the physical page count minus one.
 - A page holds 32 tokens. Slot stride is **64552960 bytes** (985 heads of 65536 bytes, or 7880 chunks of 8192 bytes). Recreate the state pool and discard cached frames from the previous layout before serving. GDN matrix at `2097152*g`, convolution at `62914560+49152*g`, `g=0..29`. The old token-history range at 64389120 is reserved; PLE convolution starts at 64389248. Indexer tail at `64536704+512*q`, `q=0..9`. Page stride is **675840 bytes**. K, V and compressed I start at `67584*q + {0,32768,65536}` respectively. All state arguments point to the appropriate plane within frame zero, not the current slot/page.
-- For slot `u`, compact slot `r=s+1`, use physical chunk addresses `7880*u+c` for matrix (`c=0..255`) and histories (two chunks per row, oldest first). Compact slot zero is reserved. Source zero synthesizes zeros, including fresh matrices and unavailable lags. Destination zero suppresses writes. In prefill, matrix load/commit covers `256*(seqs+1)` chunks. A chunk call must process each nonempty segment in increasing position order with its own matrix, not treat tokens from the same slot as independent. Decode has one token per sequence. Direct GDN convolution skips the 24-byte reserved history prefix. Direct recurrence uses a separate `gdn_direct_dests[tokens,32]` table without a prefix. For token `t` in slot `u` and head `h`, emit zero for a null slot, otherwise `985*u+h`. Row `i`, column `j` is at `matrix_base + 65536*id + 512*i + 4*j` bytes. IDs must be unique except zero. The kernel suppresses reads and writes to null and out-of-range heads. A fresh real slot still has nonzero destinations; position zero resets the recurrence. Supply zero-backed fresh and null slots and maintain finite matrix state.
+- For slot `u`, compact slot `r=s+1`, use physical chunk addresses `7880*u+c` for matrix (`c=0..255`) and histories (two chunks per row, oldest first). Compact slot zero is reserved. Source zero synthesizes zeros, including fresh matrices and unavailable lags. Destination zero suppresses writes. In prefill, matrix load/commit covers `256*(seqs+1)` chunks. A chunk call must process each nonempty segment in increasing position order with its own matrix, not treat tokens from the same slot as independent. Decode has one token per sequence. Direct GDN convolution skips the 24-byte reserved history prefix. Direct recurrence uses a separate `gdn_direct_dests[tokens,32]` table without a prefix. For token `t` in slot `u` and head `h`, emit zero for a null slot, otherwise `985*u+h`. Row `i`, column `j` is at `matrix_base + 65536*id + 512*i + 4*j` bytes. Four CTAs per head own disjoint columns `j=32*ctaid.z+tid.x`. IDs in the destination table must be unique except zero. The kernel suppresses reads and writes to null and out-of-range heads. A fresh real slot still has nonzero destinations; position zero resets the recurrence. Supply zero-backed fresh and null slots and maintain finite matrix state.
 - For history depth `D`, the parallel convolution row view (`row_cap=8192` whole rows) has packed activations at `[0,tokens)` and previous rows at `tokens+D*r+j`, `0<=j<D`. Let `R(i)=a+i` for `i>=0`, `tokens+D*r+D+i` otherwise. Tap `j` reads `R(i-D+j*D/3)`; commit `2*R(L-D+j)+half`. GDN uses `D=3` and raw QKV. Decode GDN updates physical history in place, masking unavailable lags by position. PLE uses `D=9` and normalized gates with lags 9,6,3,0. The certified indexed `gdn_conv_prefill` evaluates those four taps directly in all programs; no materialized `[tokens,9,8192]` window is needed. `ple_silu_add_bf16` consumes the FP32 sum.
 - PLE takes I64 multipliers, sizes and offsets from the checkpoint on the CPU. At position zero use two sentinel IDs 248044. For current `x`, previous `y` and two-back `z`, set `z=248044` if `y=248044`. Compute `a=(x*m0) XOR (y*m1)` and `b=a XOR (z*m2)` modulo 2^64. Head `j` uses `offset[j]+(j<8?a:b)%size[j]`. The per-slot pair advances across contiguous batches. To resume on a different slot supply `seq_custom_inputs[s]["prefix_tail_tokens_u32"]` as two LE u32 IDs `[prev2,prev1]` (`u32::MAX` maps to 248044), or the legacy `ple_prev_ids` with explicit sentinel IDs. An unknown continuation is rejected, not reset.
 - RoPE: two evaluations per step, shared across ten QSA layers. The CPU reduces `p*10000000^(-2*j/64)` modulo `2π` in FP64, then rounds the angle to FP32. Use `4*floor(p/4)` for compressed keys. The trig kernel computes approximate FP32 cosines in channels 0–31 and sines in 32–63; only IK rounds trig to BF16. No per-step full-context table upload or external weight conversion.
@@ -22,6 +22,7 @@ The native certificate has `format_version=1`, `solver="dual"`, `target_sm="sm_1
 - `n=floor((p+1)/4)`. Round `max(512,max n)` up to a power of two, capped at `max(512,ceil(max_model_len/4))`, to obtain the score stride `max_groups`. A 16,384-token context therefore uses only 512, 1024, 2048 and 4096 as score strides. Positions and valid group counts stay exact: ranks at or above `n` receive score `-1`. For logical group `g` on page `P=page_table[s,g/8]`, use `i_rows=2640*P+g%8` and `group_rows=165*P+g%8` with respective strides `max_groups` and `group_stride`. Gather rounds `max_groups` up to the first supported stride in 512, 1024, 2048, 4096, 262144. Its trailing `max_groups` guard is op-local. Ranks are identity indices. Select `min(n,512)` complete groups, then append the partial tail if `(p+1)%4>0`. `kv_lens=4*min(n,512)+(p+1)%4`. The attention gate follows the FP32 online softmax. Unused page codes are zeroed.
 - The four fixed-width `qsa_topk_select` launches require `max_groups` equal to their suffix. Other strides use the variable-width kernel. For `n<=512` return the identity prefix and zero-fill; otherwise sort scores descending with lower IDs first on ties. The router uses the same bitonic ordering on 256 probabilities and renormalizes the first eight in rank order before rounding to BF16. Its warp sum and approximate base-two exponential can round differently from the serial router.
 - All BF16 dense projections select GEMV for `m=1` and cuBLASLt `X Wᵀ` when `m>=2`. The LM head uses `m=seqs`, not packed tokens. The graph selects the GEMV using the static weight shape `[n,k]`, leaving the launch guard for `m`. For `n<=1024` or `k` in `{4096,8192}`, each `_1r` CTA computes one output using `k/8` threads and at most 32 shared FP32 warp sums. For wider outputs with `k=2048`, four warps per CTA stream the activation row and four weight rows with no shared memory. The vocabulary head uses 62,080 CTAs at `m=1`. For `k=256` or `k=512` with wide outputs, eight warps share a staged activation row and compute up to eight columns. Different FP32 reduction orders can change BF16 rounding.
+- `WeightBind::concat(0, ...)` packs independent BF16 weight rows. Each `projected` argument points to the **start** of the matching row-major output matrix, not to a column offset. Within each row the GDN boundaries are `[0,8192,12288,12320,12352]` for QKV/Z/A/B, QSA `[0,8192,8704,9216,9856]` for Q-with-gate/K/V/index QK, shared MoE `[0,512,1024,1280]` for gate/up/router, and HC `[0,256,260]` for down/inject. The shared scalar router and final read-only mixer stay independent. In prefill run `gdn_log_gates` before history loading: it writes the contiguous raw QKV prefix for the indexed four-tap convolution. Decode reads QKV directly from the packed row.
 - FP8 expert scales are per 128×128 weight block and dynamic per 1×128 activation block. Direct projections use 16 output rows per CTA and quantize packed inputs and post-SwiGLU activations with E4M3 rounding widened to BF16. For each contraction multiply each FP32 block partial by both scales. Eight 512-wide ranks flatten into two 2048-wide rows per token: quantize in two contiguous halves, each with `tokens` rows. The shared expert uses BF16 projections. Decode and ungrouped prefill assign eight lanes to each expert output row and sum them by XOR distances 4, 2 and 1. Reassociation can change FP32 rounding.
 - The logits kernel widens eight BF16 scores per vector, then scans the same input in 512 strided partitions for the lowest-ID maximum.
 
@@ -70,8 +71,10 @@ For decode, fuse convolution SiLU with Q/K normalization, attention residual add
   `io h:bf16[tokens,4,2048], y:bf16[tokens,2048], inject:bf16[tokens,4], weight:bf16[4,2048], out norm:bf16[tokens,4,2048], tokens:u32`
 * **`vk_hc_silu` · `vk_hc_silu.cubin` · grid `[tokens,1,1]` · 256 threads**
   `io x:bf16[tokens,256], tokens:u32`
-* **`vk_hc_mix` · `vk_hc_mix.cubin` · grid `[8*tokens,1,1]` · 32 threads**
-  `norm:bf16[tokens,4,8,256], up:bf16[tokens,4,8,256], out x:bf16[8*tokens,256], tokens:u32`
+* **`vk_hc_silu_inject` · `vk_hc_silu_inject.cubin` · grid `[tokens,1,1]` · 256 threads**
+  `projected:bf16[tokens,260], out low:bf16[tokens,256], out inject:bf16[tokens,4], tokens:u32`
+* **`vk_hc_mix` · `vk_hc_mix.cubin` · grid `[tokens,16,1]` · 128 threads**
+  `norm:bf16[tokens,4,2048], up:bf16[tokens,4,2048], out x:bf16[tokens,2048], tokens:u32`
 * **`vk_hc_add` · `vk_hc_add.cubin` · grid `[4*tokens,1,1]` · 256 threads**
   `io h:bf16[4*tokens,2048], y:bf16[tokens,2048], inject:bf16[tokens,4], tokens:u32`
 
@@ -93,7 +96,7 @@ For decode, fuse convolution SiLU with Q/K normalization, attention residual add
 * **`vk_gdn_conv_load` · `vk_gdn_conv_load.cubin` · grid `[chunks,1,1]` · 512 threads**
   `history:bf16[7880 * seq_slots_m1 + 6,4096], sources:u32[chunks], out rows:bf16[chunks,4096], chunks:u32, seq_slots_m1:u32`
 * **`vk_gdn_conv_decode_direct` · `vk_gdn_conv_decode_direct.cubin` · grid `[tokens,16,2]` · 256 threads**
-  `raw:bf16[tokens,8192], weight:bf16[8192,4], destinations:u32[tokens,3,2], positions:u32[tokens], io history:bf16[7880 * seq_slots_m1 + 6,4096], out conv:f32[tokens,8192], tokens:u32, seq_slots_m1:u32`
+  `projected:bf16[tokens,12352], weight:bf16[8192,4], destinations:u32[tokens,3,2], positions:u32[tokens], io history:bf16[7880 * seq_slots_m1 + 6,4096], out conv:f32[tokens,8192], tokens:u32, seq_slots_m1:u32`
 * **`vk_fused_gdn_silu_qk_norm` · `vk_fused_gdn_silu_qk_norm.cubin` · grid `[32,tokens,1]` · 128 threads**
   `conv:f32[tokens,64,128], active:f32[tokens,1,1], out qkv:bf16[tokens,8192], out qk:f32[tokens,32,128], tokens:u32`
 * **`vk_gdn_conv_prefill` · `vk_gdn_conv_prefill.cubin` · grid `[tokens,32,1]` · 256 threads**
@@ -105,13 +108,13 @@ For decode, fuse convolution SiLU with Q/K normalization, attention residual add
 * **`vk_gdn_qk_norm` · `vk_gdn_qk_norm.cubin` · grid `[32,tokens,1]` · 128 threads**
   `qkv:bf16[tokens,64,128], out qk:f32[tokens,32,128], tokens:u32`
 * **`vk_gdn_gates` · `vk_gdn_gates.cubin` · grid `[tokens,1,1]` · 32 threads**
-  `a:bf16[tokens,32], b:bf16[tokens,32], a_log:bf16[32], dt_bias:bf16[32], out decay:f32[tokens,32], out beta:f32[tokens,32], tokens:u32`
+  `projected:bf16[tokens,12352], a_log:bf16[32], dt_bias:bf16[32], out decay:f32[tokens,32], out beta:f32[tokens,32], tokens:u32`
 * **`vk_gdn_matrix_load` · `vk_gdn_matrix_load.cubin` · grid `[chunks,1,1]` · 512 threads**
   `state:f32[7880 * seq_slots_m1 + 256,2048], sources:u32[chunks], out matrix:f32[chunks,2048], chunks:u32, seq_slots_m1:u32`
-* **`vk_gdn_recurrent_decode_direct` · `vk_gdn_recurrent_decode_direct.cubin` · grid `[32,tokens,1]` · 32 threads**
+* **`vk_gdn_recurrent_decode_direct` · `vk_gdn_recurrent_decode_direct.cubin` · grid `[32,tokens,4]` · 32 threads**
   `qk:f32[tokens,32,128], qkv:bf16[tokens,64,128], decay:f32[tokens,32], beta:f32[tokens,32], destinations:u32[tokens,32], positions:u32[tokens], io matrix:f32[985 * seq_slots_m1 + 32,128,128], out o:f32[tokens,32,128], tokens:u32, seq_slots_m1:u32`
-* **`vk_gdn_log_gates` · `vk_gdn_log_gates.cubin` · grid `[tokens,1,1]` · 32 threads**
-  `a:bf16[tokens,32], b:bf16[tokens,32], a_log:bf16[32], dt_bias:bf16[32], out g:f32[tokens,32], out beta:f32[tokens,32], tokens:u32`
+* **`vk_gdn_log_gates` · `vk_gdn_log_gates.cubin` · grid `[tokens,8,1]` · 128 threads**
+  `projected:bf16[tokens,12352], a_log:bf16[32], dt_bias:bf16[32], out g:f32[tokens,32], out beta:f32[tokens,32], out raw:bf16[tokens,8192], tokens:u32`
 * **`vk_gdn_wy_matrix_load` · `vk_gdn_wy_matrix_load.cubin` · grid `[heads,8,1]` · 512 threads**
   `state:f32[7880 * seq_slots_m1 + 256,2048], sources:u32[8*heads], out matrix:f32[heads,8,2048], heads:u32, seq_slots_m1:u32`
 * **`vk_gdn_wy_prefix` · `vk_gdn_wy_prefix.cubin` · grid `[chunks,64,1]` · 32 threads**
@@ -147,24 +150,24 @@ For decode, fuse convolution SiLU with Q/K normalization, attention residual add
 * **`vk_gdn_wy_matrix_commit` · `vk_gdn_wy_matrix_commit.cubin` · grid `[heads,8,1]` · 512 threads**
   `matrix:f32[heads,8,2048], destinations:u32[8*heads], io state:f32[7880 * seq_slots_m1 + 256,2048], heads:u32, seq_slots_m1:u32`
 * **`vk_gdn_output_bf16` · `vk_gdn_output_bf16.cubin` · grid `[32,tokens,1]` · 128 threads**
-  `o:f32[tokens,32,128], z:bf16[tokens,32,128], weight:bf16[128], out y:bf16[tokens,32,128], tokens:u32`
+  `o:f32[tokens,32,128], projected:bf16[tokens,12352], weight:bf16[128], out y:bf16[tokens,32,128], tokens:u32`
 
 ### Sparse attention
 
 * **`vk_rope_trig_eval` · `vk_rope_trig_eval.cubin` · grid `[tokens,1,1]` · 32 threads**
   `angles_rad:f32[tokens,32], out trig:f32[tokens,64], tokens:u32`
 * **`vk_qsa_q_rope` · `vk_qsa_q_rope.cubin` · grid `[16,tokens,1]` · 32 threads**
-  `qg:bf16[tokens,16,512], q_norm:bf16[256], trig:f32[tokens,64], out q:bf16[tokens,16,256], tokens:u32`
+  `projected:bf16[tokens,9856], q_norm:bf16[256], trig:f32[tokens,64], out q:bf16[tokens,16,256], tokens:u32`
 * **`vk_qsa_k_rope` · `vk_qsa_k_rope.cubin` · grid `[2,tokens,1]` · 32 threads**
-  `key:bf16[tokens,2,256], k_norm:bf16[256], trig:f32[tokens,64], out k:bf16[tokens,2,256], tokens:u32`
+  `projected:bf16[tokens,9856], k_norm:bf16[256], trig:f32[tokens,64], out k:bf16[tokens,2,256], tokens:u32`
 * **`vk_qsa_iq_rope` · `vk_qsa_iq_rope.cubin` · grid `[4,tokens,1]` · 32 threads**
-  `index:bf16[tokens,5,128], iq_norm:bf16[128], trig:f32[tokens,64], out iq:bf16[tokens,4,128], tokens:u32`
+  `projected:bf16[tokens,9856], iq_norm:bf16[128], trig:f32[tokens,64], out iq:bf16[tokens,4,128], tokens:u32`
 * **`vk_qsa_kv_scatter` · `vk_qsa_kv_scatter.cubin` · grid `[tokens,1,1]` · 64 threads**
-  `k:bf16[tokens,1,512], v:bf16[tokens,1,512], rows:u32[tokens,2], io kv:bf16[660 * kv_pages_m1 + 64,512], tokens:u32, kv_pages_m1:u32`
+  `k:bf16[tokens,1,512], projected:bf16[tokens,9856], rows:u32[tokens,2], io kv:bf16[660 * kv_pages_m1 + 64,512], tokens:u32, kv_pages_m1:u32`
 * **`vk_qsa_index_decode` · `vk_qsa_index_decode.cubin` · grid `[tokens,1,1]` · 128 threads**
-  `index:bf16[tokens,5,128], positions:u32[tokens], tail_rows:u32[tokens], io tail:f32[126080 * seq_slots_m1 + 1,128], out mean:bf16[tokens,128], tokens:u32, seq_slots_m1:u32`
+  `projected:bf16[tokens,9856], positions:u32[tokens], tail_rows:u32[tokens], io tail:f32[126080 * seq_slots_m1 + 1,128], out mean:bf16[tokens,128], tokens:u32, seq_slots_m1:u32`
 * **`vk_qsa_index_prefill` · `vk_qsa_index_prefill.cubin` · grid `[groups,1,1]` · 128 threads**
-  `index:bf16[max_rows,5,128], rows:u32[groups,4], sources:u32[groups], tail:f32[126080 * seq_slots_m1 + 1,128], out sums:f32[groups,128], out mean:bf16[groups,128], groups:u32, seq_slots_m1:u32, max_rows:u32`
+  `projected:bf16[max_rows,9856], rows:u32[groups,4], sources:u32[groups], tail:f32[126080 * seq_slots_m1 + 1,128], out sums:f32[groups,128], out mean:bf16[groups,128], groups:u32, seq_slots_m1:u32, max_rows:u32`
 * **`vk_qsa_index_commit` · `vk_qsa_index_commit.cubin` · grid `[seqs,1,1]` · 128 threads**
   `sums:f32[max_rows,128], last:u32[seqs], tail_rows:u32[seqs], io tail:f32[126080 * seq_slots_m1 + 1,128], seqs:u32, seq_slots_m1:u32, max_rows:u32`
 * **`vk_qsa_ik_rope` · `vk_qsa_ik_rope.cubin` · grid `[tokens,1,1]` · 32 threads**
@@ -200,22 +203,22 @@ For decode, fuse convolution SiLU with Q/K normalization, attention residual add
 * **`vk_qsa_attention_split` · `vk_qsa_attention_split.cubin` · grid `[2,tokens,16]` · 256 threads**
   `q:bf16[16*tokens,16,1,256], k:bf16[165 * kv_pages_m1 + 8,4,2,256], v:bf16[165 * kv_pages_m1 + 8,4,2,256], selected:u32[16*tokens,33], kv_lens:u32[16*tokens], out out:f32[16*tokens,16,1,256], out lse:f32[16*tokens,16,1], tokens:u32, kv_pages_m1:u32`
 * **`vk_qsa_attention_reduce_gate` · `vk_qsa_attention_reduce_gate.cubin` · grid `[16,tokens,1]` · 256 threads**
-  `parts:f32[tokens,16,16,256], lse:f32[tokens,16,16,1], active:u32[tokens,16,1,1], qg:bf16[tokens,16,512], out y:bf16[tokens,16,256], tokens:u32, splits:u32`
+  `parts:f32[tokens,16,16,256], lse:f32[tokens,16,16,1], active:u32[tokens,16,1,1], projected:bf16[tokens,9856], out y:bf16[tokens,16,256], tokens:u32, splits:u32`
 * **`vk_qsa_attention_gate_bf16` · `vk_qsa_attention_gate_bf16.cubin` · grid `[16*tokens,1,1]` · 256 threads**
-  `out:f32[16*tokens,256], qg:bf16[16*tokens,512], out y:bf16[16*tokens,256], tokens:u32`
+  `out:f32[16*tokens,256], projected:bf16[tokens,9856], out y:bf16[16*tokens,256], tokens:u32`
 
 ### Experts and output
 
 * **`vk_moe_route` · `vk_moe_route.cubin` · grid `[tokens,1,1]` · 128 threads**
-  `scores:bf16[tokens,256], out experts:u32[tokens,8], out weights:bf16[tokens,8], tokens:u32`
+  `projected:bf16[tokens,1280], out experts:u32[tokens,8], out weights:bf16[tokens,8], tokens:u32`
 * **`vk_moe_fp8_quant_act_bf16` · `vk_moe_fp8_quant_act_bf16.cubin` · grid `[tokens,16,1]` · 32 threads**
   `x:bf16[tokens,16,128], out x_q:bf16[tokens,16,128], out x_scale:f32[tokens,16,1], tokens:u32`
 * **`vk_moe_fp8_gate_up_decode` · `vk_moe_fp8_gate_up_decode.cubin` · grid `[tokens,8,32]` · 128 threads**
   `x:bf16[tokens,2048], experts:u32[tokens,8], x_scale:f32[tokens,16], gate:e4m3[256,512,2048], gate_scale:f32[256,4,16], up:e4m3[256,512,2048], up_scale:f32[256,4,16], out act:bf16[tokens,8,512], tokens:u32`
 * **`vk_moe_fp8_down_decode` · `vk_moe_fp8_down_decode.cubin` · grid `[tokens,8,128]` · 128 threads**
   `act:bf16[tokens,8,512], experts:u32[tokens,8], act_scale:f32[tokens,8,4], down:e4m3[256,2048,512], down_scale:f32[256,16,4], out routed:bf16[tokens,8,2048], tokens:u32`
-* **`vk_swiglu` · `vk_swiglu.cubin` · grid `[2*tokens,1,1]` · 256 threads**
-  `gate:bf16[2*tokens,256], up:bf16[2*tokens,256], out act:bf16[2*tokens,256], tokens:u32`
+* **`vk_swiglu` · `vk_swiglu.cubin` · grid `[tokens,2,1]` · 256 threads**
+  `projected:bf16[tokens,1280], out act:bf16[tokens,512], tokens:u32`
 * **`vk_fused_moe_merge_hc_add` · `vk_fused_moe_merge_hc_add.cubin` · grid `[tokens,8,1]` · 256 threads**
   `routed:bf16[tokens,8,8,256], weights:bf16[tokens,8,1,1], shared:bf16[tokens,8,256], shared_gate:bf16[tokens,1,1], io h:bf16[32*tokens,256], inject:bf16[tokens,4], tokens:u32`
 * **`vk_moe_merge` · `vk_moe_merge.cubin` · grid `[8*tokens,1,1]` · 256 threads**

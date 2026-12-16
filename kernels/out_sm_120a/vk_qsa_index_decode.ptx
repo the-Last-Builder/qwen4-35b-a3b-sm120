@@ -1,14 +1,14 @@
 .version 8.7
 .target sm_120a
 .address_size 64
-.visible .entry vk_qsa_index_decode(.param .u64 index, .param .u64 positions, .param .u64 tail_rows, .param .u64 tail, .param .u64 mean, .param .u32 tokens, .param .u32 seq_slots_m1)
+.visible .entry vk_qsa_index_decode(.param .u64 projected, .param .u64 positions, .param .u64 tail_rows, .param .u64 tail, .param .u64 mean, .param .u32 tokens, .param .u32 seq_slots_m1)
 {
     .reg .pred %p<4>;
     .reg .b16 %h<2>;
     .reg .b32 %r<9>;
     .reg .b64 %rd<19>;
     .reg .f32 %f<4>;
-    ld.param.u64 %rd0, [index];
+    ld.param.u64 %rd0, [projected];
     ld.param.u64 %rd1, [positions];
     ld.param.u64 %rd2, [tail_rows];
     ld.param.u64 %rd3, [tail];
@@ -39,10 +39,10 @@
     ld.global.f32 %f1, [%rd11];
     mov.f32 %f0, %f1;
 L_ENDIF_1:
-    mul.wide.u32 %rd12, %r4, 1280;
+    mul.wide.u32 %rd12, %r4, 19712;
     mad.wide.u32 %rd13, %r5, 2, %rd12;
     add.u64 %rd14, %rd0, %rd13;
-    add.u64 %rd15, %rd14, 1024;
+    add.u64 %rd15, %rd14, 19456;
     ld.global.b16 %h0, [%rd15];
     cvt.f32.bf16 %f2, %h0;
     add.f32 %f0, %f0, %f2;

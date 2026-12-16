@@ -11,11 +11,10 @@
       "access": "in",
       "dtype": "bf16",
       "kind": "buffer",
-      "name": "qg",
+      "name": "projected",
       "shape": [
         "tokens",
-        "16",
-        "512"
+        "9856"
       ],
       "value_range": {
         "max": 65536.0,
@@ -75,9 +74,27 @@
   },
   "math": [
     {
+      "axis": 1,
+      "end": "8192",
+      "input": "projected",
+      "op": "slice",
+      "out": "flat",
+      "start": "0"
+    },
+    {
+      "input": "flat",
+      "op": "reshape",
+      "out": "heads",
+      "shape": [
+        "tokens",
+        "16",
+        "512"
+      ]
+    },
+    {
       "axis": 2,
       "end": "256",
-      "input": "qg",
+      "input": "heads",
       "op": "slice",
       "out": "x",
       "start": "0"

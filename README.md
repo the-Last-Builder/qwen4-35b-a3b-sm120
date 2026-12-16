@@ -1,6 +1,6 @@
 # Qwen4-35B-A3B-FP8 for Makos · sm_120a
 
-Standalone **text-only** model package for one NVIDIA RTX PRO 6000 Blackwell 96 GB. Both profiles select a VeriKernel BF16 GEMV for one projection row, cuBLASLt for multiple rows, and one VeriKernel cubin per custom entry. See [KERNEL_ABI.md](KERNEL_ABI.md) for the 97 required symbols, argument order, launch geometry, state offsets and numerical contract. No vision tower, speculative head, weight conversion, or alternative kernel backend is required.
+Standalone **text-only** model package for one NVIDIA RTX PRO 6000 Blackwell 96 GB. Both profiles select a VeriKernel BF16 GEMV for one projection row, cuBLASLt for multiple rows, and one VeriKernel cubin per custom entry. See [KERNEL_ABI.md](KERNEL_ABI.md) for the 98 required symbols, argument order, launch geometry, state offsets and numerical contract. No vision tower, speculative head, weight conversion, or alternative kernel backend is required.
 
 **An offline CPU pass is not a deployment certificate.** A complete `kernels/out_sm_120a/manifest.json` plus matching artifacts is required for CLI execution, including weightless `verify`. `--help` and argument errors are handled first. The CPU test harness alone can construct a graph with zero SHA-256s when the manifest is absent. A present but incomplete or invalid manifest always fails. Set `MAKOS_REQUIRE_VK_CERTS=1` to prohibit the offline path.
 
@@ -24,9 +24,9 @@ The graph declares 50 inputs, two outputs and two state arenas. Each program sta
 
 | Program | Dispatch | Active inputs | Calls at 2,048 / 4,096 token limits |
 |---|---|---:|---:|
-| `decode` | Every query has length one; graph capture, direct GDN and split QSA | 29 | 1,501 / 1,501 |
-| `prefill_grouped` | Otherwise, 16–4,096 tokens; eager WY and sentinel-padded grouped FP8 MMA | 46 | 4,495 / 6,415 |
-| `prefill` | Other packed or mixed queries below 16 tokens; eager WY and the same direct FP8 projections as decode | 44 | 4,015 / 5,935 |
+| `decode` | Every query has length one; graph capture, direct GDN and split QSA | 29 | 1,221 / 1,221 |
+| `prefill_grouped` | Otherwise, 16–4,096 tokens; eager WY and sentinel-padded grouped FP8 MMA | 46 | 4,215 / 6,135 |
+| `prefill` | Other packed or mixed queries below 16 tokens; eager WY and the same direct FP8 projections as decode | 44 | 3,735 / 5,655 |
 
 `plan_step` checks token IDs, positions, sequence packing, slots and writable page ownership before computing PLE rows, convolution taps, matrix transfer codes or direct 64 KiB head IDs, compressed-key group and tail indices, causal attention lengths and ranks. Invalid batches return an unbound `invalid_batch` dispatch with empty inputs. Text uses zero RoPE deltas: the CPU reduces angles in FP64, then two `vk_rope_trig_eval` launches generate per-step FP32 trig tables shared across QSA layers. PLE reuses the certified four-tap convolution with dilation-three indices instead of copying nine history rows per token.
 
@@ -65,11 +65,11 @@ MAKOS_REQUIRE_VK_CERTS=1 cargo test --test cpu_gate
 cargo run --bin makos -- verify --profile profiles/reference_sm120a.toml --check-artifacts'
 ```
 
-The native compiler issues a sidecar only after all five domains pass. Its schema has `solver = "dual"`, **not** a separate `status` field. The gate checks issuance metadata and file hashes; it does not rerun the solvers or establish numerical agreement with Hugging Face. Run GPU parity before freezing any logits baseline. `profiles/optimized_sm120a.toml` inherits the same `when` guards as the reference graph. The CPU gate checks each projection’s static output width and both sides of the packed-row split for all five GEMV widths. See the [decode kernel report](kernels/DECODE_REPORT.md) for the current launch policy, proof results and hardware checks still needed.
+The native compiler issues a sidecar only after all five domains pass. Its schema has `solver = "dual"`, **not** a separate `status` field. The gate checks issuance metadata and file hashes; it does not rerun the solvers or establish numerical agreement with Hugging Face. Run GPU parity before freezing any logits baseline. `profiles/optimized_sm120a.toml` inherits the same `when` guards as the reference graph. The CPU gate checks each projection’s static output width and both sides of the packed-row split for all five GEMV widths. See the [packed projection and decode report](kernels/FUSED_PROJ_DECODE_REPORT.md) for the current launch policy, proof results and hardware checks still needed.
 
 ## Capacity and serving
 
-The default `MAKOS_KV_POOL_PAGES=0` asks Makos to size paged KV from live free VRAM at GPU startup. Makos samples after allocating weights, workspace and recurrent state, leaving utilization headroom and a CUDA Graph reserve. The checkpoint headers account for **54.34 GiB** of text weights (19.07 GiB n-gram table, 35.27 GiB other tensors). Each 32-token page occupies **675,840 bytes**. Each sequence slot occupies **64,552,960 bytes**, including the reserved zero slot in the count. At 4,096 tokens, 31 sequences and 16,384 positions the CPU planner reports **1,747,891,200 bytes** (1.628 GiB) of workspace. This is not a measured GPU peak. Recheck the `verify` workspace report for other limits; the score workspace scales as `4*tokens*max_groups` bytes.
+The default `MAKOS_KV_POOL_PAGES=0` asks Makos to size paged KV from live free VRAM at GPU startup. Makos samples after allocating weights, workspace and recurrent state, leaving utilization headroom and a CUDA Graph reserve. The checkpoint headers account for **54.34 GiB** of text weights (19.07 GiB n-gram table, 35.27 GiB other tensors). Each 32-token page occupies **675,840 bytes**. Each sequence slot occupies **64,552,960 bytes**, including the reserved zero slot in the count. At 4,096 tokens, 31 sequences and 16,384 positions the CPU planner reports **1,769,944,064 bytes** (1.648 GiB) of workspace. This is not a measured GPU peak. Recheck the `verify` workspace report for other limits; the score workspace scales as `4*tokens*max_groups` bytes.
 
 The [current launch contract](KERNEL_ABI.md) supersedes the pool sizes, launch shapes and row codes in earlier kernel reports. **Restart with a cold state pool**: the sequence frame is now aligned to 64 KiB for direct matrix addressing. The graph accepts up to 262,144 pages and 256 physical slots without recompiling kernels. The compact WY workspace limits active batches to 31 sequences regardless of the physical slot count. No device probe runs in package construction.
 

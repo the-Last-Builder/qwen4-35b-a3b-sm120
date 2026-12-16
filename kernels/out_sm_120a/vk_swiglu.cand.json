@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_swiglu",
-      "sha256": "a91ac5e41926fda8deac35c89dc53a68f48bf3bef20469077bf9749ec0dbf434",
+      "sha256": "7175e83026f7578995ba38d8051aa5d56e36f9ef4a3e89d1d6716b7ad61f83f5",
       "source": "vk_swiglu.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -23,17 +23,10 @@
           "entry": "vk_swiglu",
           "grid": [
             {
-              "Mul": [
-                {
-                  "Const": 2
-                },
-                {
-                  "Param": 3
-                }
-              ]
+              "Param": 2
             },
             {
-              "Const": 1
+              "Const": 2
             },
             {
               "Const": 1
@@ -71,19 +64,9 @@
               }
             },
             {
-              "Slice": {
-                "resource": {
-                  "Param": 2
-                },
-                "byte_offset": {
-                  "Const": 0
-                }
-              }
-            },
-            {
               "Dim": {
                 "expr": {
-                  "Param": 3
+                  "Param": 2
                 },
                 "dtype": "U32"
               }

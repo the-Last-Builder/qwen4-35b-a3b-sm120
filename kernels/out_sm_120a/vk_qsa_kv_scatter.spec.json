@@ -30,11 +30,10 @@
       "access": "in",
       "dtype": "bf16",
       "kind": "buffer",
-      "name": "v",
+      "name": "projected",
       "shape": [
         "tokens",
-        "1",
-        "512"
+        "9856"
       ],
       "value_range": {
         "max": 65536.0,
@@ -93,6 +92,24 @@
     "require_finite": true
   },
   "math": [
+    {
+      "axis": 1,
+      "end": "9216",
+      "input": "projected",
+      "op": "slice",
+      "out": "value",
+      "start": "8704"
+    },
+    {
+      "input": "value",
+      "op": "reshape",
+      "out": "v",
+      "shape": [
+        "tokens",
+        "1",
+        "512"
+      ]
+    },
     {
       "axis": 1,
       "inputs": [

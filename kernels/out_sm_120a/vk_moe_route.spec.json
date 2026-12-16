@@ -11,10 +11,10 @@
       "access": "in",
       "dtype": "bf16",
       "kind": "buffer",
-      "name": "scores",
+      "name": "projected",
       "shape": [
         "tokens",
-        "256"
+        "1280"
       ],
       "value_range": {
         "max": 65536.0,
@@ -55,6 +55,14 @@
     "require_finite": true
   },
   "math": [
+    {
+      "axis": 1,
+      "end": "1280",
+      "input": "projected",
+      "op": "slice",
+      "out": "scores",
+      "start": "1024"
+    },
     {
       "axis": 1,
       "input": "scores",

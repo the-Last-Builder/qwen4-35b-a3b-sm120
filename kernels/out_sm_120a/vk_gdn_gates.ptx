@@ -1,36 +1,36 @@
 .version 8.7
 .target sm_120a
 .address_size 64
-.visible .entry vk_gdn_gates(.param .u64 a, .param .u64 b, .param .u64 a_log, .param .u64 dt_bias, .param .u64 decay, .param .u64 beta, .param .u32 tokens)
+.visible .entry vk_gdn_gates(.param .u64 projected, .param .u64 a_log, .param .u64 dt_bias, .param .u64 decay, .param .u64 beta, .param .u32 tokens)
 {
     .reg .b16 %h<4>;
     .reg .b32 %r<6>;
     .reg .b64 %rd<18>;
     .reg .f32 %f<45>;
-    ld.param.u64 %rd0, [a];
-    ld.param.u64 %rd1, [b];
-    ld.param.u64 %rd2, [a_log];
-    ld.param.u64 %rd3, [dt_bias];
-    ld.param.u64 %rd4, [decay];
-    ld.param.u64 %rd5, [beta];
+    ld.param.u64 %rd0, [projected];
+    ld.param.u64 %rd1, [a_log];
+    ld.param.u64 %rd2, [dt_bias];
+    ld.param.u64 %rd3, [decay];
+    ld.param.u64 %rd4, [beta];
     ld.param.u32 %r0, [tokens];
     mov.u32 %r1, %ctaid.x;
     mov.u32 %r2, %tid.x;
     mad.lo.u32 %r3, %r1, 32, %r2;
-    mul.wide.u32 %rd6, %r3, 2;
+    mul.wide.u32 %rd5, %r1, 24704;
+    mad.wide.u32 %rd6, %r2, 2, %rd5;
     add.u64 %rd7, %rd0, %rd6;
-    ld.global.b16 %h0, [%rd7];
+    add.u64 %rd8, %rd7, 24576;
+    add.u64 %rd9, %rd7, 24640;
+    ld.global.b16 %h0, [%rd8];
     cvt.f32.bf16 %f0, %h0;
-    mul.wide.u32 %rd8, %r3, 2;
-    add.u64 %rd9, %rd1, %rd8;
     ld.global.b16 %h1, [%rd9];
     cvt.f32.bf16 %f1, %h1;
     mul.wide.u32 %rd10, %r2, 2;
-    add.u64 %rd11, %rd3, %rd10;
+    add.u64 %rd11, %rd2, %rd10;
     ld.global.b16 %h2, [%rd11];
     cvt.f32.bf16 %f2, %h2;
     mul.wide.u32 %rd12, %r2, 2;
-    add.u64 %rd13, %rd2, %rd12;
+    add.u64 %rd13, %rd1, %rd12;
     ld.global.b16 %h3, [%rd13];
     cvt.f32.bf16 %f3, %h3;
     add.f32 %f4, %f0, %f2;
@@ -77,10 +77,10 @@
     fma.rn.f32 %f43, %f41, %f40, %f42;
     rcp.rn.f32 %f44, %f43;
     mul.wide.u32 %rd14, %r3, 4;
-    add.u64 %rd15, %rd4, %rd14;
+    add.u64 %rd15, %rd3, %rd14;
     st.global.f32 [%rd15], %f26;
     mul.wide.u32 %rd16, %r3, 4;
-    add.u64 %rd17, %rd5, %rd16;
+    add.u64 %rd17, %rd4, %rd16;
     st.global.f32 [%rd17], %f44;
     ret;
 }

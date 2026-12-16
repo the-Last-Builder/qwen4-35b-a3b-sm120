@@ -277,7 +277,8 @@ declare_ops! {
     hc_norm_v4 ["4*tokens", "1", "1"; 256] (x: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
     fused_hc_add_norm ["4*tokens", "1", "1"; 256] (h: Update(BF16), y: Read(BF16), inject: Read(BF16), weight: Read(BF16), norm: Write(BF16), tokens: Dim);
     hc_silu ["tokens", "1", "1"; 256] (x: Update(BF16), tokens: Dim);
-    hc_mix ["8*tokens", "1", "1"; 32] (norm: Read(BF16), up: Read(BF16), x: Write(BF16), tokens: Dim);
+    hc_silu_inject ["tokens", "1", "1"; 256] (projected: Read(BF16), low: Write(BF16), inject: Write(BF16), tokens: Dim);
+    hc_mix ["tokens", "16", "1"; 128] (norm: Read(BF16), up: Read(BF16), x: Write(BF16), tokens: Dim);
     hc_add ["4*tokens", "1", "1"; 256] (h: Update(BF16), y: Read(BF16), inject: Read(BF16), tokens: Dim);
 
     ple_ngram_gather ["tokens", "16", "1"; 32] (table: Read(FP8E4M3), rows: Read(U32), scale: Read(BF16), embedding: Write(BF16), tokens: Dim);
@@ -287,16 +288,16 @@ declare_ops! {
     ple_silu_add_bf16 ["32*tokens", "1", "1"; 256] (gate: Read(BF16), conv: Read(F32), h: Update(BF16), tokens: Dim);
 
     gdn_conv_load ["chunks", "1", "1"; 512] (history: State(BF16), sources: Read(U32), rows: Write(BF16), chunks: Dim, seq_slots_m1: Dim);
-    gdn_conv_decode_direct ["tokens", "16", "2"; 256] (raw: Read(BF16), weight: Read(BF16), destinations: Read(U32), positions: Read(U32), history: MutState(BF16), conv: Write(F32), tokens: Dim, seq_slots_m1: Dim);
+    gdn_conv_decode_direct ["tokens", "16", "2"; 256] (projected: Read(BF16), weight: Read(BF16), destinations: Read(U32), positions: Read(U32), history: MutState(BF16), conv: Write(F32), tokens: Dim, seq_slots_m1: Dim);
     fused_gdn_silu_qk_norm ["32", "tokens", "1"; 128] (conv: Read(F32), active: Read(F32), qkv: Write(BF16), qk: Write(F32), tokens: Dim);
     gdn_conv_prefill ["tokens", "32", "1"; 256] (rows: Read(BF16), weight: Read(BF16), taps: Read(U32), conv: Write(F32), tokens: Dim, row_cap: Dim);
     gdn_conv_commit ["chunks", "1", "1"; 512] (rows: Read(BF16), tail: Read(U32), destinations: Read(U32), history: MutState(BF16), chunks: Dim, seq_slots_m1: Dim, row_cap: Dim);
     gdn_conv_silu ["tokens", "32", "1"; 256] (conv: Read(F32), active: Read(F32), qkv: Write(BF16), tokens: Dim);
     gdn_qk_norm ["32", "tokens", "1"; 128] (qkv: Read(BF16), qk: Write(F32), tokens: Dim);
-    gdn_gates ["tokens", "1", "1"; 32] (a: Read(BF16), b: Read(BF16), a_log: Read(BF16), dt_bias: Read(BF16), decay: Write(F32), beta: Write(F32), tokens: Dim);
+    gdn_gates ["tokens", "1", "1"; 32] (projected: Read(BF16), a_log: Read(BF16), dt_bias: Read(BF16), decay: Write(F32), beta: Write(F32), tokens: Dim);
     gdn_matrix_load ["chunks", "1", "1"; 512] (state: State(F32), sources: Read(U32), matrix: Write(F32), chunks: Dim, seq_slots_m1: Dim);
-    gdn_recurrent_decode_direct ["32", "tokens", "1"; 32] (qk: Read(F32), qkv: Read(BF16), decay: Read(F32), beta: Read(F32), destinations: Read(U32), positions: Read(U32), matrix: MutState(F32), o: Write(F32), tokens: Dim, seq_slots_m1: Dim);
-    gdn_log_gates ["tokens", "1", "1"; 32] (a: Read(BF16), b: Read(BF16), a_log: Read(BF16), dt_bias: Read(BF16), g: Write(F32), beta: Write(F32), tokens: Dim);
+    gdn_recurrent_decode_direct ["32", "tokens", "4"; 32] (qk: Read(F32), qkv: Read(BF16), decay: Read(F32), beta: Read(F32), destinations: Read(U32), positions: Read(U32), matrix: MutState(F32), o: Write(F32), tokens: Dim, seq_slots_m1: Dim);
+    gdn_log_gates ["tokens", "8", "1"; 128] (projected: Read(BF16), a_log: Read(BF16), dt_bias: Read(BF16), g: Write(F32), beta: Write(F32), raw: Write(BF16), tokens: Dim);
     gdn_wy_prefix ["chunks", "64", "1"; 32] (g: Read(F32), beta: Read(F32), chunk_rows: Read(U32), tril: Read(F32), prefix: Write(F32), beta_chunk: Write(F32), sentinel: Read(U32), chunks: Dim, max_rows: Dim);
     gdn_wy_pack_chunk_fast ["chunks", "32", "8"; 256] (qk: Read(F32), qkv: Read(BF16), chunk_rows: Read(U32), prefix: Read(F32), beta_chunk: Read(F32), q_chunk: Write(F32), k_chunk: Write(F32), w_raw: Write(F32), u_raw: Write(F32), q_decay: Write(F32), k_decay: Write(F32), chunk_decay: Write(F32), sentinel: Read(U32), chunks: Dim);
     gdn_wy_gram ["32*chunks", "1", "1"; 256] (q_chunk: Read(F32), k_chunk: Read(F32), kk: Write(F32), qk: Write(F32), chunks: Dim);
@@ -314,15 +315,15 @@ declare_ops! {
     gdn_wy_chunk_step ["seqs", "32", "8"; 256] (w: Read(F32), u: Read(F32), q_chunk: Read(F32), k_chunk: Read(F32), a_qk: Read(F32), q_decay: Read(F32), k_decay: Read(F32), chunk_decay: Read(F32), chunk_ids: Read(U32), slot_ids: Read(U32), reset_mask: Read(U32), matrix: Update(F32), o_chunk: Write(F32), seqs: Dim, seq_slots: Dim);
     gdn_wy_unpack_out ["valid", "32", "1"; 128] (o_chunk: Read(F32), source_rows: Read(U32), rows: Read(U32), o: Update(F32), valid: Dim, seqs: Dim, max_rows: Dim);
     gdn_wy_matrix_commit ["heads", "8", "1"; 512] (matrix: Read(F32), destinations: Read(U32), state: MutState(F32), heads: Dim, seq_slots_m1: Dim);
-    gdn_output_bf16 ["32", "tokens", "1"; 128] (o: Read(F32), z: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
+    gdn_output_bf16 ["32", "tokens", "1"; 128] (o: Read(F32), projected: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
 
     rope_trig_eval ["tokens", "1", "1"; 32] (angles_rad: Read(F32), trig: Write(F32), tokens: Dim);
-    qsa_q_rope ["16", "tokens", "1"; 32] (qg: Read(BF16), q_norm: Read(BF16), trig: Read(F32), q: Write(BF16), tokens: Dim);
-    qsa_k_rope ["2", "tokens", "1"; 32] (key: Read(BF16), k_norm: Read(BF16), trig: Read(F32), k: Write(BF16), tokens: Dim);
-    qsa_iq_rope ["4", "tokens", "1"; 32] (index: Read(BF16), iq_norm: Read(BF16), trig: Read(F32), iq: Write(BF16), tokens: Dim);
-    qsa_kv_scatter ["tokens", "1", "1"; 64] (k: Read(BF16), v: Read(BF16), rows: Read(U32), kv: MutState(BF16), tokens: Dim, kv_pages_m1: Dim);
-    qsa_index_decode ["tokens", "1", "1"; 128] (index: Read(BF16), positions: Read(U32), tail_rows: Read(U32), tail: MutState(F32), mean: Write(BF16), tokens: Dim, seq_slots_m1: Dim);
-    qsa_index_prefill ["groups", "1", "1"; 128] (index: Read(BF16), rows: Read(U32), sources: Read(U32), tail: State(F32), sums: Write(F32), mean: Write(BF16), groups: Dim, seq_slots_m1: Dim, max_rows: Dim);
+    qsa_q_rope ["16", "tokens", "1"; 32] (projected: Read(BF16), q_norm: Read(BF16), trig: Read(F32), q: Write(BF16), tokens: Dim);
+    qsa_k_rope ["2", "tokens", "1"; 32] (projected: Read(BF16), k_norm: Read(BF16), trig: Read(F32), k: Write(BF16), tokens: Dim);
+    qsa_iq_rope ["4", "tokens", "1"; 32] (projected: Read(BF16), iq_norm: Read(BF16), trig: Read(F32), iq: Write(BF16), tokens: Dim);
+    qsa_kv_scatter ["tokens", "1", "1"; 64] (k: Read(BF16), projected: Read(BF16), rows: Read(U32), kv: MutState(BF16), tokens: Dim, kv_pages_m1: Dim);
+    qsa_index_decode ["tokens", "1", "1"; 128] (projected: Read(BF16), positions: Read(U32), tail_rows: Read(U32), tail: MutState(F32), mean: Write(BF16), tokens: Dim, seq_slots_m1: Dim);
+    qsa_index_prefill ["groups", "1", "1"; 128] (projected: Read(BF16), rows: Read(U32), sources: Read(U32), tail: State(F32), sums: Write(F32), mean: Write(BF16), groups: Dim, seq_slots_m1: Dim, max_rows: Dim);
     qsa_index_commit ["seqs", "1", "1"; 128] (sums: Read(F32), last: Read(U32), tail_rows: Read(U32), tail: MutState(F32), seqs: Dim, seq_slots_m1: Dim, max_rows: Dim);
     qsa_ik_rope ["tokens", "1", "1"; 32] (mean: Read(BF16), ik_norm: Read(BF16), trig: Read(F32), ik: Write(BF16), tokens: Dim);
     qsa_ik_scatter ["groups", "1", "1"; 128] (ik: Read(BF16), completed: Read(U32), rows: Read(U32), plane: MutState(BF16), groups: Dim, kv_pages_m1: Dim, max_rows: Dim);
@@ -331,11 +332,11 @@ declare_ops! {
     qsa_attn_score_gather ["tokens", "1", "1"; 512] (group_rows: Read(U32), token_seq_indices: Read(U32), groups: Read(U32), ranks: Read(U32), counts: Read(U32), tails: Read(U32), selected: Write(U32), tokens: Dim, seq_slots: Dim);
     qsa_attention_pack ["16*tokens", "1", "1"; 512] (q: Read(BF16), selected: Read(U32), indices: Read(U32), queries: Write(BF16), pages: Write(U32), tokens: Dim);
     qsa_attention_split ["2", "tokens", "16"; 256] (q: Read(BF16), k: State(BF16), v: State(BF16), selected: Read(U32), kv_lens: Read(U32), out: Write(F32), lse: Write(F32), tokens: Dim, kv_pages_m1: Dim);
-    qsa_attention_reduce_gate ["16", "tokens", "1"; 256] (parts: Read(F32), lse: Read(F32), active: Read(U32), qg: Read(BF16), y: Write(BF16), tokens: Dim, splits: Dim);
+    qsa_attention_reduce_gate ["16", "tokens", "1"; 256] (parts: Read(F32), lse: Read(F32), active: Read(U32), projected: Read(BF16), y: Write(BF16), tokens: Dim, splits: Dim);
     qsa_attention ["2", "tokens", "1"; 128] (q: Read(BF16), k: State(BF16), v: State(BF16), selected: Read(U32), kv_lens: Read(U32), out: Write(F32), tokens: Dim, kv_pages_m1: Dim);
-    qsa_attention_gate_bf16 ["16*tokens", "1", "1"; 256] (out: Read(F32), qg: Read(BF16), y: Write(BF16), tokens: Dim);
+    qsa_attention_gate_bf16 ["16*tokens", "1", "1"; 256] (out: Read(F32), projected: Read(BF16), y: Write(BF16), tokens: Dim);
 
-    moe_route ["tokens", "1", "1"; 128] (scores: Read(BF16), experts: Write(U32), weights: Write(BF16), tokens: Dim);
+    moe_route ["tokens", "1", "1"; 128] (projected: Read(BF16), experts: Write(U32), weights: Write(BF16), tokens: Dim);
     moe_fp8_quant_act_bf16 ["tokens", "16", "1"; 32] (x: Read(BF16), x_q: Write(BF16), x_scale: Write(F32), tokens: Dim);
     moe_fp8_gate_up_decode ["tokens", "8", "32"; 128] (x: Read(BF16), experts: Read(U32), x_scale: Read(F32), gate: Read(FP8E4M3), gate_scale: Read(F32), up: Read(FP8E4M3), up_scale: Read(F32), act: Write(BF16), tokens: Dim);
     moe_fp8_down_decode ["tokens", "8", "128"; 128] (act: Read(BF16), experts: Read(U32), act_scale: Read(F32), down: Read(FP8E4M3), down_scale: Read(F32), routed: Write(BF16), tokens: Dim);
@@ -356,7 +357,7 @@ declare_ops! {
     moe_fp8_grouped_down_mma ["32", "tiles", "1"; 128] (x: Read(FP8E4M3), tile_expert_ids: Read(U32), x_scale: Read(F32), w: Read(FP8E4M3), w_scale: Read(F32), y: Write(BF16), tiles: Dim);
     moe_unpack_bf16 ["tokens", "8", "1"; 256] (sorted: Read(BF16), destinations: Read(U32), routed: Write(BF16), tokens: Dim, padded_rows: Dim);
 
-    swiglu ["2*tokens", "1", "1"; 256] (gate: Read(BF16), up: Read(BF16), act: Write(BF16), tokens: Dim);
+    swiglu ["tokens", "2", "1"; 256] (projected: Read(BF16), act: Write(BF16), tokens: Dim);
     fused_moe_merge_hc_add ["tokens", "8", "1"; 256] (routed: Read(BF16), weights: Read(BF16), shared: Read(BF16), shared_gate: Read(BF16), h: Update(BF16), inject: Read(BF16), tokens: Dim);
     moe_merge ["8*tokens", "1", "1"; 256] (routed: Read(BF16), weights: Read(BF16), shared: Read(BF16), shared_gate: Read(BF16), y: Write(BF16), tokens: Dim);
     gather_tail_masked ["seqs", "1", "1"; 256] (x: Read(BF16), tail_indices: Read(U32), tail: Write(BF16), seqs: Dim, max_rows: Dim);

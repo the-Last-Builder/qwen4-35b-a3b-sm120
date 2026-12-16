@@ -2,8 +2,8 @@
   "entry": "vk_swiglu",
   "target_sm": "sm_120a",
   "grid": [
-    "2*tokens",
-    "1",
+    "tokens",
+    "2",
     "1"
   ],
   "block": [

@@ -63,12 +63,12 @@
       "variant": "parallel",
       "symbol": "vk_moe_route",
       "cubin": "vk_moe_route.cubin",
-      "cubin_sha256": "162660dea990188c1812b915953b8fa04634dc1bcaba3103a17c2d3ddeefd2b8",
+      "cubin_sha256": "260f41746d4ef736e25c00877d99c1897961a72a62c0c2bce6d782fbbf41c8a3",
       "vkcert": "vk_moe_route.cubin.vkcert.json",
-      "vkcert_sha256": "54afa8b8567b41083098e6819d6c96f4810585f41ab25209e250ea1b107f6f68",
+      "vkcert_sha256": "faf78428d0e5be607437cb8f73ad7e0a256b69d41716514af589820a17952ec0",
       "candidate": "vk_moe_route.candidate.json",
       "params": [
-        "scores",
+        "projected",
         "experts",
         "weights",
         "tokens"

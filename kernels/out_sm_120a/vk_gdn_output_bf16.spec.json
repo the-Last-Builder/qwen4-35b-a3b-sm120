@@ -26,11 +26,10 @@
       "access": "in",
       "dtype": "bf16",
       "kind": "buffer",
-      "name": "z",
+      "name": "projected",
       "shape": [
         "tokens",
-        "32",
-        "128"
+        "12352"
       ],
       "value_range": {
         "max": 65536.0,
@@ -75,6 +74,24 @@
     "require_finite": true
   },
   "math": [
+    {
+      "axis": 1,
+      "end": "12288",
+      "input": "projected",
+      "op": "slice",
+      "out": "z_flat",
+      "start": "8192"
+    },
+    {
+      "input": "z_flat",
+      "op": "reshape",
+      "out": "z",
+      "shape": [
+        "tokens",
+        "32",
+        "128"
+      ]
+    },
     {
       "func": "cast_bf16",
       "inputs": [

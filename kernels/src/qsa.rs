@@ -5,6 +5,8 @@ use verikernel_dsl::{MmaAcc, MmaLaneCoords};
 #[cfg(test)]
 mod tests;
 
+// Q + gate, K, V, and index QK share one row, including indexed prefill.
+const PROJECTION_BYTES: u32 = 9856 * 2;
 const KV_ROWS: StridedRows = StridedRows::paged(1024, 64);
 const KV_GROUPS: StridedRows = StridedRows::paged(4096, 8);
 pub(super) const INDEX_ROWS: StridedRows = StridedRows::paged(256, 8);
@@ -368,7 +370,7 @@ fn reduce_gate() -> Kernel {
         Some((-1e11, 1e11)),
     );
     let active = s.ids(&mut k, "active", &["tokens", "16", "1", "1"], 2);
-    let qg = s.bf16(&mut k, "qg", &["tokens", "16", "512"], "in");
+    let projected = s.bf16(&mut k, "projected", &["tokens", "9856"], "in");
     let y = s.bf16(&mut k, "y", &["tokens", "16", "256"], "out");
     s.dim(&mut k, "tokens", 1, 32);
     let count = s.dim(&mut k, "splits", 1, 16);
@@ -421,7 +423,8 @@ fn reduce_gate() -> Kernel {
     // A nonempty set has a maximum with weight one.
     let one = k.const_f32(1.);
     let denom = k.max_f32(mass, one);
-    let gate = k.global_addr_2d(qg, row, 1024, lane, 16);
+    let token = k.global_addr_1d(projected, t, PROJECTION_BYTES);
+    let gate = k.global_addr_2d(token, h, 1024, lane, 16);
     let z = load8(&mut k, gate, 512);
     let product = std::array::from_fn(|i| {
         let x = k.div_rn_f32(sums[i], denom);
@@ -450,6 +453,8 @@ fn reduce_gate() -> Kernel {
         constant("denom", "max", "mass", 1.),
         pw("normalized", "div", &["sum", "denom"]),
         pw("attn", "cast_bf16", &["normalized"]),
+        slice("qg_flat", "projected", 1, 0, 8192),
+        reshape("qg", "qg_flat", &["tokens", "16", "512"]),
         slice("z", "qg", 2, 256, 512),
         pw("g", "sigmoid", &["z"]),
         pw("product", "mul", &["attn", "g"]),
@@ -469,14 +474,29 @@ fn gate(materialize: bool) -> Kernel {
     // FP32 mass, so its result can slightly exceed the largest V component.
     let limit = if materialize { 131072. } else { 65536. };
     let out = s.buffer(&mut k, "out", "f32", &shape, "in", Some((-limit, limit)));
-    let qg = s.bf16(&mut k, "qg", &["16*tokens", "512"], "in");
+    let qg = if materialize {
+        s.math.extend([
+            slice("qg_flat", "projected", 1, 0, 8192),
+            reshape("qg", "qg_flat", &["16*tokens", "512"]),
+        ]);
+        s.bf16(&mut k, "projected", &["tokens", "9856"], "in")
+    } else {
+        s.bf16(&mut k, "qg", &["16*tokens", "512"], "in")
+    };
     let y = s.bf16(&mut k, "y", &shape, "out");
     s.tokens(&mut k);
     let i = linear_index(&mut k);
     let row = k.ctaid_x();
     let tid = k.tid_x();
     let off = k.add_u32_imm(tid, 256);
-    let gate = k.mad_lo_u32_imm(row, 512, off);
+    let gate = if materialize {
+        let token = k.shr_u32_imm(row, 4);
+        let h = k.and_b32_imm(row, 15);
+        let col = k.mad_lo_u32_imm(h, 512, off);
+        k.mad_lo_u32_imm(token, 9856, col)
+    } else {
+        k.mad_lo_u32_imm(row, 512, off)
+    };
     let z = load(&mut k, qg, gate);
     let g = sigmoid(&mut k, z);
     let x = load_f32(&mut k, out, i);
@@ -538,22 +558,25 @@ enum Head {
 // One warp per head. The first two 32-wide stripes hold split-half
 // partners, so each lane rotates its own pair without shared memory.
 fn rope(head: Head) -> Kernel {
-    let (kind, input, heads, width, input_heads, stride) = match head {
-        Head::Query => ("q", "qg", 16, 256, 16, 512),
-        Head::Key => ("k", "key", 2, 256, 2, 256),
-        Head::IndexQuery => ("iq", "index", 4, 128, 5, 128),
-        Head::IndexKey => ("ik", "mean", 1, 128, 1, 128),
+    let (kind, heads, width, offset, stride) = match head {
+        Head::Query => ("q", 16, 256, 0, 512),
+        Head::Key => ("k", 2, 256, 8192, 256),
+        Head::IndexQuery => ("iq", 4, 128, 9216, 128),
+        Head::IndexKey => ("ik", 1, 128, 0, 128),
     };
     let (mut s, mut k) = OpSpec::new(&format!("qsa_{kind}_rope"));
     let d = width.to_string();
     let count = heads.to_string();
     let norm_name = format!("{kind}_norm");
-    let src = s.bf16(
-        &mut k,
-        input,
-        &["tokens", &input_heads.to_string(), &stride.to_string()],
-        "in",
-    );
+    let src = if matches!(head, Head::IndexKey) {
+        s.bf16(&mut k, "mean", &["tokens", "1", "128"], "in")
+    } else {
+        s.math.extend([
+            slice("flat", "projected", 1, offset, offset + heads * stride),
+            reshape("heads", "flat", &["tokens", &count, &stride.to_string()]),
+        ]);
+        s.bf16(&mut k, "projected", &["tokens", "9856"], "in")
+    };
     let weight = s.bf16(&mut k, &norm_name, &[&d], "in");
     let trig = s.buffer(
         &mut k,
@@ -572,8 +595,14 @@ fn rope(head: Head) -> Kernel {
     };
     let t = if heads == 1 { k.ctaid_x() } else { k.ctaid_y() };
     let lane = k.tid_x();
-    let row = k.mad_lo_u32_imm(t, input_heads, h);
-    let base = k.global_addr_2d(src, row, stride * 2, lane, 2);
+    let base = if matches!(head, Head::IndexKey) {
+        let row = k.mad_lo_u32_imm(t, 1, h);
+        k.global_addr_2d(src, row, stride * 2, lane, 2)
+    } else {
+        let col = k.mad_lo_u32_imm(h, stride, lane);
+        let start = k.global_addr_2d(src, t, PROJECTION_BYTES, col, 2);
+        k.add_u64_imm(start, u64::from(offset * 2))
+    };
     let trig_base = k.global_addr_2d(trig, t, 256, lane, 4);
     let sin_ptr = k.add_u64_imm(trig_base, 128);
     let mut cos = k.ld_global_f32(trig_base);
@@ -621,14 +650,11 @@ fn rope(head: Head) -> Kernel {
     }
     let x = match head {
         Head::Query => {
-            s.math.push(slice("x", input, 2, 0, width));
+            s.math.push(slice("x", "heads", 2, 0, width));
             "x"
         }
-        Head::IndexQuery => {
-            s.math.push(slice("x", input, 1, 0, heads));
-            "x"
-        }
-        _ => input,
+        Head::Key | Head::IndexQuery => "heads",
+        Head::IndexKey => "mean",
     };
     s.math.extend([
         json!({"op":"reduce","out":"var","kind":"mean_sq","input":x,"axis":2,"keepdims":true,"eps":f64::from(EPSILON)}),
@@ -673,26 +699,31 @@ fn kv_scatter() -> Kernel {
     let (mut s, mut k) = OpSpec::new("qsa_kv_scatter");
     let shape = ["tokens", "1", "512"];
     let key = s.bf16(&mut k, "k", &shape, "in");
-    let value = s.bf16(&mut k, "v", &shape, "in");
+    let value = s.bf16(&mut k, "projected", &["tokens", "9856"], "in");
     let rows = s.destinations(&mut k, "rows", &["tokens", "2"], KV_ROWS.max(), false);
     let kv = s.bf16(&mut k, "kv", &[&KV_ROWS.shape(), "512"], "in_out");
     s.tokens(&mut k);
     let bound = KV_ROWS.bind(&mut s, &mut k);
     let t = k.ctaid_x();
     let tid = k.tid_x();
-    for (j, base) in [key, value].into_iter().enumerate() {
+    for (j, (base, stride, offset)) in [(key, 1024, 0), (value, PROJECTION_BYTES, 8704 * 2)]
+        .into_iter()
+        .enumerate()
+    {
         let plane = k.const_u32(j as u32);
         let i = k.mad_lo_u32_imm(t, 2, plane);
         let row = id_at(&mut k, rows, i);
         let valid = k.setp_lt_u32(row, bound);
         k.if_then(valid, |k| {
-            let src = k.global_addr_2d(base, t, 1024, tid, 16);
+            let src = k.global_addr_2d(base, t, stride, tid, 16);
             let dst = k.global_addr_2d(kv, row, 1024, tid, 16);
-            let v = k.ld_global_v4_b32(src, 0);
+            let v = k.ld_global_v4_b32(src, offset);
             k.st_global_v4_b32(dst, 0, v);
         });
     }
     s.math = vec![
+        slice("value", "projected", 1, 8704, 9216),
+        reshape("v", "value", &shape),
         json!({"op":"concat","out":"pairs","inputs":["k","v"],"axis":1}),
         scatter("kv", "rows", "pairs", false),
     ];
@@ -793,7 +824,7 @@ fn score_gather(bucket: Option<u32>) -> Kernel {
 
 fn index_decode() -> Kernel {
     let (mut s, mut k) = OpSpec::new("qsa_index_decode");
-    let index = s.bf16(&mut k, "index", &["tokens", "5", "128"], "in");
+    let projected = s.bf16(&mut k, "projected", &["tokens", "9856"], "in");
     let positions = s.ids(&mut k, "positions", &["tokens"], 1048576);
     let ids = s.destinations(&mut k, "tail_rows", &["tokens"], TAIL_ROWS.max(), true);
     let tail = s.state(&mut k, "tail", "f32", &[&TAIL_ROWS.shape(), "128"], 262144.);
@@ -816,8 +847,8 @@ fn index_decode() -> Kernel {
             let prev = k.ld_global_f32(ptr);
             k.assign_f32(sum, prev);
         });
-        let src = k.global_addr_2d(index, t, 1280, tid, 2);
-        let ik = k.add_u64_imm(src, 1024);
+        let src = k.global_addr_2d(projected, t, PROJECTION_BYTES, tid, 2);
+        let ik = k.add_u64_imm(src, 9728 * 2);
         let v = k.ld_global_bf16_as_f32(ik);
         k.add_f32_into(sum, sum, v);
         k.if_then(valid, |k| k.st_global_f32(ptr, sum));
@@ -833,8 +864,7 @@ fn index_decode() -> Kernel {
         constant("reset", "cmp_eq", "rem", 0.),
         constant("zero", "scale", "prev", 0.),
         pw("carry", "where", &["reset", "zero", "prev"]),
-        slice("ik", "index", 1, 4, 5),
-        reshape("x", "ik", &["tokens", "128"]),
+        slice("x", "projected", 1, 9728, 9856),
         pw("sum", "add", &["carry", "x"]),
         gather("old", "tail", "tail_rows"),
         pw("prior", "where", &["reset", "zero", "old"]),
@@ -852,7 +882,7 @@ fn index_decode() -> Kernel {
 // a virtual zero row for incomplete prefixes and suffixes.
 fn index_prefill() -> Kernel {
     let (mut s, mut k) = OpSpec::new("qsa_index_prefill");
-    let index = s.bf16(&mut k, "index", &["max_rows", "5", "128"], "in");
+    let projected = s.bf16(&mut k, "projected", &["max_rows", "9856"], "in");
     let rows = s.ids(&mut k, "rows", &["groups", "4"], MAX_TOKENS + 1);
     let sources = s.ids(&mut k, "sources", &["groups"], TAIL_ROWS.max());
     let tail = s.buffer(
@@ -885,8 +915,7 @@ fn index_prefill() -> Kernel {
         gather("prev", "padded_tail", "sources"),
         reshape("valid", "sources", &["groups", "1"]),
         masked("carry", "valid", "prev"),
-        slice("ik", "index", 1, 4, 5),
-        reshape("keys", "ik", &["max_rows", "128"]),
+        slice("keys", "projected", 1, 9728, 9856),
     ]);
     s.math.extend(padded_table("padded_keys", "keys"));
     s.math.push(gather("values", "padded_keys", "rows"));
@@ -895,8 +924,8 @@ fn index_prefill() -> Kernel {
         let col = k.const_u32(j);
         let i = k.mad_lo_u32_imm(t, 4, col);
         let row = id_at(&mut k, rows, i);
-        let src = k.global_addr_2d(index, row, 1280, tid, 2);
-        let ptr = k.add_u64_imm(src, 1024);
+        let src = k.global_addr_2d(projected, row, PROJECTION_BYTES, tid, 2);
+        let ptr = k.add_u64_imm(src, 9728 * 2);
         let x = k.const_f32(0.);
         let valid = k.setp_lt_u32(row, max_rows);
         k.if_then(valid, |k| {

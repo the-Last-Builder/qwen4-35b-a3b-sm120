@@ -1,11 +1,11 @@
 {
-  "cubin_sha256": "a91ac5e41926fda8deac35c89dc53a68f48bf3bef20469077bf9749ec0dbf434",
+  "cubin_sha256": "7175e83026f7578995ba38d8051aa5d56e36f9ef4a3e89d1d6716b7ad61f83f5",
   "entry": "vk_swiglu",
   "format_version": 1,
-  "launch_sha256": "cca9e3c7296eec2c4dba51a44efc941e7bdbd4f62c3bf850ee1d028044ef5a0d",
+  "launch_sha256": "4a33a978b43c98cdc6c0e730f2c05eddf06c5b4408975a4a7eb878db0bfd1e18",
   "multicast_verified": false,
-  "ptx_sha256": "9aeadf28c9f51f8fd069d5ce23dc6d3b19a9038df60abd00e82647ef4279afd2",
+  "ptx_sha256": "602a557f704f2042b60854cd1201619d89d26864a9834844077cf50fe94f059e",
   "solver": "dual",
-  "spec_sha256": "b21a2f7dd4fdf7a6bdc6f4765e4d20a379bb406dee3cab8b1a868d50deb04c38",
+  "spec_sha256": "d24e956a9d2f39b682be3562169b6cf8e9b25eb1b0f826dcf0fb38b299ff54d5",
   "target_sm": "sm_120a"
 }

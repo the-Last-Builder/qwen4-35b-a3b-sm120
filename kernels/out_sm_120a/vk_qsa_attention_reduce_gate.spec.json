@@ -63,11 +63,10 @@
       "access": "in",
       "dtype": "bf16",
       "kind": "buffer",
-      "name": "qg",
+      "name": "projected",
       "shape": [
         "tokens",
-        "16",
-        "512"
+        "9856"
       ],
       "value_range": {
         "max": 65536.0,
@@ -240,6 +239,24 @@
       ],
       "op": "pointwise",
       "out": "attn"
+    },
+    {
+      "axis": 1,
+      "end": "8192",
+      "input": "projected",
+      "op": "slice",
+      "out": "qg_flat",
+      "start": "0"
+    },
+    {
+      "input": "qg_flat",
+      "op": "reshape",
+      "out": "qg",
+      "shape": [
+        "tokens",
+        "16",
+        "512"
+      ]
     },
     {
       "axis": 2,

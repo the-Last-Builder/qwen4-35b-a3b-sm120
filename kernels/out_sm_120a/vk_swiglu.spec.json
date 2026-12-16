@@ -11,24 +11,10 @@
       "access": "in",
       "dtype": "bf16",
       "kind": "buffer",
-      "name": "gate",
+      "name": "projected",
       "shape": [
-        "2*tokens",
-        "256"
-      ],
-      "value_range": {
-        "max": 65536.0,
-        "min": -65536.0
-      }
-    },
-    {
-      "access": "in",
-      "dtype": "bf16",
-      "kind": "buffer",
-      "name": "up",
-      "shape": [
-        "2*tokens",
-        "256"
+        "tokens",
+        "1280"
       ],
       "value_range": {
         "max": 65536.0,
@@ -41,8 +27,8 @@
       "kind": "buffer",
       "name": "act",
       "shape": [
-        "2*tokens",
-        "256"
+        "tokens",
+        "512"
       ]
     },
     {
@@ -59,6 +45,22 @@
     "require_finite": true
   },
   "math": [
+    {
+      "axis": 1,
+      "end": "512",
+      "input": "projected",
+      "op": "slice",
+      "out": "gate",
+      "start": "0"
+    },
+    {
+      "axis": 1,
+      "end": "1024",
+      "input": "projected",
+      "op": "slice",
+      "out": "up",
+      "start": "512"
+    },
     {
       "func": "silu",
       "inputs": [

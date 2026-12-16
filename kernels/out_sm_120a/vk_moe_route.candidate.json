@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_moe_route",
-      "sha256": "162660dea990188c1812b915953b8fa04634dc1bcaba3103a17c2d3ddeefd2b8",
+      "sha256": "260f41746d4ef736e25c00877d99c1897961a72a62c0c2bce6d782fbbf41c8a3",
       "source": "vk_moe_route.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"

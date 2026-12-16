@@ -1,17 +1,17 @@
 .version 8.7
 .target sm_120a
 .address_size 64
-.visible .entry vk_qsa_attention_reduce_gate(.param .u64 parts, .param .u64 lse, .param .u64 active, .param .u64 qg, .param .u64 y, .param .u32 tokens, .param .u32 splits)
+.visible .entry vk_qsa_attention_reduce_gate(.param .u64 parts, .param .u64 lse, .param .u64 active, .param .u64 projected, .param .u64 y, .param .u32 tokens, .param .u32 splits)
 {
     .reg .pred %p<5>;
     .reg .b16 %h<24>;
     .reg .b32 %r<48>;
-    .reg .b64 %rd<22>;
+    .reg .b64 %rd<24>;
     .reg .f32 %f<217>;
     ld.param.u64 %rd0, [parts];
     ld.param.u64 %rd1, [lse];
     ld.param.u64 %rd2, [active];
-    ld.param.u64 %rd3, [qg];
+    ld.param.u64 %rd3, [projected];
     ld.param.u64 %rd4, [y];
     ld.param.u32 %r0, [tokens];
     ld.param.u32 %r1, [splits];
@@ -93,10 +93,12 @@ L_LOOP_2:
 L_EXIT_3:
     mov.f32 %f31, 0f3f800000;
     max.f32 %f32, %f6, %f31;
-    mul.wide.u32 %rd16, %r7, 1024;
-    mad.wide.u32 %rd17, %r6, 16, %rd16;
-    add.u64 %rd18, %rd3, %rd17;
-    ld.global.v4.b32 {%r16, %r17, %r18, %r19}, [%rd18 + 512];
+    mul.wide.u32 %rd16, %r3, 19712;
+    add.u64 %rd17, %rd3, %rd16;
+    mul.wide.u32 %rd18, %r2, 1024;
+    mad.wide.u32 %rd19, %r6, 16, %rd18;
+    add.u64 %rd20, %rd17, %rd19;
+    ld.global.v4.b32 {%r16, %r17, %r18, %r19}, [%rd20 + 512];
     mov.b32 {%h0, %h1}, %r16;
     cvt.f32.bf16 %f33, %h0;
     cvt.f32.bf16 %f34, %h1;
@@ -317,14 +319,14 @@ L_EXIT_3:
     fma.rn.f32 %f214, %f212, %f211, %f213;
     rcp.rn.f32 %f215, %f214;
     mul.f32 %f216, %f196, %f215;
-    mul.wide.u32 %rd19, %r7, 512;
-    mad.wide.u32 %rd20, %r6, 16, %rd19;
-    add.u64 %rd21, %rd4, %rd20;
+    mul.wide.u32 %rd21, %r7, 512;
+    mad.wide.u32 %rd22, %r6, 16, %rd21;
+    add.u64 %rd23, %rd4, %rd22;
     cvt.rn.bf16x2.f32 %r44, %f84, %f62;
     cvt.rn.bf16x2.f32 %r45, %f128, %f106;
     cvt.rn.bf16x2.f32 %r46, %f172, %f150;
     cvt.rn.bf16x2.f32 %r47, %f216, %f194;
-    st.global.v4.b32 [%rd21], {%r44, %r45, %r46, %r47};
+    st.global.v4.b32 [%rd23], {%r44, %r45, %r46, %r47};
 L_DONE:
     ret;
 }

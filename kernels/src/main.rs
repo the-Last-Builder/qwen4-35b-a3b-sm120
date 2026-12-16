@@ -433,7 +433,8 @@ fn inventory(name: &str) -> &'static str {
         | "moe_fp8_grouped_down_mma" => GROUPED,
         "ple_ngram_gather" | "ple_conv_load" | "ple_conv_window" | "ple_conv_commit"
         | "moe_gate_up" | "moe_down" | "rope_trig_eval" => PREVIOUS,
-        "moe_fp8_gate_up"
+        "hc_silu_inject"
+        | "moe_fp8_gate_up"
         | "moe_fp8_down"
         | "moe_fp8_gate_up_decode"
         | "moe_fp8_down_decode"
@@ -599,7 +600,7 @@ mod tests {
     fn sigmoid_and_fused_bf16_rounding_are_preserved() {
         let fused = hc::kernels()
             .into_iter()
-            .find(|k| k.variant == "fused")
+            .find(|k| k.spec.op_name == "fused_gated_shared_hc_combine")
             .unwrap();
         let request = fused.fusion.unwrap();
         assert_eq!(request["cast_elision"], "preserve");
@@ -793,13 +794,12 @@ mod tests {
                 assert_eq!(node["null_index"], 0);
             }
             if k.spec.op_name.starts_with("gdn_recurrent_") {
-                let threads = if k.spec.op_name == "gdn_recurrent_decode_direct" {
-                    32
-                } else {
-                    128
-                };
-                assert_eq!(k.launch.block, [threads, 1, 1]);
-                assert_eq!(k.launch.grid, ["32", "tokens", "1"]);
+                let direct = k.spec.op_name == "gdn_recurrent_decode_direct";
+                assert_eq!(k.launch.block, [if direct { 32 } else { 128 }, 1, 1]);
+                assert_eq!(
+                    k.launch.grid,
+                    ["32", "tokens", if direct { "4" } else { "1" }]
+                );
                 for (out, inputs) in [
                     ("d", ["pos", "coeff"]),
                     ("products", ["k", "decayed"]),
@@ -849,11 +849,9 @@ mod tests {
                 .contains(&common::reshape("qkv", "rounded", &["tokens", "8192"]))
         );
         assert!(!qk.ptx.contains("ld.global.b16"));
-        for (name, loads) in [("hc_mix", 8), ("hc_norm_v4", 2)] {
-            let k = kernel(name);
-            assert_eq!(k.ptx.matches("ld.global.v4.b32").count(), loads);
-            assert_eq!(k.ptx.matches("st.global.v4.b32").count(), 1);
-        }
+        let norm = kernel("hc_norm_v4");
+        assert_eq!(norm.ptx.matches("ld.global.v4.b32").count(), 2);
+        assert_eq!(norm.ptx.matches("st.global.v4.b32").count(), 1);
     }
 
     #[test]
@@ -906,7 +904,60 @@ mod tests {
     }
 
     #[test]
-    fn direct_recurrence_loads_one_head_id_before_both_vector_loops() {
+    fn packed_projection_consumers_read_the_expected_bf16_columns() {
+        let ops = kernels();
+        for (name, width, ranges) in [
+            ("gdn_conv_decode_direct", 12352, &[(0, 8192)][..]),
+            ("gdn_gates", 12352, &[(12288, 12320), (12320, 12352)]),
+            (
+                "gdn_log_gates",
+                12352,
+                &[(12288, 12320), (12320, 12352), (0, 8192)],
+            ),
+            ("gdn_output_bf16", 12352, &[(8192, 12288)]),
+            ("qsa_q_rope", 9856, &[(0, 8192)]),
+            ("qsa_k_rope", 9856, &[(8192, 8704)]),
+            ("qsa_kv_scatter", 9856, &[(8704, 9216)]),
+            ("qsa_iq_rope", 9856, &[(9216, 9728)]),
+            ("qsa_index_decode", 9856, &[(9728, 9856)]),
+            ("qsa_index_prefill", 9856, &[(9728, 9856)]),
+            ("qsa_attention_gate_bf16", 9856, &[(0, 8192)]),
+            ("qsa_attention_reduce_gate", 9856, &[(0, 8192)]),
+            ("swiglu", 1280, &[(0, 512), (512, 1024)]),
+            ("moe_route", 1280, &[(1024, 1280)]),
+            ("hc_silu_inject", 260, &[(0, 256), (256, 260)]),
+        ] {
+            let k = ops.iter().find(|k| k.spec.op_name == name).unwrap();
+            let p = k
+                .spec
+                .params
+                .iter()
+                .find(|p| p["name"] == "projected")
+                .unwrap();
+            let rows = if name == "qsa_index_prefill" {
+                "max_rows"
+            } else {
+                "tokens"
+            };
+            assert_eq!(p["shape"], json!([rows, width.to_string()]), "{name}");
+            let actual: Vec<_> = k
+                .spec
+                .math
+                .iter()
+                .filter(|m| m["input"] == "projected")
+                .map(|m| {
+                    assert_eq!(m["op"], "slice");
+                    assert_eq!(m["axis"], 1);
+                    let col = |key: &str| m[key].as_str().unwrap().parse::<u32>().unwrap();
+                    (col("start"), col("end"))
+                })
+                .collect();
+            assert_eq!(actual, ranges, "{name}");
+        }
+    }
+
+    #[test]
+    fn direct_recurrence_splits_columns_and_loads_one_head_id_before_both_passes() {
         let k = gdn::kernels()
             .into_iter()
             .find(|k| k.spec.op_name == "gdn_recurrent_decode_direct")
@@ -920,12 +971,16 @@ mod tests {
         assert_eq!(ids["shape"], json!(["tokens", "32"]));
         assert_eq!(ids["value_range"]["max"], f64::from(255 * 985 + 31));
         let (setup, loops) = k.ptx.split_once("L_LOOP_").unwrap();
-        // Head ID, two BF16 pairs of V, and the reset position.
-        assert_eq!(setup.matches("ld.global.u32").count(), 4);
+        // One destination ID and one reset position, plus a single V column.
+        assert!(setup.contains("%ctaid.z"));
+        assert_eq!(setup.matches("ld.global.u32").count(), 2);
+        assert_eq!(setup.matches("ld.global.b16").count(), 1);
         assert!(!loops.contains("ld.global.u32"));
-        assert_eq!(loops.matches("ld.global.v4.f32").count(), 22);
-        assert_eq!(loops.matches("st.global.v4.f32").count(), 9);
+        assert_eq!(loops.matches("ld.global.v4.f32").count(), 12);
+        assert_eq!(loops.matches("ld.global.f32").count(), 32);
+        assert_eq!(loops.matches("st.global.f32").count(), 17);
         assert!(!k.ptx.contains("bar.sync"));
+        assert!(!k.ptx.contains(".shared"));
     }
 
     #[test]
@@ -996,6 +1051,8 @@ mod tests {
         assert_eq!(merge.ptx.matches("ld.global.v4.b32").count(), 1);
         assert!(merge.spec.math.ends_with(&[
             common::pw("attn", "cast_bf16", &["normalized"]),
+            common::slice("qg_flat", "projected", 1, 0, 8192),
+            common::reshape("qg", "qg_flat", &["tokens", "16", "512"]),
             common::slice("z", "qg", 2, 256, 512),
             common::pw("g", "sigmoid", &["z"]),
             common::pw("product", "mul", &["attn", "g"]),

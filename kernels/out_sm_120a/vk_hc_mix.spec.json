@@ -15,8 +15,7 @@
       "shape": [
         "tokens",
         "4",
-        "8",
-        "256"
+        "2048"
       ],
       "value_range": {
         "max": 65536.0,
@@ -31,8 +30,7 @@
       "shape": [
         "tokens",
         "4",
-        "8",
-        "256"
+        "2048"
       ],
       "value_range": {
         "max": 65536.0,
@@ -45,8 +43,8 @@
       "kind": "buffer",
       "name": "x",
       "shape": [
-        "8*tokens",
-        "256"
+        "tokens",
+        "2048"
       ]
     },
     {
@@ -102,16 +100,7 @@
         "scaled"
       ],
       "op": "pointwise",
-      "out": "rounded"
-    },
-    {
-      "input": "rounded",
-      "op": "reshape",
-      "out": "x",
-      "shape": [
-        "8*tokens",
-        "256"
-      ]
+      "out": "x"
     }
   ]
 }

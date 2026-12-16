@@ -150,23 +150,29 @@ fn norm(width: u32, groups: u32) -> Kernel {
 fn activation(swiglu: bool) -> Kernel {
     let (mut s, mut k) = OpSpec::new(if swiglu { "swiglu" } else { "hc_silu" });
     if swiglu {
-        let shape = ["2*tokens", "256"];
-        let gate = s.bf16(&mut k, "gate", &shape, "in");
-        let up = s.bf16(&mut k, "up", &shape, "in");
-        let act = s.bf16(&mut k, "act", &shape, "out");
+        let projected = s.bf16(&mut k, "projected", &["tokens", "1280"], "in");
+        let act = s.bf16(&mut k, "act", &["tokens", "512"], "out");
         s.tokens(&mut k);
-        let i = linear_index(&mut k);
-        let g = load(&mut k, gate, i);
-        let u = load(&mut k, up, i);
+        let t = k.ctaid_x();
+        let tile = k.ctaid_y();
+        let tid = k.tid_x();
+        let col = k.mad_lo_u32_imm(tile, 256, tid);
+        let gate = k.global_addr_2d(projected, t, 2560, col, 2);
+        let up = k.add_u64_imm(gate, 1024);
+        let g = k.ld_global_bf16_as_f32(gate);
+        let u = k.ld_global_bf16_as_f32(up);
         let activated = silu(&mut k, g);
         let result = k.mul_f32(activated, u);
-        store(&mut k, act, i, result);
+        let dst = k.global_addr_2d(act, t, 1024, col, 2);
+        k.st_global_f32_as_bf16(dst, result);
         s.math = vec![
+            slice("gate", "projected", 1, 0, 512),
+            slice("up", "projected", 1, 512, 1024),
             pw("activated", "silu", &["gate"]),
             pw("prod", "mul", &["activated", "up"]),
             pw("act", "cast_bf16", &["prod"]),
         ];
-        s.reference(k, "2*tokens")
+        s.finish(k, "stage", ["tokens", "2", "1"], 256)
     } else {
         let x = s.bf16(&mut k, "x", &["tokens", "256"], "in_out");
         s.tokens(&mut k);

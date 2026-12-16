@@ -35,9 +35,9 @@
       "variant": "decode_opt",
       "symbol": "vk_decode_gemv_bf16_k2048",
       "cubin": "vk_decode_gemv_bf16_k2048.cubin",
-      "cubin_sha256": "df7c493076bbc58746b9f844f0c45d69118f93be00253662502794c7e0728bf8",
+      "cubin_sha256": "0989e468f33ed3837514416bbea76c58d4bed88e837842953645abf18953eff7",
       "vkcert": "vk_decode_gemv_bf16_k2048.cubin.vkcert.json",
-      "vkcert_sha256": "d9ac705381f97402b620714624ca94771269a4e4d5e810687a1bea7a654f3a78",
+      "vkcert_sha256": "0b9c84c7ce0ef795c0323fc3aa41bb1b0bdcaa5e1d100dcf9712f85a26086ae7",
       "candidate": "vk_decode_gemv_bf16_k2048.candidate.json",
       "params": [
         "x",
@@ -56,7 +56,7 @@
         1,
         1
       ],
-      "regs": 70,
+      "regs": 40,
       "spills": 0
     },
     {
@@ -350,9 +350,9 @@
       "variant": "decode_opt",
       "symbol": "vk_hc_mix",
       "cubin": "vk_hc_mix.cubin",
-      "cubin_sha256": "5ed8cba6485ff317a417e6c6293b1859c76d8b2dd63540b65f50ebd73c154697",
+      "cubin_sha256": "2523586db1ddf1060c4701ea8b39d2156349589b90ad75dc40302eeb3f553937",
       "vkcert": "vk_hc_mix.cubin.vkcert.json",
-      "vkcert_sha256": "0478e724bfc1ab7c07fc96ecb9545127277c13bdabf70ca9e80ffc9195bb5eb7",
+      "vkcert_sha256": "f012d8cadd82079e7accf2a31801782438999e2743f5d7c79e3b2a6ae68a8136",
       "candidate": "vk_hc_mix.candidate.json",
       "params": [
         "norm",
@@ -361,16 +361,16 @@
         "tokens"
       ],
       "grid": [
-        "8*tokens",
-        "1",
+        "tokens",
+        "16",
         "1"
       ],
       "block": [
-        32,
+        128,
         1,
         1
       ],
-      "regs": 39,
+      "regs": 17,
       "spills": 0
     },
     {
@@ -716,22 +716,21 @@
     },
     {
       "op_name": "swiglu",
-      "variant": "reference",
+      "variant": "stage",
       "symbol": "vk_swiglu",
       "cubin": "vk_swiglu.cubin",
-      "cubin_sha256": "a91ac5e41926fda8deac35c89dc53a68f48bf3bef20469077bf9749ec0dbf434",
+      "cubin_sha256": "7175e83026f7578995ba38d8051aa5d56e36f9ef4a3e89d1d6716b7ad61f83f5",
       "vkcert": "vk_swiglu.cubin.vkcert.json",
-      "vkcert_sha256": "b2cb9028304a2c1824a4ae8903bcaa8e43355a29a8ec020c061863048b3a9ad0",
+      "vkcert_sha256": "455b0eee37e36bf00ca7a7228fff219de102a2124ab70daa798988aadb96a594",
       "candidate": "vk_swiglu.candidate.json",
       "params": [
-        "gate",
-        "up",
+        "projected",
         "act",
         "tokens"
       ],
       "grid": [
-        "2*tokens",
-        "1",
+        "tokens",
+        "2",
         "1"
       ],
       "block": [

@@ -20,7 +20,7 @@ use makos::app::{run_weightless_with_package, try_parse_cli_from};
 use makos::model::{ModelPackage, ModelTokenizer, OutputRole, StepBatch, StepInputs};
 use makos::serve::TextFrontend;
 use makos::step::{Access, DimExpr, KernelArg, ModuleKind, OpId, StepGraph, sha256_hex, verify};
-use makos::weights::RankAssignment;
+use makos::weights::{RankAssignment, WeightBind};
 use makos_testing::opt::{
     CallArg, GraphRoleBindings, LaunchAction, LaunchSpec, ModuleDecl, OpParam, ProfileKind,
     WeightPlan, resolve_profile,
@@ -157,9 +157,9 @@ fn graph_roles_profiles_and_layer_counts() {
         let prefill = program.name != "decode";
         let grouped = program.name == "prefill_grouped";
         let calls = match program.name.as_str() {
-            "prefill" => 5935,
-            "prefill_grouped" => 6415,
-            "decode" => 1501,
+            "prefill" => 5655,
+            "prefill_grouped" => 6135,
+            "decode" => 1221,
             name => panic!("unexpected program {name}"),
         };
         assert_eq!(program.calls.len(), calls);
@@ -275,6 +275,8 @@ fn graph_roles_profiles_and_layer_counts() {
         assert_eq!(count("hc_add"), if prefill { 80 } else { 0 });
         assert_eq!(count("hc_norm"), if prefill { 84 } else { 0 });
         assert_eq!(count("hc_norm_v4"), if prefill { 0 } else { 44 });
+        assert_eq!(count("hc_silu_inject"), 80);
+        assert_eq!(count("hc_silu"), 1);
         assert_eq!(count("hc_mix"), 81);
         assert_eq!(count("gather_tail_masked"), if prefill { 1 } else { 0 });
         assert!(program.calls.iter().all(|call| call.lane == 0));
@@ -450,7 +452,7 @@ fn audit_verikernel_certificates() {
             }
         }
     }
-    assert_eq!(kernels.len(), 97);
+    assert_eq!(kernels.len(), 98);
     assert_eq!(graph.modules.len(), kernels.len());
     if strict {
         let deployed: serde_json::Value =
@@ -519,9 +521,9 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
     let graph = verified.graph();
     let view = inspect(graph);
     for (name, calls) in [
-        ("prefill", 5935),
-        ("prefill_grouped", 6415),
-        ("decode", 1501),
+        ("prefill", 5655),
+        ("prefill_grouped", 6135),
+        ("decode", 1221),
     ] {
         assert_eq!(
             view.programs
@@ -598,6 +600,7 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
     eprintln!(
         "workspace_arena_bytes={arena} weights_bytes={weights} kv_bytes={kv} seq_state_bytes={slots} base_bytes={base}"
     );
+    assert_eq!(weights, 58_351_282_434);
     assert!(arena < 1_829_155_840, "workspace: {arena} bytes");
     assert!(base <= 90 * (1 << 30), "base: {base} bytes");
 }
@@ -862,6 +865,54 @@ fn ple_placement_preserves_bindings_and_state() {
 }
 
 #[test]
+fn packed_projection_bindings_follow_the_certified_slice_order() {
+    let pkg = package(Qwen4Config::default());
+    let bindings = pkg.weight_bindings();
+    let check = |path: &str, name: &str, parts: &[&str]| {
+        let key = format!("{path}.{name}.weight");
+        let sources = parts
+            .iter()
+            .map(|p| WeightBind::tensor(format!("{path}.{p}.weight")))
+            .collect();
+        assert_eq!(
+            bindings.get(&key),
+            Some(&WeightBind::concat(0, sources)),
+            "{key}"
+        );
+    };
+    for i in 0..40 {
+        let path = format!("model.language_model.layers.{i}");
+        for branch in ["attn", "mlp"] {
+            check(
+                &format!("{path}.{branch}_hyper_connection"),
+                "down_inject",
+                &["input_mix_weight_down", "block_inject_weight"],
+            );
+        }
+        if i % 4 == 3 {
+            check(
+                &format!("{path}.self_attn"),
+                "in_proj",
+                &["q_proj", "k_proj", "v_proj", "indexer.index_qk_proj"],
+            );
+        } else {
+            check(
+                &format!("{path}.linear_attn"),
+                "in_proj",
+                &["in_proj_qkv", "in_proj_z", "in_proj_a", "in_proj_b"],
+            );
+        }
+        check(
+            &format!("{path}.mlp"),
+            "shared_input",
+            &["shared_expert.gate_proj", "shared_expert.up_proj", "gate"],
+        );
+        let scalar = format!("{path}.mlp.shared_expert_gate.weight");
+        assert_eq!(bindings.get(&scalar), Some(&WeightBind::tensor(&scalar)));
+    }
+}
+
+#[test]
 fn gemm_selects_static_output_width_and_tiles_packed_rows() {
     let graph = package(Qwen4Config::default()).reference_graph();
     let view = inspect(&graph);
@@ -904,6 +955,7 @@ fn gemm_selects_static_output_width_and_tiles_packed_rows() {
     }
     for program in &view.programs {
         let mut projections = 0;
+        let mut packed_counts = BTreeMap::new();
         let mut streaming = 0;
         let mut weight_bytes = 0;
         for call in &program.calls {
@@ -919,6 +971,21 @@ fn gemm_selects_static_output_width_and_tiles_packed_rows() {
                 panic!("expected a fixed weight matrix")
             };
             assert_eq!(call.args[3], CallArg::Dim((*n).into()));
+            if matches!(*n, 260 | 1280 | 9856 | 12352) {
+                let input = if *n == 260 { "normalized" } else { "mixed" };
+                assert_eq!(
+                    call.args[0],
+                    CallArg::Buffer {
+                        buf: graph.buf_id(input).unwrap(),
+                        byte_offset: 0u64.into()
+                    }
+                );
+                let CallArg::Buffer { buf: dst, .. } = call.args[2] else {
+                    panic!("expected packed output")
+                };
+                assert_eq!(view.buffers[dst.index()].shape[1], DimExpr::Const(*n));
+                *packed_counts.entry((*n, *k)).or_insert(0) += 1;
+            }
             let suffix = if *n <= 1024 || *k >= 4096 { "_1r" } else { "" };
             assert_eq!(op.name, format!("gemm_bf16_k{k}{suffix}"), "n={n}");
             if op.name == "gemm_bf16_k2048" {
@@ -927,8 +994,17 @@ fn gemm_selects_static_output_width_and_tiles_packed_rows() {
             }
             projections += 1;
         }
-        assert_eq!((streaming, weight_bytes), (73, 2_904_555_520));
-        assert_eq!(projections, 645, "{}", program.name);
+        assert_eq!(
+            packed_counts,
+            BTreeMap::from([
+                ((260, 8192), 80),
+                ((1280, 2048), 40),
+                ((9856, 2048), 10),
+                ((12352, 2048), 30)
+            ])
+        );
+        assert_eq!((streaming, weight_bytes), (83, 3_190_292_480));
+        assert_eq!(projections, 365, "{}", program.name);
     }
 }
 

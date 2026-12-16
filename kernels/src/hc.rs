@@ -4,6 +4,7 @@ use serde_json::json;
 pub fn kernels() -> Vec<Kernel> {
     vec![
         mix(),
+        silu_inject(),
         add(),
         fused_combine(),
         norm(false),
@@ -14,41 +15,68 @@ pub fn kernels() -> Vec<Kernel> {
 
 fn mix() -> Kernel {
     let (mut s, mut k) = OpSpec::new("hc_mix");
-    let shape = ["tokens", "4", "8", "256"];
+    let shape = ["tokens", "4", "2048"];
     let norm = s.bf16(&mut k, "norm", &shape, "in");
     let up = s.bf16(&mut k, "up", &shape, "in");
-    let out = s.bf16(&mut k, "x", &["8*tokens", "256"], "out");
+    let out = s.bf16(&mut k, "x", &["tokens", "2048"], "out");
     s.tokens(&mut k);
-    // One warp consumes one aligned 256-channel tile per CTA.
-    let block = k.ctaid_x();
-    let token = k.shr_u32_imm(block, 3);
-    let part = k.and_b32_imm(block, 7);
-    let lane = k.tid_x();
-    let tile = k.mad_lo_u32_imm(token, 32, part);
-    let up = k.global_addr_2d(up, tile, 512, lane, 16);
-    let norm = k.global_addr_2d(norm, tile, 512, lane, 16);
-    let mut sums = [k.const_f32(0.); 8];
+    // One channel per thread keeps the four-sigmoid dependency chain short.
+    let token = k.ctaid_x();
+    let tile = k.ctaid_y();
+    let tid = k.tid_x();
+    let col = k.mad_lo_u32_imm(tile, 128, tid);
+    let base = k.mad_lo_u32_imm(token, 4 * HIDDEN, col);
+    let mut sum = k.const_f32(0.);
     for stream in 0..4 {
-        let offset = (stream * HIDDEN * 2) as i32;
-        let a = load8(&mut k, up, offset);
-        let b = load8(&mut k, norm, offset);
-        for i in 0..8 {
-            let g = sigmoid(&mut k, a[i]);
-            sums[i] = k.fma_f32(g, b[i], sums[i]);
-        }
+        let i = k.add_u32_imm(base, stream * HIDDEN);
+        let a = load(&mut k, up, i);
+        let b = load(&mut k, norm, i);
+        let g = sigmoid(&mut k, a);
+        sum = k.fma_f32(g, b, sum);
     }
-    let quarter = sums.map(|v| k.mul_f32_imm(v, 0.25));
-    let dst = k.global_addr_2d(out, block, 512, lane, 16);
-    store8(&mut k, dst, 0, quarter);
+    let quarter = k.mul_f32_imm(sum, 0.25);
+    let idx = k.mad_lo_u32_imm(token, HIDDEN, col);
+    store(&mut k, out, idx, quarter);
     s.math = vec![
         pw("gate", "sigmoid", &["up"]),
         pw("product", "mul", &["gate", "norm"]),
         json!({"op":"reduce","input":"product","kind":"sum","axis":1,"out":"total"}),
         constant("scaled", "scale", "total", 0.25),
-        pw("rounded", "cast_bf16", &["scaled"]),
-        reshape("x", "rounded", &["8*tokens", "256"]),
+        pw("x", "cast_bf16", &["scaled"]),
     ];
-    s.finish(k, "decode_opt", ["8*tokens", "1", "1"], 32)
+    s.finish(k, "decode_opt", ["tokens", "16", "1"], 128)
+}
+
+// The final mixer has no injection and uses the in-place hc_silu instead.
+fn silu_inject() -> Kernel {
+    let (mut s, mut k) = OpSpec::new("hc_silu_inject");
+    let projected = s.bf16(&mut k, "projected", &["tokens", "260"], "in");
+    let low = s.bf16(&mut k, "low", &["tokens", "256"], "out");
+    let inject = s.bf16(&mut k, "inject", &["tokens", "4"], "out");
+    s.tokens(&mut k);
+    let t = k.ctaid_x();
+    let tid = k.tid_x();
+    let p = k.global_addr_2d(projected, t, 520, tid, 2);
+    let x = k.ld_global_bf16_as_f32(p);
+    let scaled = k.mul_f32_imm(x, 0.25);
+    let result = silu(&mut k, scaled);
+    let dst = k.global_addr_2d(low, t, 512, tid, 2);
+    k.st_global_f32_as_bf16(dst, result);
+    let first = k.setp_lt_u32_imm(tid, 4);
+    k.if_then(first, |k| {
+        let src = k.add_u64_imm(p, 512);
+        let value = k.ld_global_bf16_as_f32(src);
+        let dst = k.global_addr_2d(inject, t, 8, tid, 2);
+        k.st_global_f32_as_bf16(dst, value);
+    });
+    s.math = vec![
+        slice("down", "projected", 1, 0, 256),
+        constant("scaled", "scale", "down", 0.25),
+        pw("activated", "silu", &["scaled"]),
+        pw("low", "cast_bf16", &["activated"]),
+        slice("inject", "projected", 1, 256, 260),
+    ];
+    s.finish(k, "fused", ["tokens", "1", "1"], 256)
 }
 
 // The fused producer exposes eight 256-channel tiles per stream; the standalone
@@ -375,17 +403,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hc_vectorizes_all_channels_and_keeps_the_injection_scalar() {
-        for (kernel, grid, threads, loads, scalars) in [
-            (add(), "4*tokens", 256, 2, 1),
-            (mix(), "8*tokens", 32, 8, 0),
-        ] {
-            assert_eq!(kernel.launch.grid, [grid, "1", "1"]);
-            assert_eq!(kernel.launch.block, [threads, 1, 1]);
-            assert_eq!(kernel.ptx.matches("ld.global.v4.b32").count(), loads);
-            assert_eq!(kernel.ptx.matches("ld.global.b16").count(), scalars);
-            assert_eq!(kernel.ptx.matches("st.global.v4.b32").count(), 1);
-            assert!(!kernel.ptx.contains("st.global.b16"));
+    fn hc_add_vectorizes_channels_and_keeps_the_injection_scalar() {
+        let k = add();
+        assert_eq!(k.launch.grid, ["4*tokens", "1", "1"]);
+        assert_eq!(k.launch.block, [256, 1, 1]);
+        assert_eq!(k.ptx.matches("ld.global.v4.b32").count(), 2);
+        assert_eq!(k.ptx.matches("ld.global.b16").count(), 1);
+        assert_eq!(k.ptx.matches("st.global.v4.b32").count(), 1);
+        assert!(!k.ptx.contains("st.global.b16"));
+    }
+
+    #[test]
+    fn hc_mix_assigns_one_channel_and_four_precise_sigmoids_per_thread() {
+        let k = mix();
+        assert_eq!(k.launch.grid, ["tokens", "16", "1"]);
+        assert_eq!(k.launch.block, [128, 1, 1]);
+        assert_eq!(k.ptx.matches("ld.global.b16").count(), 8);
+        assert_eq!(k.ptx.matches("st.global.b16").count(), 1);
+        for op in ["fma.rm.f32", "ex2.approx.ftz.f32", "rcp.rn.f32"] {
+            assert_eq!(k.ptx.matches(op).count(), 4);
         }
     }
 }

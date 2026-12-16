@@ -9,7 +9,7 @@ use crate::plan::{
     QSA_SPLIT_GROUPS, QSA_SPLITS,
 };
 use crate::state::{self, State};
-use crate::weights::{self, Attention, Connection, Gdn, Linear, Mixer, Moe, Ple, Qsa, Weights};
+use crate::weights::{self, Attention, Gdn, Linear, Mixer, Moe, Ple, Qsa, Weights};
 use makos::Diagnostic;
 use makos::step::{BufId, DType, DimExpr, OpId, ProgramBuilder, StepBuilder, StepGraph, VarId};
 use makos::weights::WeightBindings;
@@ -206,6 +206,7 @@ struct Workspace {
     wy: WyWorkspace,
     h: BufId,
     norm: BufId,
+    down_inject: BufId,
     low_rank: BufId,
     up: BufId,
     inject: BufId,
@@ -219,7 +220,7 @@ struct Workspace {
     ple_gate: BufId,
     ple_conv: ConvWorkspace,
     gdn_conv: [ConvWorkspace; state::GDN_LAYERS as usize],
-    raw: BufId,
+    gdn_input: [BufId; state::GDN_LAYERS as usize],
     qk: BufId,
     decay: BufId,
     beta: BufId,
@@ -237,26 +238,18 @@ struct Workspace {
     split_pages: BufId,
     split_parts: BufId,
     split_lse: BufId,
-    z: BufId,
-    a: BufId,
-    b: BufId,
     heads: BufId,
-    qg: BufId,
-    k: BufId,
-    v: BufId,
-    index: BufId,
+    qsa_input: [BufId; state::QSA_LAYERS as usize],
     q: BufId,
     iq: BufId,
     groups: BufId,
-    scores: BufId,
+    shared_input: BufId,
     experts: BufId,
     weights: BufId,
     act: BufId,
     quantized: BufId,
     scales: BufId,
     routed: [BufId; LAYERS],
-    shared_gate: BufId,
-    shared_up: BufId,
     shared_act: BufId,
     shared: BufId,
     shared_router: BufId,
@@ -273,6 +266,7 @@ impl Workspace {
         Self {
             h: bf16("streams", WIDTH),
             norm: bf16("normalized", WIDTH),
+            down_inject: bf16("down_inject", 260),
             low_rank: bf16("low_rank", 256),
             up: bf16("mix_up", WIDTH),
             inject: bf16("inject", 4),
@@ -283,23 +277,15 @@ impl Workspace {
             ple_kn: bf16("ple_key_norm", WIDTH),
             ple_qn: bf16("ple_query_norm", WIDTH),
             ple_gate: bf16("ple_gate", WIDTH),
-            raw: bf16("gdn_raw", 8192),
-            z: bf16("gdn_z", 4096),
-            a: bf16("gdn_a", 32),
-            b: bf16("gdn_b", 32),
+            gdn_input: std::array::from_fn(|i| bf16(&format!("gdn_input_{i}"), 12352)),
             heads: bf16("attention_heads", 4096),
-            qg: bf16("qsa_qg", 8192),
-            k: bf16("qsa_k", 512),
-            v: bf16("qsa_v", 512),
             q: bf16("qsa_q", 4096),
             iq: bf16("qsa_iq", 512),
-            scores: bf16("router_scores", 256),
+            shared_input: bf16("shared_input", 1280),
             weights: bf16("routing_weights", 8),
             act: bf16("expert_act", 8 * 512),
             quantized: bf16("expert_quantized", 8 * 512),
             routed: std::array::from_fn(|i| bf16(&format!("expert_out_{i}"), 8 * HIDDEN)),
-            shared_gate: bf16("shared_gate", 512),
-            shared_up: bf16("shared_up", 512),
             shared_act: bf16("shared_act", 512),
             shared: bf16("shared_out", HIDDEN),
             shared_router: bf16("shared_router", 1),
@@ -332,7 +318,13 @@ impl Workspace {
                 DType::F32,
                 [DimExpr::var(batch.groups), 64.into()],
             ),
-            index: b.workspace("qsa_index_qk", DType::BF16, [MAX_BATCH_TOKENS, 640]),
+            qsa_input: std::array::from_fn(|i| {
+                b.workspace(
+                    format!("qsa_input_{i}"),
+                    DType::BF16,
+                    [MAX_BATCH_TOKENS, 9856],
+                )
+            }),
             sums: b.workspace("qsa_index_sums", DType::F32, [MAX_BATCH_TOKENS, 128]),
             mean: b.workspace(
                 "qsa_index_mean",
@@ -402,7 +394,7 @@ impl Step<'_> {
             if i == PLE_LAYER {
                 self.ple(&weights.ple);
             }
-            self.read(&layer.attn_connection, false);
+            self.mix(&layer.attn_connection, false);
             match &layer.attention {
                 Attention::Gdn(attn) => {
                     self.gdn(attn, gdn);
@@ -413,7 +405,7 @@ impl Step<'_> {
                     qsa += 1;
                 }
             }
-            self.read(&layer.mlp_connection, true);
+            self.mix(&layer.mlp_connection, true);
             self.moe(&layer.moe, grouped, i);
         }
         // The checkpoint's final hc_norm belongs to the read-only mixer, not a second norm.
@@ -482,20 +474,20 @@ impl Step<'_> {
             }
             self.norm(w.h, m.norm, w.norm);
         }
-        self.project(w.norm, m.down, w.low_rank, t);
-        self.rows(ops.hc_silu, &[w.low_rank], t);
+        if m.down.n == 256 {
+            // The read-only final mixer has no block injection.
+            self.project(w.norm, m.down, w.low_rank, t);
+            self.rows(ops.hc_silu, &[w.low_rank], t);
+        } else {
+            self.project(w.norm, m.down, w.down_inject, t);
+            self.rows(
+                ops.hc_silu_inject,
+                &[w.down_inject, w.low_rank, w.inject],
+                t,
+            );
+        }
         self.project(w.low_rank, m.up, w.up, t);
         self.rows(ops.hc_mix, &[w.norm, w.up, w.x], t);
-    }
-
-    fn read(&mut self, c: &Connection, add_attention: bool) {
-        self.mix(&c.mixer, add_attention);
-        self.project(
-            self.scratch.norm,
-            c.inject,
-            self.scratch.inject,
-            self.batch.tokens,
-        );
     }
 
     fn ple(&mut self, p: &Ple) {
@@ -571,23 +563,15 @@ impl Step<'_> {
     fn gdn(&mut self, g: &Gdn, layer: u64) {
         let (w, b, ops) = (self.scratch, self.batch, self.ops);
         let scratch = &w.gdn_conv[layer as usize];
-        self.project(
-            w.x,
-            g.qkv,
-            if self.decode { w.raw } else { scratch.rows },
-            b.tokens,
-        );
-        self.project(w.x, g.z, w.z, b.tokens);
-        self.project(w.x, g.a, w.a, b.tokens);
-        self.project(w.x, g.b, w.b, b.tokens);
+        let projected = w.gdn_input[layer as usize];
+        self.project(w.x, g.input, projected, b.tokens);
         let conv = state::CONV + layer * state::CONV_LAYER;
         let matrix = layer * state::MATRIX_LAYER;
-        let gates = [w.a, w.b, g.a_log, g.dt_bias, w.decay, w.beta];
         let output = if self.decode {
             // Only the convolution transfer table has a reserved prefix.
             // Fresh real slots still have nonzero destinations.
             self.program.call(ops.gdn_conv_decode_direct, |c| {
-                c.buf(w.raw)
+                c.buf(projected)
                     .buf(g.conv)
                     .buf_at(b.gdn.destinations, 6u64 * 4)
                     .buf(b.positions)
@@ -604,7 +588,11 @@ impl Step<'_> {
                 &[scratch.sum, b.active, scratch.rows, w.qk],
                 b.tokens,
             );
-            self.rows(ops.gdn_gates, &gates, b.tokens);
+            self.rows(
+                ops.gdn_gates,
+                &[projected, g.a_log, g.dt_bias, w.decay, w.beta],
+                b.tokens,
+            );
             self.program.call(ops.gdn_recurrent_decode_direct, |c| {
                 c.buf(w.qk)
                     .buf(scratch.rows)
@@ -619,6 +607,11 @@ impl Step<'_> {
             });
             w.o
         } else {
+            self.rows(
+                ops.gdn_log_gates,
+                &[projected, g.a_log, g.dt_bias, w.decay, w.beta, scratch.rows],
+                b.tokens,
+            );
             self.convolution(
                 &b.gdn,
                 scratch,
@@ -633,7 +626,6 @@ impl Step<'_> {
                 b.tokens,
             );
             self.rows(ops.gdn_qk_norm, &[scratch.rows, w.qk], b.tokens);
-            self.rows(ops.gdn_log_gates, &gates, b.tokens);
             self.program.call(ops.gdn_wy_matrix_load, |c| {
                 c.state_at(self.state.sequence, matrix)
                     .buf(b.matrix_sources)
@@ -653,7 +645,7 @@ impl Step<'_> {
         };
         self.rows(
             ops.gdn_output_bf16,
-            &[output, w.z, g.norm, w.heads],
+            &[output, projected, g.norm, w.heads],
             b.tokens,
         );
         self.project(w.heads, g.out, w.y, b.tokens);
@@ -794,24 +786,26 @@ impl Step<'_> {
         let (w, b, ops) = (self.scratch, self.batch, self.ops);
         let plane = layer * state::KV_LAYER;
         let tail = state::INDEX_TAIL + layer * state::INDEX_LAYER;
-        self.project(w.x, q.q, w.qg, b.tokens);
-        self.project(w.x, q.k, w.k, b.tokens);
-        self.project(w.x, q.v, w.v, b.tokens);
-        self.project(w.x, q.index, w.index, b.tokens);
-        self.rows(ops.qsa_q_rope, &[w.qg, q.q_norm, w.trig, w.q], b.tokens);
+        let projected = w.qsa_input[layer as usize];
+        self.project(w.x, q.input, projected, b.tokens);
+        self.rows(
+            ops.qsa_q_rope,
+            &[projected, q.q_norm, w.trig, w.q],
+            b.tokens,
+        );
         self.rows(
             ops.qsa_k_rope,
-            &[w.k, q.k_norm, w.trig, w.rotated_k],
+            &[projected, q.k_norm, w.trig, w.rotated_k],
             b.tokens,
         );
         self.rows(
             ops.qsa_iq_rope,
-            &[w.index, q.iq_norm, w.trig, w.iq],
+            &[projected, q.iq_norm, w.trig, w.iq],
             b.tokens,
         );
         self.program.call(ops.qsa_kv_scatter, |c| {
             c.buf(w.rotated_k)
-                .buf(w.v)
+                .buf(projected)
                 .buf(b.kv_rows)
                 .state_at(self.state.kv, plane)
                 .dim(b.tokens)
@@ -820,7 +814,7 @@ impl Step<'_> {
         });
         if self.decode {
             self.program.call(ops.qsa_index_decode, |c| {
-                c.buf(w.index)
+                c.buf(projected)
                     .buf(b.positions)
                     .buf(b.tail_rows)
                     .state_at(self.state.sequence, tail)
@@ -830,7 +824,7 @@ impl Step<'_> {
             });
         } else {
             self.program.call(ops.qsa_index_prefill, |c| {
-                c.buf(w.index)
+                c.buf(projected)
                     .buf(b.index_rows)
                     .buf(b.index_sources)
                     .state_at(self.state.sequence, tail)
@@ -924,7 +918,7 @@ impl Step<'_> {
                 c.buf(w.split_parts)
                     .buf(w.split_lse)
                     .buf(b.split_active)
-                    .buf(w.qg)
+                    .buf(projected)
                     .buf(w.heads)
                     .dim(b.seqs)
                     .dim(QSA_SPLITS);
@@ -940,23 +934,25 @@ impl Step<'_> {
                     .dim(b.tokens)
                     .dim(b.kv_pool_pages_m1);
             });
-            self.rows(ops.qsa_attention_gate_bf16, &[w.o, w.qg, w.heads], b.tokens);
+            self.rows(
+                ops.qsa_attention_gate_bf16,
+                &[w.o, projected, w.heads],
+                b.tokens,
+            );
         }
         self.project(w.heads, q.out, w.y, b.tokens);
     }
 
     fn moe(&mut self, m: &Moe, grouped: bool, layer: usize) {
         let (w, t, ops) = (self.scratch, self.batch.tokens, self.ops);
-        self.project(w.x, m.router, w.scores, t);
-        self.rows(ops.moe_route, &[w.scores, w.experts, w.weights], t);
+        self.project(w.x, m.shared_input, w.shared_input, t);
+        self.rows(ops.moe_route, &[w.shared_input, w.experts, w.weights], t);
         if grouped {
             self.grouped_experts(m, layer);
         } else {
             self.direct_experts(m, layer);
         }
-        self.project(w.x, m.shared_gate, w.shared_gate, t);
-        self.project(w.x, m.shared_up, w.shared_up, t);
-        self.rows(ops.swiglu, &[w.shared_gate, w.shared_up, w.shared_act], t);
+        self.rows(ops.swiglu, &[w.shared_input, w.shared_act], t);
         self.project(w.shared_act, m.shared_down, w.shared, t);
         self.project(w.x, m.shared_router, w.shared_router, t);
         if self.decode {

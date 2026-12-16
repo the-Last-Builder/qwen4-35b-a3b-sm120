@@ -11,24 +11,10 @@
       "access": "in",
       "dtype": "bf16",
       "kind": "buffer",
-      "name": "a",
+      "name": "projected",
       "shape": [
         "tokens",
-        "32"
-      ],
-      "value_range": {
-        "max": 65536.0,
-        "min": -65536.0
-      }
-    },
-    {
-      "access": "in",
-      "dtype": "bf16",
-      "kind": "buffer",
-      "name": "b",
-      "shape": [
-        "tokens",
-        "32"
+        "12352"
       ],
       "value_range": {
         "max": 65536.0,
@@ -95,6 +81,22 @@
     "require_finite": true
   },
   "math": [
+    {
+      "axis": 1,
+      "end": "12320",
+      "input": "projected",
+      "op": "slice",
+      "out": "a",
+      "start": "12288"
+    },
+    {
+      "axis": 1,
+      "end": "12352",
+      "input": "projected",
+      "op": "slice",
+      "out": "b",
+      "start": "12320"
+    },
     {
       "func": "add",
       "inputs": [

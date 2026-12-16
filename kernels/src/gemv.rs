@@ -105,14 +105,21 @@ fn decode(width: u32) -> Kernel {
             // Four independent warps stream the same 4 KiB activation row
             // through cache. Keep the original eight FP32 accumulation chains.
             let xp = k.global_addr_1d(xp, lane, 16);
-            for step in 0..steps {
-                let offset = (step * 512) as i32;
-                let weights = load8(&mut k, wp, offset);
-                let input = load8(&mut k, xp, offset);
-                for j in 0..8 {
-                    sums[j] = k.fma_f32(input[j], weights[j], sums[j]);
+            // Keep at most half the K row in flight at once, without a
+            // shared-memory staging barrier or changing any dot products.
+            let start = k.const_u32(0);
+            let end = k.const_u32(2);
+            k.while_lt_u32_step(start, end, 1, |k, part| {
+                let w = k.global_addr_1d(wp, part, 2048);
+                let x = k.global_addr_1d(xp, part, 2048);
+                for offset in [0, 512, 1024, 1536] {
+                    let weights = load8(k, w, offset);
+                    let input = load8(k, x, offset);
+                    for j in 0..8 {
+                        k.fma_f32_into(sums[j], input[j], weights[j], sums[j]);
+                    }
                 }
-            }
+            });
         } else {
             let bases = &planes[stripe as usize];
             let vector_len = bases.len() as u32;
@@ -213,8 +220,9 @@ mod tests {
         let kernel = decode(2048);
         assert_eq!(kernel.launch.grid, ["cdiv(n, 4)", "m", "1"]);
         assert_eq!(kernel.launch.block, [128, 1, 1]);
-        assert_eq!(kernel.ptx.matches("ld.global.v4.b32").count(), 16);
-        assert_eq!(kernel.ptx.matches("fma.rn.f32").count(), 64);
+        let (_, body) = kernel.ptx.split_once("L_LOOP_").unwrap();
+        assert_eq!(body.matches("ld.global.v4.b32").count(), 8);
+        assert_eq!(body.matches("fma.rn.f32").count(), 32);
         assert!(!kernel.ptx.contains(".shared"));
         assert!(!kernel.ptx.contains("bar.sync"));
         assert_eq!(VOCAB.div_ceil(4), 62080);

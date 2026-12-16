@@ -1,14 +1,14 @@
 .version 8.7
 .target sm_120a
 .address_size 64
-.visible .entry vk_qsa_index_prefill(.param .u64 index, .param .u64 rows, .param .u64 sources, .param .u64 tail, .param .u64 sums, .param .u64 mean, .param .u32 groups, .param .u32 seq_slots_m1, .param .u32 max_rows)
+.visible .entry vk_qsa_index_prefill(.param .u64 projected, .param .u64 rows, .param .u64 sources, .param .u64 tail, .param .u64 sums, .param .u64 mean, .param .u32 groups, .param .u32 seq_slots_m1, .param .u32 max_rows)
 {
     .reg .pred %p<7>;
     .reg .b16 %h<5>;
     .reg .b32 %r<20>;
     .reg .b64 %rd<41>;
     .reg .f32 %f<15>;
-    ld.param.u64 %rd0, [index];
+    ld.param.u64 %rd0, [projected];
     ld.param.u64 %rd1, [rows];
     ld.param.u64 %rd2, [sources];
     ld.param.u64 %rd3, [tail];
@@ -40,10 +40,10 @@ L_ENDIF_0:
     mul.wide.u32 %rd11, %r9, 4;
     add.u64 %rd12, %rd1, %rd11;
     ld.global.u32 %r10, [%rd12];
-    mul.wide.u32 %rd13, %r10, 1280;
+    mul.wide.u32 %rd13, %r10, 19712;
     mad.wide.u32 %rd14, %r6, 2, %rd13;
     add.u64 %rd15, %rd0, %rd14;
-    add.u64 %rd16, %rd15, 1024;
+    add.u64 %rd16, %rd15, 19456;
     mov.f32 %f2, 0f00000000;
     setp.lt.u32 %p3, %r10, %r4;
     @!%p3 bra L_ENDIF_1;
@@ -57,10 +57,10 @@ L_ENDIF_1:
     mul.wide.u32 %rd17, %r12, 4;
     add.u64 %rd18, %rd1, %rd17;
     ld.global.u32 %r13, [%rd18];
-    mul.wide.u32 %rd19, %r13, 1280;
+    mul.wide.u32 %rd19, %r13, 19712;
     mad.wide.u32 %rd20, %r6, 2, %rd19;
     add.u64 %rd21, %rd0, %rd20;
-    add.u64 %rd22, %rd21, 1024;
+    add.u64 %rd22, %rd21, 19456;
     mov.f32 %f5, 0f00000000;
     setp.lt.u32 %p4, %r13, %r4;
     @!%p4 bra L_ENDIF_2;
@@ -74,10 +74,10 @@ L_ENDIF_2:
     mul.wide.u32 %rd23, %r15, 4;
     add.u64 %rd24, %rd1, %rd23;
     ld.global.u32 %r16, [%rd24];
-    mul.wide.u32 %rd25, %r16, 1280;
+    mul.wide.u32 %rd25, %r16, 19712;
     mad.wide.u32 %rd26, %r6, 2, %rd25;
     add.u64 %rd27, %rd0, %rd26;
-    add.u64 %rd28, %rd27, 1024;
+    add.u64 %rd28, %rd27, 19456;
     mov.f32 %f8, 0f00000000;
     setp.lt.u32 %p5, %r16, %r4;
     @!%p5 bra L_ENDIF_3;
@@ -91,10 +91,10 @@ L_ENDIF_3:
     mul.wide.u32 %rd29, %r18, 4;
     add.u64 %rd30, %rd1, %rd29;
     ld.global.u32 %r19, [%rd30];
-    mul.wide.u32 %rd31, %r19, 1280;
+    mul.wide.u32 %rd31, %r19, 19712;
     mad.wide.u32 %rd32, %r6, 2, %rd31;
     add.u64 %rd33, %rd0, %rd32;
-    add.u64 %rd34, %rd33, 1024;
+    add.u64 %rd34, %rd33, 19456;
     mov.f32 %f11, 0f00000000;
     setp.lt.u32 %p6, %r19, %r4;
     @!%p6 bra L_ENDIF_4;

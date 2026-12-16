@@ -1,11 +1,11 @@
 {
-  "cubin_sha256": "8fbc25dc5f0824abc543216eba97483ee075b9e4548814974d510d54e7306c6e",
+  "cubin_sha256": "6b8a2fa6b52181a89496b37e9e3b2a6145d47fa45db49ef06a2da2c393ee0990",
   "entry": "vk_qsa_kv_scatter",
   "format_version": 1,
   "launch_sha256": "b8daa66563c3d8082df801df838713a67b0cf918654059a4e093a4f6a92eedd9",
   "multicast_verified": false,
-  "ptx_sha256": "52d97f25282036e71d024e50221e9deea5c4c1bd1cdfc75078dfa95b9c74754c",
+  "ptx_sha256": "17f7dfc44238c5391411a39ebb995e403196b38c5a1f82978b7cd8c143e69e05",
   "solver": "dual",
-  "spec_sha256": "890b49c9ac9b031394600d61e7898b564b741b985b6123b1b65ec853e22f306d",
+  "spec_sha256": "0362410b02698c5ef90e8a26881a412b63b0d02faa1d2df3529494c934371337",
   "target_sm": "sm_120a"
 }

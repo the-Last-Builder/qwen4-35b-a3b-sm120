@@ -15,10 +15,10 @@
       "access": "in",
       "dtype": "bf16",
       "kind": "buffer",
-      "name": "raw",
+      "name": "projected",
       "shape": [
         "tokens",
-        "8192"
+        "12352"
       ],
       "value_range": {
         "max": 65536.0,
@@ -189,6 +189,14 @@
         "1",
         "1"
       ]
+    },
+    {
+      "axis": 1,
+      "end": "8192",
+      "input": "projected",
+      "op": "slice",
+      "out": "raw",
+      "start": "0"
     },
     {
       "input": "raw",

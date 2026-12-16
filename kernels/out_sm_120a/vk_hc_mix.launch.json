@@ -2,12 +2,12 @@
   "entry": "vk_hc_mix",
   "target_sm": "sm_120a",
   "grid": [
-    "8*tokens",
-    "1",
+    "tokens",
+    "16",
     "1"
   ],
   "block": [
-    32,
+    128,
     1,
     1
   ],
