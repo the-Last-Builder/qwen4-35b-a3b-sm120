@@ -1,10 +1,10 @@
 {
-  "cubin_sha256": "85c98ea30c5fde45916dbd240640a4acc0a318e7d496d5d2e5ddd4197857ef6f",
+  "cubin_sha256": "7cc4cb93b3404ad8217e3f91eeac275f392e58292b25ea0f1773b172065990d3",
   "entry": "vk_moe_fp8_grouped_down_mma",
   "format_version": 1,
-  "launch_sha256": "39ada76700aff2a9177839b8ac6204e456c3638cef3e3d56646822ef7265e22c",
+  "launch_sha256": "b4cb70ee91c9178ff8918fde236a1a81f93690c4db67ae32d3e3f327789ee50a",
   "multicast_verified": false,
-  "ptx_sha256": "57b9759a669369925551e3414517c7e24fdd51b011ac00d6b218e4bdd9b86087",
+  "ptx_sha256": "91f447f9575ea20f1c70b3fd2997b35f2a5f4e7f1a55431200f2dfb6ffc4e544",
   "solver": "dual",
   "spec_sha256": "6d94b8cf691200abfbdbc95b10e733f8c98351cf2d9b09d8cd588a9343904f18",
   "target_sm": "sm_120a"
