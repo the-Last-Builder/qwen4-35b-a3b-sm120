@@ -286,13 +286,9 @@ pub fn block_sum(k: &mut KernelBuilder, acc: RegF32, threads: u32) -> RegF32 {
 }
 
 pub fn write_partials(k: &mut KernelBuilder, acc: RegF32, threads: u32) -> Reg32 {
-    write_named_partials(k, acc, threads, "partials")
-}
-
-pub fn write_named_partials(k: &mut KernelBuilder, acc: RegF32, threads: u32, name: &str) -> Reg32 {
     let sum = k.warp_reduce_sum_f32(acc);
     let warps = threads / 32;
-    let smem = k.declare_shared(name, SmemAlign::B4, "f32", 4, warps);
+    let smem = k.declare_shared("partials", SmemAlign::B4, "f32", 4, warps);
     let base = k.smem_base(&smem);
     let warp = k.warpid();
     let lane = k.laneid();

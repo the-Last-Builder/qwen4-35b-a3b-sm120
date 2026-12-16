@@ -70,7 +70,8 @@
       "name": "y",
       "shape": [
         "tokens",
-        "4096"
+        "32",
+        "128"
       ]
     },
     {
@@ -133,186 +134,12 @@
       ]
     },
     {
-      "input": "o",
-      "op": "reshape",
-      "out": "vectors",
-      "shape": [
-        "tokens",
-        "32",
-        "16",
-        "8"
-      ]
-    },
-    {
-      "func": "mul",
-      "inputs": [
-        "vectors",
-        "vectors"
-      ],
-      "op": "pointwise",
-      "out": "sq"
-    },
-    {
-      "axis": 3,
-      "end": "1",
-      "input": "sq",
-      "op": "slice",
-      "out": "sum0",
-      "start": "0"
-    },
-    {
-      "axis": 3,
-      "end": "2",
-      "input": "sq",
-      "op": "slice",
-      "out": "term1",
-      "start": "1"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "sum0",
-        "term1"
-      ],
-      "op": "pointwise",
-      "out": "sum1"
-    },
-    {
-      "axis": 3,
-      "end": "3",
-      "input": "sq",
-      "op": "slice",
-      "out": "term2",
-      "start": "2"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "sum1",
-        "term2"
-      ],
-      "op": "pointwise",
-      "out": "sum2"
-    },
-    {
-      "axis": 3,
-      "end": "4",
-      "input": "sq",
-      "op": "slice",
-      "out": "term3",
-      "start": "3"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "sum2",
-        "term3"
-      ],
-      "op": "pointwise",
-      "out": "sum3"
-    },
-    {
-      "axis": 3,
-      "end": "5",
-      "input": "sq",
-      "op": "slice",
-      "out": "term4",
-      "start": "4"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "sum3",
-        "term4"
-      ],
-      "op": "pointwise",
-      "out": "sum4"
-    },
-    {
-      "axis": 3,
-      "end": "6",
-      "input": "sq",
-      "op": "slice",
-      "out": "term5",
-      "start": "5"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "sum4",
-        "term5"
-      ],
-      "op": "pointwise",
-      "out": "sum5"
-    },
-    {
-      "axis": 3,
-      "end": "7",
-      "input": "sq",
-      "op": "slice",
-      "out": "term6",
-      "start": "6"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "sum5",
-        "term6"
-      ],
-      "op": "pointwise",
-      "out": "sum6"
-    },
-    {
-      "axis": 3,
-      "end": "8",
-      "input": "sq",
-      "op": "slice",
-      "out": "term7",
-      "start": "7"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "sum6",
-        "term7"
-      ],
-      "op": "pointwise",
-      "out": "sum7"
-    },
-    {
-      "input": "sum7",
-      "op": "reshape",
-      "out": "lanes",
-      "shape": [
-        "tokens",
-        "32",
-        "16"
-      ]
-    },
-    {
       "axis": 2,
-      "input": "lanes",
+      "eps": 9.999999974752427e-7,
+      "input": "o",
       "keepdims": true,
-      "kind": "sum",
+      "kind": "mean_sq",
       "op": "reduce",
-      "out": "total"
-    },
-    {
-      "const_f64": 0.0078125,
-      "func": "scale",
-      "inputs": [
-        "total"
-      ],
-      "op": "pointwise",
-      "out": "mean"
-    },
-    {
-      "const_f64": 9.999999974752427e-7,
-      "func": "add",
-      "inputs": [
-        "mean"
-      ],
-      "op": "pointwise",
       "out": "var"
     },
     {
@@ -364,16 +191,7 @@
         "prod"
       ],
       "op": "pointwise",
-      "out": "rounded"
-    },
-    {
-      "input": "rounded",
-      "op": "reshape",
-      "out": "y",
-      "shape": [
-        "tokens",
-        "4096"
-      ]
+      "out": "y"
     }
   ]
 }

@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_wy_gather_out",
-      "sha256": "0a7dada7e7065c099bcbded8ed1fdcca297cf89740994272a7bdb531b09d191e",
+      "sha256": "ef0f75331be40b71848c25bb02e2599416102cc346c9025e58378b3669745e88",
       "source": "vk_gdn_wy_gather_out.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -23,7 +23,7 @@
           "entry": "vk_gdn_wy_gather_out",
           "grid": [
             {
-              "Const": 4
+              "Const": 32
             },
             {
               "Param": 5

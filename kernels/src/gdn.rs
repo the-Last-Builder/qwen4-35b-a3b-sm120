@@ -350,19 +350,14 @@ pub(super) fn output(layout: Output) -> Kernel {
     let y = s.bf16(
         &mut k,
         "y",
-        if compact {
-            &["tokens", "4096"]
-        } else {
-            &physical
-        },
+        &physical,
         if prefill { "in_out" } else { "out" },
     );
-    if let Some(rows) = source_rows {
+    if compact {
         s.dim(&mut k, "tokens", 1, MAX_BATCH_TOKENS);
-        wy_gather(&mut s, &mut k, [o, rows, z, weight, y]);
-        return s.finish(k, "prefill", ["4", "tokens", "1"], 128);
+    } else {
+        s.tokens(&mut k);
     }
-    s.tokens(&mut k);
     let h = k.ctaid_x();
     let t = k.ctaid_y();
     let row = k.mad_lo_u32_imm(t, 32, h);
@@ -374,8 +369,18 @@ pub(super) fn output(layout: Output) -> Kernel {
     }
     let head = k.mad_lo_u32_imm(packed, 32, h);
     let tid = reduction_thread(&mut k);
-    let i = k.mad_lo_u32_imm(row, 128, tid);
-    let v = load_f32(&mut k, o, i);
+    let v = if let Some(rows) = source_rows {
+        let idx = id_at(&mut k, rows, t);
+        let chunk = k.shr_u32_imm(idx, 6);
+        let token = k.and_b32_imm(idx, 63);
+        let head = k.mad_lo_u32_imm(chunk, 32, h);
+        let r = k.mad_lo_u32_imm(head, 64, token);
+        let i = k.mad_lo_u32_imm(r, 128, tid);
+        load(&mut k, o, i)
+    } else {
+        let i = k.mad_lo_u32_imm(row, 128, tid);
+        load_f32(&mut k, o, i)
+    };
     // The attention output is BF16 at the RMSNorm input. Keep the normalization,
     // learned weight and sigmoid product in FP32 until the output store.
     let (v, input) = if matches!(layout, Output::Materialized) {
@@ -436,84 +441,14 @@ pub(super) fn output(layout: Output) -> Kernel {
     }
     s.finish(
         k,
-        if prefill { "prefill" } else { "stage" },
+        if prefill || compact {
+            "prefill"
+        } else {
+            "stage"
+        },
         ["32", "tokens", "1"],
         128,
     )
-}
-
-// Two independent 16-lane groups per warp; each lane owns eight consecutive
-// BF16 channels. XOR distances below 16 never cross a head boundary.
-fn wy_gather(s: &mut OpSpec, k: &mut KernelBuilder, [o, rows, z, weight, y]: [Reg64; 5]) {
-    k.maxnreg(48);
-    let tile = k.ctaid_x();
-    let t = k.ctaid_y();
-    let tid = reduction_thread(k);
-    let group = k.shr_u32_imm(tid, 4);
-    let h = k.mad_lo_u32_imm(tile, 8, group);
-    let lane_in_head = k.and_b32_imm(tid, 15);
-    let idx = id_at(k, rows, t);
-    let chunk = k.shr_u32_imm(idx, 6);
-    let token = k.and_b32_imm(idx, 63);
-    let head = k.mad_lo_u32_imm(chunk, 32, h);
-    let r = k.mad_lo_u32_imm(head, 64, token);
-    let src = k.global_addr_2d(o, r, 256, lane_in_head, 16);
-    let vector = k.mad_lo_u32_imm(h, 16, lane_in_head);
-    let gate = k.global_addr_2d(z, t, 24704, vector, 16);
-    let w = k.global_addr_1d(weight, lane_in_head, 16);
-    let thread = k.tid_x();
-    let slot = k.mad_lo_u32_imm(tile, 128, thread);
-    let dst = k.global_addr_2d(y, t, 8192, slot, 16);
-    let values = load8(k, src, 0);
-    let logits = k.ld_global_v4_b32(gate, 16384);
-    let weights = k.ld_global_v4_b32(w, 0);
-    let mut sum = k.const_f32(0.);
-    for v in values {
-        sum = k.fma_f32(v, v, sum);
-    }
-    for offset in [8, 4, 2, 1] {
-        let other = k.shfl_bfly_f32(sum, offset);
-        sum = k.add_f32(sum, other);
-    }
-    let scale = k.const_f32(1. / 128.);
-    let eps = k.const_f32(EPSILON);
-    let var = k.fma_f32(sum, scale, eps);
-    let inv = k.rsqrt_approx_f32(var);
-    let coeff = unpack8(k, weights);
-    let gates = unpack8(k, logits).map(|x| sigmoid(k, x));
-    let result = std::array::from_fn(|i| {
-        let norm = k.mul_f32(values[i], inv);
-        let weighted = k.mul_f32(norm, coeff[i]);
-        k.mul_f32(weighted, gates[i])
-    });
-    store8(k, dst, 0, result);
-    s.math.extend([
-        reshape("vectors", "o", &["tokens", "32", "16", "8"]),
-        pw("sq", "mul", &["vectors", "vectors"]),
-        slice("sum0", "sq", 3, 0, 1),
-    ]);
-    for i in 1..8 {
-        let term = format!("term{i}");
-        s.math.push(slice(&term, "sq", 3, i, i + 1));
-        s.math.push(pw(
-            &format!("sum{i}"),
-            "add",
-            &[&format!("sum{}", i - 1), &term],
-        ));
-    }
-    s.math.extend([
-        reshape("lanes", "sum7", &["tokens", "32", "16"]),
-        json!({"op":"reduce","kind":"sum","out":"total","input":"lanes","axis":2,"keepdims":true}),
-        constant("mean", "scale", "total", 1. / 128.),
-        constant("var", "add", "mean", f64::from(EPSILON)),
-        pw("inv", "rsqrt", &["var"]),
-        pw("scaled", "mul", &["o", "inv"]),
-        pw("weighted", "mul", &["scaled", "weight"]),
-        pw("gate", "sigmoid", &["z"]),
-        pw("prod", "mul", &["weighted", "gate"]),
-        pw("rounded", "cast_bf16", &["prod"]),
-        reshape("y", "rounded", &["tokens", "4096"]),
-    ]);
 }
 
 fn conv_silu() -> Kernel {

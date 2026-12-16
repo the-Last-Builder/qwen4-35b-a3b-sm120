@@ -296,11 +296,10 @@ fn check(lengths: &[usize]) {
                     assert!(actual[j].is_finite());
                     output_error = output_error.max((f64::from(actual[j]) - expected[j]).abs());
                     let gathered = bf16(&data["y"], idx * D + j);
-                    let expected_bits = f32_to_bf16_rn(actual[j] * scale * 0.5);
-                    let actual_bits = f32_to_bf16_rn(gathered);
-                    assert!(
-                        expected_bits.abs_diff(actual_bits) <= 1,
-                        "gather t={t} h={h} j={j}: expected {expected_bits}, got {actual_bits}"
+                    assert_eq!(
+                        f32_to_bf16_rn(actual[j] * scale * 0.5),
+                        f32_to_bf16_rn(gathered),
+                        "gather t={t} h={h} j={j}"
                     );
                 }
             }

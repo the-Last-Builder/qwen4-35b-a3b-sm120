@@ -154,7 +154,7 @@ For decode, fuse convolution SiLU with Q/K normalization, attention residual add
   `inverse:bf16[2048*chunks,64], w_raw:bf16[4096*chunks,64], u_raw:bf16[4096*chunks,64], out w:bf16[2048*chunks,128], out u:bf16[2048*chunks,128], chunks:u32`
 * **`vk_gdn_wy_chunked_mma` · `vk_gdn_wy_chunked_mma.cubin` · grid `[seqs,32,8]` · 128 threads**
   `u:bf16[chunks,32,64,128], w:bf16[chunks,32,64,128], q:bf16[chunks,16,64,128], a:bf16[chunks,32,64,64], kt:bf16[chunks,32,128,64], p:f32[chunks,32,64], decay:f32[chunks,32], starts:u32[seqs], counts:u32[seqs], io state:f32[seqs,32,128,128], out out:bf16[chunks,32,64,128], chunks:u32, seqs:u32`
-* **`vk_gdn_wy_gather_out` · `vk_gdn_wy_gather_out.cubin` · grid `[4,tokens,1]` · 128 threads**
+* **`vk_gdn_wy_gather_out` · `vk_gdn_wy_gather_out.cubin` · grid `[32,tokens,1]` · 128 threads**
   `o_chunk:bf16[224,32,64,128], source_rows:u32[tokens], projected:bf16[tokens,12352], weight:bf16[128], out y:bf16[tokens,32,128], tokens:u32`
 * **`vk_gdn_matrix_commit` · `vk_gdn_matrix_commit.cubin` · grid `[chunks,1,1]` · 512 threads**
   `matrix:f32[chunks,2048], destinations:u32[chunks], io state:f32[7880 * seq_slots_m1 + 256,2048], chunks:u32, seq_slots_m1:u32`
