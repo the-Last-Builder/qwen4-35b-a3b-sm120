@@ -110,8 +110,7 @@ fn mma_attention(
 ) {
     const PITCH: u32 = 512 + 16;
     const PLANE: u32 = 16 * PITCH;
-    // Four resident CTAs fit at this register budget. On CUDA 13.0 it
-    // also keeps three independent K fragments in flight without spills.
+    const STAGE: u32 = 2 * PLANE;
     k.maxnreg(128);
     let kv_head = k.ctaid_x();
     let token = k.ctaid_y();
@@ -132,14 +131,11 @@ fn mma_attention(
     });
     // A 16-byte pad rotates the eight row addresses of each ldmatrix
     // through disjoint four-bank groups. Copies touch only the 512 data bytes.
-    let tile = k.declare_shared("tile", SmemAlign::B16, "b8", 1, 2 * PLANE);
+    let tile = k.declare_shared("tile", SmemAlign::B16, "b8", 1, 2 * STAGE);
     let tile = k.smem_base(&tile);
     let dst = k.mad_lo_u32_imm(warp, PITCH, tile);
     let dst = k.mad_lo_u32_imm(lane, 16, dst);
-    // Only the page index and physical row change between tiles.
-    let pages = k.global_addr_1d(table, token, page_count * 4);
-    let base = k.mad_lo_u32_imm(kv_head, 32, lane);
-    let kv = kv.map(|ptr| k.global_addr_1d(ptr, base, 16));
+    let channel = k.mad_lo_u32_imm(kv_head, 32, lane);
     let bytes = k.const_u32(16);
     let row16 = k.and_b32_imm(lane, 15);
     let row8 = k.and_b32_imm(lane, 7);
@@ -153,8 +149,9 @@ fn mma_attention(
     let m = k.const_f32(-1.0e30);
     let l = k.const_f32(0.);
     let mut acc: [_; 8] = std::array::from_fn(|_| MmaAcc::zero(k));
-    let start = k.const_u32(0);
-    k.while_lt_u32_step(start, keys, 16, |k, j| {
+    // Form page and K/V addresses here: carrying three adjusted pointers
+    // across the loop spills a register in the 128-register prefill kernel.
+    let issue = |k: &mut KernelBuilder, j, dst| {
         let first = k.add_u32(j, warp);
         for group in 0..4 {
             // Clamp before looking up the page, including whole missing
@@ -162,18 +159,40 @@ fn mma_attention(
             let rank = k.add_u32_imm(first, 4 * group);
             let rank = k.min_u32(rank, last);
             let index = k.shr_u32_imm(rank, 2);
-            let page = id_at(k, pages, index);
+            let index = k.mad_lo_u32_imm(token, page_count, index);
+            let page = id_at(k, table, index);
             let page = k.min_u32(page, last_page);
             let offset = k.and_b32_imm(rank, 3);
             let id = k.mad_lo_u32_imm(page, 4, offset);
             for (plane, src) in kv.into_iter().enumerate() {
-                let ptr = k.global_addr_1d(src, id, 1024);
+                let ptr = k.global_addr_2d(src, id, 1024, channel, 16);
                 let addr = k.add_u32_imm(dst, 4 * group * PITCH + plane as u32 * PLANE);
                 k.cp_async_16b_zfill(addr, ptr, bytes);
             }
         }
         k.cp_async_commit_group();
-        k.cp_async_wait_group(0);
+    };
+    // Every batch entry has at least one key, including dummy splits.
+    let start = k.const_u32(0);
+    issue(k, start, dst);
+    let stage = k.const_u32(0);
+    k.while_lt_u32_step(start, keys, 16, |k, j| {
+        let next = k.add_u32_imm(j, 16);
+        let more = k.setp_lt_u32(next, keys);
+        k.if_else(
+            more,
+            |k| {
+                let one = k.const_u32(1);
+                let other = k.sub_u32(one, stage);
+                let dst = k.mad_lo_u32_imm(other, STAGE, dst);
+                issue(k, next, dst);
+                // Only the next tile may remain in flight during QK and PV.
+                k.cp_async_wait_group(1);
+            },
+            |k| k.cp_async_wait_group(0),
+        );
+        let ks = k.mad_lo_u32_imm(stage, STAGE, ks);
+        let vs = k.mad_lo_u32_imm(stage, STAGE, vs);
         k.bar_sync();
 
         let mut dots = [MmaAcc::zero(k), MmaAcc::zero(k)];
@@ -228,8 +247,11 @@ fn mma_attention(
             tile.mma_bf16(k, [lo, lo, hi, hi], b);
         }
         k.assign_f32(m, next);
+        // All warps must finish reading this stage before it can be refilled.
         k.bar_sync();
+        k.xor_b32_imm_into(stage, stage, 1);
     });
+    k.cp_async_wait_group(0);
     let col = k.mad_lo_u32_imm(warp, 64, pair);
     let dst = k.global_addr_2d(out, row, 1024, col, 4);
     for (i, tile) in acc.iter().enumerate() {
