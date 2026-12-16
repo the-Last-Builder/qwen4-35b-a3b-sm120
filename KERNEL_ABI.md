@@ -1,12 +1,12 @@
 # Qwen4 text kernel ABI · sm_120a
 
-The package requires **123 custom entries** and cuBLASLt. Each entry uses its own module. Only a complete, validated `kernels/out_sm_120a/manifest.json` enables the CLI. The canonical manifest includes only graph-reachable symbols, including direct and grouped FP8 expert projections and four BF16 boundary variants.
+The package requires **100 custom entries** and cuBLASLt. Each entry uses its own module. Only a complete, validated `kernels/out_sm_120a/manifest.json` enables the CLI. The canonical manifest includes only graph-reachable symbols, including direct and grouped FP8 expert projections and four BF16 boundary variants.
 
 ## Artifact contract
 
 The manifest is UTF-8 JSON with `target_sm: "sm_120a"` and `kernels: [...]`. A unique `op_name` denotes `symbol = "vk_" + op_name`. Each record specifies `variant` (`reference`, `stage`, `decode`, `prefill`, `strided`, `paged`, `parallel`, `ranked`, `indexed`, `window`, `decode_opt` or `fused`), `cubin`, `vkcert`, `candidate` (canonical `<symbol>.cubin`, `<symbol>.cubin.vkcert.json`, `<symbol>.candidate.json`), `cubin_sha256`, `vkcert_sha256`, ordered `params` names, string `grid` axes, integer `block` axes, `regs` in 1–255 and `spills` equal to zero. The candidate is not loaded as executable code.
 
-The native certificate has `format_version=1`, `solver="z3"` or `solver="dual"`, `target_sm="sm_120a"`, `entry=symbol`, `multicast_verified=false`, and binds the cubin and mandatory sibling `.ptx`, `.spec.json`, and `.launch.json` by nonzero lowercase SHA-256. All five file hashes are checked against actual bytes. The launch must agree with the manifest and the package; ordered parameter names, scalar vs pointer kind, types and access modes must match the certified OpSpec. VeriKernel issues this sidecar after the five verification domains pass; a `status` string is not a certificate. The loader does not rerun solvers, sign manifests or prove cross-launch data invariants.
+The native certificate has `format_version=1`, `solver="dual"`, `target_sm="sm_120a"`, `entry=symbol`, `multicast_verified=false`, and binds the cubin and mandatory sibling `.ptx`, `.spec.json`, and `.launch.json` by nonzero lowercase SHA-256. All five file hashes are checked against actual bytes. The launch must agree with the manifest and the package; ordered parameter names, scalar vs pointer kind, types and access modes must match the certified OpSpec. VeriKernel issues this sidecar after the five verification domains pass; a `status` string is not a certificate. The loader does not rerun solvers, sign manifests or prove cross-launch data invariants.
 
 ## Caller contracts
 
@@ -23,8 +23,7 @@ The native certificate has `format_version=1`, `solver="z3"` or `solver="dual"`,
 - For physical page `P=page_table[s,p/32]`, position `r=p%32`, scatter K/V rows `[660*P+r,660*P+32+r]` and only completed I rows `2640*P+r/4`. Decode updates tail row `126080*u`. Prefill gathers new index rows per touched group, adding the previous FP32 sum only for a continuation of a partial group. Bind `max_rows=8192` to the indexed tables. Missing group members and empty gather tails use the virtual zero row at `max_rows`; no extra allocation or initialization is required. Commit the final sum once per segment. Guard I scatter by `completed_groups>0`; publishing an incomplete group would leak future state.
 - `n=floor((p+1)/4)`. Round `max(512,max n)` up to a power of two, capped at `max(512,ceil(max_model_len/4))`, to obtain the score stride `max_groups`. A 16,384-token context therefore uses only 512, 1024, 2048 and 4096 as score strides. Positions and valid group counts stay exact: ranks at or above `n` receive score `-1`. For logical group `g` on page `P=page_table[s,g/8]`, use `i_rows=2640*P+g%8` and `group_rows=165*P+g%8` with respective strides `max_groups` and `group_stride`. Gather rounds `max_groups` up to the first supported stride in 512, 1024, 2048, 4096, 262144. Its trailing `max_groups` guard is op-local. Ranks are identity indices. Select `min(n,512)` complete groups, then append the partial tail if `(p+1)%4>0`. `kv_lens=4*min(n,512)+(p+1)%4`. The attention gate follows the FP32 online softmax. Unused page codes are zeroed.
 - The four fixed-width `qsa_topk_select` launches require `max_groups` equal to their suffix. Other strides use the variable-width kernel. For `n<=512` return the identity prefix and zero-fill; otherwise sort scores descending with lower IDs first on ties. The router uses the same bitonic ordering on 256 probabilities and renormalizes the first eight in rank order before rounding to BF16. Its warp sum and approximate base-two exponential can round differently from the serial router.
-- Dense BF16 `X Wᵀ` uses `m=tokens`, except `m=seqs` at the LM head. **Prefill is unchanged**: the original GEMV for `m=1`, cuBLASLt for `m>=2`. In both decode programs, `m=1` selects `_single` except for the scalar router (`k=2048,n=1`), which retains `_1r`. All wide `_single` projections require `n` divisible by the CTA row count (8 for `k=256,512`, 4 for `k=2048,4096`); `k=8192` still uses a 256-thread block per output. The vocabulary head uses 62,080 CTAs at `m=1`.
-- **Decode `2<=m<=8`** uses the static `[n,k]` weight shape to select a `_batch` entry. Each warp computes one output column for every active token. `x` and `w` require 16-byte alignment. The certified flat output `[n*m]` is row-major `out[r*n+j]` with no padding. No grid axis depends on `m`. At `m>=9` decode uses cuBLASLt. FP32 reduction orders can change BF16 rounding. See the [decode GEMV report](kernels/WAVE15A_DECODE_GEMV_REPORT.md).
+- All BF16 dense projections select GEMV for `m=1` and cuBLASLt `X Wᵀ` when `m>=2`. The LM head uses `m=seqs`, not packed tokens. The graph selects the GEMV using the static weight shape `[n,k]`, leaving the launch guard for `m`. For `n<=1024` or `k=8192`, the deployed `_1r` CTAs compute one output using 256 threads and eight shared FP32 warp sums. At `k=8192` each thread loads four aligned vectors per operand. For the other projections one warp owns one output. Each CTA streams eight rows at `k=256,512` or four rows at `k=2048,4096` with no shared memory. The vocabulary head uses 62,080 CTAs at `m=1`. Different FP32 reduction orders can change BF16 rounding.
 - Both decode programs use `hc_mix` with one channel per thread. Both prefill programs use `hc_mix_prefill` with eight adjacent channels per thread. The four streams are accumulated in the same order, scaled by 0.25 and rounded to BF16.
 - `WeightBind::concat(0, ...)` packs independent BF16 weight rows. Each `projected` argument points to the **start** of the matching row-major output matrix, not to a column offset. Within each row the GDN boundaries are `[0,8192,12288,12320,12352]` for QKV/Z/A/B, QSA `[0,8192,8704,9216,9856]` for Q-with-gate/K/V/index QK, shared MoE `[0,512,1024,1280]` for gate/up/router, and HC `[0,256,260]` for down/inject. The shared scalar router and final read-only mixer stay independent. In prefill `gdn_log_gates` reads only A and B from the projection and writes only FP32 log decay and beta. Both prefill and decode read QKV directly from the packed row.
 - FP8 expert scales are per 128×128 weight block and dynamic per 1×128 activation block. Direct projections use 16 output rows per CTA and quantize packed inputs and post-SwiGLU activations with E4M3 rounding widened to BF16. For each contraction multiply each FP32 block partial by both scales. Eight 512-wide ranks flatten into two 2048-wide rows per token: quantize in two contiguous halves, each with `tokens` rows. The shared expert uses BF16 projections. Direct decode and ungrouped prefill assign eight lanes to each expert output row and sum them by XOR distances 4, 2 and 1. Reassociation can change FP32 rounding.
@@ -68,40 +67,6 @@ For decode, fuse convolution SiLU with Q/K normalization, attention residual add
   `x:bf16[m,4096], w:bf16[n,4096], out out:bf16[m,n], n:u32, m:u32`
 * **`vk_decode_gemv_bf16_k8192_1r` · `vk_decode_gemv_bf16_k8192_1r.cubin` · grid `[n,m,1]` · 256 threads**
   `x:bf16[m,8192], w:bf16[n,8192], out out:bf16[m,n], n:u32, m:u32`
-* **`vk_decode_gemv_bf16_k256_single` · `vk_decode_gemv_bf16_k256_single.cubin` · grid `[cdiv(n, 8),1,1]` · 256 threads**
-  `x:bf16[m,256], w:bf16[n,256], out out:bf16[m,n], n:u32, m:u32`
-* **`vk_decode_gemv_bf16_k512_single` · `vk_decode_gemv_bf16_k512_single.cubin` · grid `[cdiv(n, 8),1,1]` · 256 threads**
-  `x:bf16[m,512], w:bf16[n,512], out out:bf16[m,n], n:u32, m:u32`
-* **`vk_decode_gemv_bf16_k2048_single` · `vk_decode_gemv_bf16_k2048_single.cubin` · grid `[cdiv(n, 4),1,1]` · 128 threads**
-  `x:bf16[m,2048], w:bf16[n,2048], out out:bf16[m,n], n:u32, m:u32`
-* **`vk_decode_gemv_bf16_k4096_single` · `vk_decode_gemv_bf16_k4096_single.cubin` · grid `[cdiv(n, 4),1,1]` · 128 threads**
-  `x:bf16[m,4096], w:bf16[n,4096], out out:bf16[m,n], n:u32, m:u32`
-* **`vk_decode_gemv_bf16_k8192_single` · `vk_decode_gemv_bf16_k8192_single.cubin` · grid `[n,1,1]` · 256 threads**
-  `x:bf16[m,8192], w:bf16[n,8192], out out:bf16[m,n], n:u32, m:u32`
-* **`vk_decode_gemv_bf16_k256_n8192_batch` · `vk_decode_gemv_bf16_k256_n8192_batch.cubin` · grid `[cdiv(n, 4),1,1]` · 128 threads**
-  `x:bf16[m,256], w:bf16[n,256], out out:bf16[8192*m], n:u32, m:u32`
-* **`vk_decode_gemv_bf16_k512_n2048_batch` · `vk_decode_gemv_bf16_k512_n2048_batch.cubin` · grid `[cdiv(n, 4),1,1]` · 128 threads**
-  `x:bf16[m,512], w:bf16[n,512], out out:bf16[2048*m], n:u32, m:u32`
-* **`vk_decode_gemv_bf16_k2048_n12352_batch` · `vk_decode_gemv_bf16_k2048_n12352_batch.cubin` · grid `[cdiv(n, 4),1,1]` · 128 threads**
-  `x:bf16[m,2048], w:bf16[n,2048], out out:bf16[12352*m], n:u32, m:u32`
-* **`vk_decode_gemv_bf16_k2048_n1280_batch` · `vk_decode_gemv_bf16_k2048_n1280_batch.cubin` · grid `[cdiv(n, 4),1,1]` · 128 threads**
-  `x:bf16[m,2048], w:bf16[n,2048], out out:bf16[1280*m], n:u32, m:u32`
-* **`vk_decode_gemv_bf16_k2048_n1_batch` · `vk_decode_gemv_bf16_k2048_n1_batch.cubin` · grid `[n,1,1]` · 32 threads**
-  `x:bf16[m,2048], w:bf16[n,2048], out out:bf16[1*m], n:u32, m:u32`
-* **`vk_decode_gemv_bf16_k2048_n2048_batch` · `vk_decode_gemv_bf16_k2048_n2048_batch.cubin` · grid `[cdiv(n, 4),1,1]` · 128 threads**
-  `x:bf16[m,2048], w:bf16[n,2048], out out:bf16[2048*m], n:u32, m:u32`
-* **`vk_decode_gemv_bf16_k2048_n248320_batch` · `vk_decode_gemv_bf16_k2048_n248320_batch.cubin` · grid `[cdiv(n, 4),1,1]` · 128 threads**
-  `x:bf16[m,2048], w:bf16[n,2048], out out:bf16[248320*m], n:u32, m:u32`
-* **`vk_decode_gemv_bf16_k2048_n8192_batch` · `vk_decode_gemv_bf16_k2048_n8192_batch.cubin` · grid `[cdiv(n, 4),1,1]` · 128 threads**
-  `x:bf16[m,2048], w:bf16[n,2048], out out:bf16[8192*m], n:u32, m:u32`
-* **`vk_decode_gemv_bf16_k2048_n9856_batch` · `vk_decode_gemv_bf16_k2048_n9856_batch.cubin` · grid `[cdiv(n, 4),1,1]` · 128 threads**
-  `x:bf16[m,2048], w:bf16[n,2048], out out:bf16[9856*m], n:u32, m:u32`
-* **`vk_decode_gemv_bf16_k4096_n2048_batch` · `vk_decode_gemv_bf16_k4096_n2048_batch.cubin` · grid `[cdiv(n, 4),1,1]` · 128 threads**
-  `x:bf16[m,4096], w:bf16[n,4096], out out:bf16[2048*m], n:u32, m:u32`
-* **`vk_decode_gemv_bf16_k8192_n256_batch` · `vk_decode_gemv_bf16_k8192_n256_batch.cubin` · grid `[n,1,1]` · 32 threads**
-  `x:bf16[m,8192], w:bf16[n,8192], out out:bf16[256*m], n:u32, m:u32`
-* **`vk_decode_gemv_bf16_k8192_n260_batch` · `vk_decode_gemv_bf16_k8192_n260_batch.cubin` · grid `[n,1,1]` · 32 threads**
-  `x:bf16[m,8192], w:bf16[n,8192], out out:bf16[260*m], n:u32, m:u32`
 
 ### Embedding and hyper-connections
 
@@ -274,14 +239,11 @@ For decode, fuse convolution SiLU with Q/K normalization, attention residual add
 
 ### Grouped experts
 
-Both paths use direct projections below 16 tokens. Otherwise, use `chunks=ceil(T/16)`, `groups=ceil(chunks/16)` and `R=M*tiles`. Bind immutable iota prefixes from `moe_ids[2304]` and `ceil_tiles[n]=ceil(n/M)` for `0<=n<=65536`.
-
-- Grouped prefill (`T<=8192`): `M=32`, `tiles=min(8*T,248+ceil(T/4))`.
-- Captured grouped decode (`T=seqs<=96`): `M=16`, `tiles=2*ceil(min(8*T,240+floor(T/2))/2)`. Use the six `_m16` entries below in place of the corresponding unsuffixed entries. Bind `tiles/2` to the unchanged `vk_moe_group_swiglu` because it consumes 32 rows at a time. The [decode report](kernels/WAVE15C_DECODE_MOE_M16_REPORT.md) derives the bound.
+For `16 <= T <= 8192`, use `chunks=ceil(T/16)`, `groups=ceil(chunks/16)`, `tiles=min(8*T, 248+ceil(T/4))` and `R=32*tiles`. For single-query batches, `plan_step` selects the captured `decode` program through 23 tokens and `decode_grouped` from 24. The former omits the grouped tables. Prefill still switches to grouped projections at 16 tokens. Both grouped prefill and decode bind immutable iota prefixes from `moe_ids[2304]` and `ceil_tiles[n]=ceil(n/32)` for `0<=n<=65536`.
 
 Pad `[T,8]` to `[chunks,128]` with expert 256. Histogram and sort consume the padded IDs. Scan sixteen chunks at a time, with virtual zeros for missing chunks. `local` has room for `16*groups` rows of 256 expert bins; sort reads just the first `chunks` rows as `prefix`. The second scan writes `bases` for 32 groups and `counts` for all 256 experts. For each real slot, add its earlier matches in the chunk, the local prefix, the base for `chunk/16`, and the expert's starting row. Only the first `8*T` destinations reach pack, decode unpack or grouped prefill merge. They must be distinct and below `R`.
 
-Initialize the first `R` rows of packed codes and scales once per grouped program, before the first pack. Retain the same buffers across layers. Later layers use `pad_rows[e,j] = M*offsets[e] + counts[e] + j` if `counts[e] + j < M*sizes[e]`, else zero. The nonzero destinations must be distinct and below `R`; row zero is always a real route. Clear just those nonzero rows before pack. One CTA per token copies all eight routes. Both scatters bind `padded_rows=R`; the physical packed buffers and BF16 down view have capacity 73728 rows. Empty experts own zero tiles. Surplus tiles have expert ID 256 and may retain stale packed data; neither projection reads it. Both bypass the K loop and write zero outputs.
+Initialize the first `R` rows of packed codes and scales once per grouped program, before the first pack. Retain the same buffers across layers. Later layers use `pad_rows[e,j] = 32*offsets[e] + counts[e] + j` if `counts[e] + j < 32*sizes[e]`, else zero. The nonzero destinations must be distinct and below `R`; row zero is always a real route. Clear just those nonzero rows before pack. One CTA per token copies all eight routes. Both scatters bind `padded_rows=R`; the physical packed buffers and BF16 down view have capacity 73728 rows. Empty experts own zero tiles. Surplus tiles have expert ID 256 and may retain stale packed data; neither projection reads it. Both bypass the K loop and write zero outputs.
 
 Call `vk_moe_fp8_grouped_gate_up_mma` separately for gate and up, each with its own weights, scales and BF16 output. `vk_moe_group_swiglu` rounds the SwiGLU product to BF16 before quantizing it to E4M3: four 512-wide rows form a 2048-wide quantizer row, preserving 128-column scale boundaries.
 
@@ -319,18 +281,3 @@ Call `vk_moe_fp8_grouped_gate_up_mma` separately for gate and up, each with its 
   `sorted:bf16[73728,2048], destinations:u32[tokens,8], out routed:bf16[tokens,8,2048], tokens:u32`
 * **`vk_moe_group_merge` · `vk_moe_group_merge.cubin` · grid `[tokens,1,1]` · 256 threads**
   `sorted:bf16[73728,2048], destinations:u32[tokens,8], weights:bf16[tokens,8], shared:bf16[tokens,2048], shared_gate:bf16[tokens,1], out y:bf16[tokens,2048], tokens:u32`
-
-#### Decode-only 16-row entries
-
-* **`vk_moe_group_offsets_m16` · `vk_moe_group_offsets_m16.cubin` · grid `[256,1,1]` · 256 threads**
-  `sizes:f32[256], expert_ids:u32[256], counts:u32[256], row_ids:u32[16], out pad_rows:u32[256,16], out offsets:f32[256], out ends:f32[256]`
-* **`vk_moe_group_sort_m16` · `vk_moe_group_sort_m16.cubin` · grid `[chunks,8,1]` · 128 threads**
-  `experts:u32[chunks,128], prefix:f32[chunks,256], bases:f32[32,256], offsets:f32[256], slot_ids:u32[128], out destinations:u32[chunks,128], chunks:u32`
-* **`vk_moe_group_init_m16` · `vk_moe_group_init_m16.cubin` · grid `[tiles,16,1]` · 256 threads**
-  `tile_ids:u32[tiles,1,1], row_ids:u32[1,16,1], column_ids:u32[1,1,2048], out sorted:e4m3[tiles,16,2048], out scales:f32[16*tiles,16], tiles:u32`
-* **`vk_moe_group_clear_m16` · `vk_moe_group_clear_m16.cubin` · grid `[256,16,1]` · 256 threads**
-  `pad_rows:u32[256,16], column_ids:u32[1,1,2048], io sorted:e4m3[padded_rows,2048], io scales:f32[padded_rows,16], padded_rows:u32`
-* **`vk_moe_fp8_grouped_gate_up_mma_m16` · `vk_moe_fp8_grouped_gate_up_mma_m16.cubin` · grid `[4,tiles,1]` · 128 threads**
-  `x:e4m3[tiles*16,2048], tile_expert_ids:u32[tiles], x_scale:f32[tiles*16,16], w:e4m3[131072,2048], w_scale:f32[256,4,16], out y:bf16[tiles*16,512], tiles:u32`
-* **`vk_moe_fp8_grouped_down_mma_m16` · `vk_moe_fp8_grouped_down_mma_m16.cubin` · grid `[16,tiles,1]` · 128 threads**
-  `x:e4m3[tiles*16,512], tile_expert_ids:u32[tiles], x_scale:f32[tiles*16,4], w:e4m3[524288,512], w_scale:f32[256,16,4], out y:bf16[tiles*16,2048], tiles:u32`

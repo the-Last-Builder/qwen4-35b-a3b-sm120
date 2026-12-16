@@ -18,15 +18,11 @@ pub fn kernels() -> Vec<Kernel> {
         prefix(),
         counts(),
         sizes(),
-        offsets(32),
-        sort(32),
+        offsets(),
+        sort(),
         tiles(),
-        init(32),
-        clear(32),
-        offsets(16),
-        sort(16),
-        init(16),
-        clear(16),
+        init(),
+        clear(),
         pack(),
         unpack(),
         merge(),
@@ -263,7 +259,7 @@ fn counts() -> Kernel {
     s.finish(k, "stage", ["8", "1", "1"], 32)
 }
 
-// ceil_tiles[n] = ceil(n / tile_rows), including n=0 and all slots on one expert.
+// ceil_tiles[n] = ceil(n / 32), including n=0 and all slots on one expert.
 fn sizes() -> Kernel {
     let (mut s, mut k) = OpSpec::new("moe_group_sizes");
     let entries = MAX_SLOTS + 1;
@@ -285,18 +281,13 @@ fn sizes() -> Kernel {
     s.finish(k, "stage", ["1", "1", "1"], 256)
 }
 
-fn offsets(tile_rows: u32) -> Kernel {
-    let (mut s, mut k) = OpSpec::new(if tile_rows == 16 {
-        "moe_group_offsets_m16"
-    } else {
-        "moe_group_offsets"
-    });
-    let m = tile_rows.to_string();
+fn offsets() -> Kernel {
+    let (mut s, mut k) = OpSpec::new("moe_group_offsets");
     let sizes = s.buffer(&mut k, "sizes", "f32", &["256"], "in", Some((0., 8192.)));
     let ids = s.ids(&mut k, "expert_ids", &["256"], 256);
     let counts = s.ids(&mut k, "counts", &["256"], MAX_SLOTS + 1);
-    let rows = s.ids(&mut k, "row_ids", &[&m], tile_rows);
-    let pads = s.buffer(&mut k, "pad_rows", "u32", &["256", &m], "out", None);
+    let rows = s.ids(&mut k, "row_ids", &["32"], 32);
+    let pads = s.buffer(&mut k, "pad_rows", "u32", &["256", "32"], "out", None);
     let offsets = s.buffer(&mut k, "offsets", "f32", &["256"], "out", None);
     let ends = s.buffer(&mut k, "ends", "f32", &["256"], "out", None);
     let expert = k.ctaid_x();
@@ -322,27 +313,24 @@ fn offsets(tile_rows: u32) -> Kernel {
         store_f32(k, ends, expert, hi);
     });
     let lane = k.laneid();
-    // Empty experts and exact multiples emit only the null scatter index.
-    let first = if tile_rows == 16 {
-        k.setp_lt_u32_imm(tid, 16)
-    } else {
-        let warp = k.warpid();
-        k.setp_eq_u32_imm(warp, 0)
-    };
+    let warp = k.warpid();
+    // Only the first warp enumerates possible pad rows. Empty experts and
+    // exact multiples of 32 emit nothing but the null scatter index.
+    let first = k.setp_eq_u32_imm(warp, 0);
     k.if_then(first, |k| {
         let count = id_at(k, counts, expert);
         let count = k.cvt_rn_f32_u32(count);
         let r = id_at(k, rows, lane);
         let r = k.cvt_rn_f32_u32(r);
-        let base = k.mul_f32_imm(lo, tile_rows as f32);
-        let end = k.mul_f32_imm(size, tile_rows as f32);
+        let base = k.mul_f32_imm(lo, 32.);
+        let end = k.mul_f32_imm(size, 32.);
         let index = k.add_f32(count, r);
         let row = k.add_f32(base, index);
         let pad = k.setp_lt_f32(index, end);
         let factor = k.selp_f32(one, zero, pad);
         let value = k.mul_f32(row, factor);
         let id = k.cvt_rni_s32_f32(value);
-        let p = k.global_addr_2d(pads, expert, tile_rows * 4, lane, 4);
+        let p = k.global_addr_2d(pads, expert, 128, lane, 4);
         k.st_global_u32(p, id);
     });
     s.math = vec![
@@ -352,8 +340,8 @@ fn offsets(tile_rows: u32) -> Kernel {
         pw("prior", "mul", &["lt", "sizes"]),
         json!({"op":"reduce","input":"prior","out":"offsets","axis":1,"kind":"sum"}),
         pw("ends", "add", &["offsets", "sizes"]),
-        constant("base", "scale", "offsets", f64::from(tile_rows)),
-        constant("bound", "scale", "sizes", f64::from(tile_rows)),
+        constant("base", "scale", "offsets", 32.),
+        constant("bound", "scale", "sizes", 32.),
         reshape("bases", "base", &["256", "1"]),
         reshape("starts", "counts", &["256", "1"]),
         reshape("bounds", "bound", &["256", "1"]),
@@ -367,12 +355,8 @@ fn offsets(tile_rows: u32) -> Kernel {
 
 // For each slot, add its exclusive rank within the chunk to the matching
 // expert's prior chunk count and padded starting row. No atomic allocation.
-fn sort(tile_rows: u32) -> Kernel {
-    let (mut s, mut k) = OpSpec::new(if tile_rows == 16 {
-        "moe_group_sort_m16"
-    } else {
-        "moe_group_sort"
-    });
+fn sort() -> Kernel {
+    let (mut s, mut k) = OpSpec::new("moe_group_sort");
     let experts = s.ids(&mut k, "experts", &["chunks", "128"], PAD_EXPERT + 1);
     let prefix = s.buffer(
         &mut k,
@@ -451,7 +435,7 @@ fn sort(tile_rows: u32) -> Kernel {
             count = k.fma_f32(a, b, count);
         }
         let count = k.warp_reduce_sum_f32(count);
-        let block = k.mul_f32_imm(base, tile_rows as f32);
+        let block = k.mul_f32_imm(base, 32.);
         let row = k.add_f32(block, across);
         let row = k.add_f32(row, coarse);
         let within = k.selp_f32(count, zero, valid);
@@ -483,7 +467,7 @@ fn sort(tile_rows: u32) -> Kernel {
         constant("zero_col", "scale", "first_col", 0.),
         json!({"op":"concat","out":"padded_prefix","inputs":["prefix","zero_col"],"axis":1}),
         gather("tile", "padded_offsets", "experts"),
-        constant("base", "scale", "tile", f64::from(tile_rows)),
+        constant("base", "scale", "tile", 32.),
         json!({"op":"gather","table":"padded_prefix","indices":"experts","out":"across","axis":1,"batch_dims":1}),
         reshape("groups", "bases", &["32", "1", "256"]),
         json!({"op":"concat","out":"repeated","inputs":vec!["groups";16],"axis":1}),
@@ -571,39 +555,27 @@ fn zero_row(
 
 // Broadcast the three iota axes to specify a dense zero tensor. Integer
 // multiplication by zero lets ptxas eliminate all index loads in this stage.
-fn init(tile_rows: u32) -> Kernel {
-    let (mut s, mut k) = OpSpec::new(if tile_rows == 16 {
-        "moe_group_init_m16"
-    } else {
-        "moe_group_init"
-    });
-    let m = tile_rows.to_string();
+fn init() -> Kernel {
+    let (mut s, mut k) = OpSpec::new("moe_group_init");
     let tiles = s.ids(&mut k, "tile_ids", &["tiles", "1", "1"], MAX_TILES);
-    let rows = s.ids(&mut k, "row_ids", &["1", &m, "1"], tile_rows);
+    let rows = s.ids(&mut k, "row_ids", &["1", "32", "1"], 32);
     let columns = s.ids(&mut k, "column_ids", &["1", "1", "2048"], 2048);
     let sorted = s.buffer(
         &mut k,
         "sorted",
         "e4m3",
-        &["tiles", &m, "2048"],
+        &["tiles", "32", "2048"],
         "out",
         None,
     );
-    let scales = s.buffer(
-        &mut k,
-        "scales",
-        "f32",
-        &[&format!("{m}*tiles"), "16"],
-        "out",
-        None,
-    );
+    let scales = s.buffer(&mut k, "scales", "f32", &["32*tiles", "16"], "out", None);
     s.dim(&mut k, "tiles", 1, MAX_TILES);
     let tile = k.ctaid_x();
-    let lane = k.ctaid_y();
-    let row = k.mad_lo_u32_imm(tile, tile_rows, lane);
+    let m = k.ctaid_y();
+    let row = k.mad_lo_u32_imm(tile, 32, m);
     let tid = k.tid_x();
     let t = id_at(&mut k, tiles, tile);
-    let r = id_at(&mut k, rows, lane);
+    let r = id_at(&mut k, rows, m);
     let base = k.add_u32(t, r);
     zero_row(&mut k, columns, sorted, scales, row, base, tid);
     s.math = vec![
@@ -611,21 +583,16 @@ fn init(tile_rows: u32) -> Kernel {
         pw("all", "add", &["rows", "column_ids"]),
         constant("sorted", "scale", "all", 0.),
         slice("head", "sorted", 2, 0, 16),
-        reshape("scales", "head", &[&format!("{m}*tiles"), "16"]),
+        reshape("scales", "head", &["32*tiles", "16"]),
     ];
-    s.finish(k, "stage", ["tiles", &m, "1"], 256)
+    s.finish(k, "stage", ["tiles", "32", "1"], 256)
 }
 
 // The first layer initializes the storage. Later layers overwrite only unfilled
 // rows of live tiles. Row zero is always a real route, never padding.
-fn clear(tile_rows: u32) -> Kernel {
-    let (mut s, mut k) = OpSpec::new(if tile_rows == 16 {
-        "moe_group_clear_m16"
-    } else {
-        "moe_group_clear"
-    });
-    let m = tile_rows.to_string();
-    let pads = s.destinations(&mut k, "pad_rows", &["256", &m], MAX_ROWS, true);
+fn clear() -> Kernel {
+    let (mut s, mut k) = OpSpec::new("moe_group_clear");
+    let pads = s.destinations(&mut k, "pad_rows", &["256", "32"], MAX_ROWS, true);
     let columns = s.ids(&mut k, "column_ids", &["1", "1", "2048"], 2048);
     let sorted = s.buffer(
         &mut k,
@@ -646,7 +613,7 @@ fn clear(tile_rows: u32) -> Kernel {
     let end = s.dim(&mut k, "padded_rows", 1, MAX_ROWS);
     let expert = k.ctaid_x();
     let slot = k.ctaid_y();
-    let i = k.mad_lo_u32_imm(expert, tile_rows, slot);
+    let i = k.mad_lo_u32_imm(expert, 32, slot);
     let row = id_at(&mut k, pads, i);
     let nonzero = k.setp_ne_u32_imm(row, 0);
     let bounded = k.setp_lt_u32(row, end);
@@ -656,14 +623,14 @@ fn clear(tile_rows: u32) -> Kernel {
         zero_row(k, columns, sorted, scales, row, row, tid)
     });
     s.math = vec![
-        reshape("rows", "pad_rows", &["256", &m, "1"]),
+        reshape("rows", "pad_rows", &["256", "32", "1"]),
         pw("all", "add", &["rows", "column_ids"]),
         constant("zeros", "scale", "all", 0.),
         slice("head", "zeros", 2, 0, 16),
         scatter("sorted", "pad_rows", "zeros", true),
         scatter("scales", "pad_rows", "head", true),
     ];
-    s.finish(k, "stage", ["256", &m, "1"], 256)
+    s.finish(k, "stage", ["256", "32", "1"], 256)
 }
 
 // One CTA loads a token once, then broadcasts it to all eight expert rows.
@@ -854,17 +821,10 @@ mod tests {
         })
     }
 
-    fn check_permutation(experts: &[usize], m: usize) {
+    fn check_permutation(experts: &[usize]) {
         let tokens = experts.len() / 8;
         let chunks = tokens.div_ceil(16);
-        let capacity = if m == 16 {
-            let pairs = tokens.min(32) * 4 + tokens.saturating_sub(33).div_ceil(4);
-            let worst = experts.len().min((experts.len() + 15 * 256) / 16);
-            assert_eq!(pairs * 2, worst.next_multiple_of(2));
-            pairs * 2
-        } else {
-            experts.len().min((experts.len() + 31 * 256).div_ceil(32))
-        };
+        let capacity = experts.len().min((experts.len() + 31 * 256).div_ceil(32));
         let mut padded = experts.to_vec();
         padded.resize(128 * chunks, PAD_EXPERT as usize);
         let (groups, tail) = padded.as_chunks::<128>();
@@ -894,7 +854,7 @@ mod tests {
         assert_eq!(counts, reference);
         let mut used = 0;
         let ends = counts.map(|n| {
-            used += n.div_ceil(m);
+            used += n.div_ceil(32);
             used
         });
         assert!(used <= capacity && capacity <= MAX_TILES as usize);
@@ -909,7 +869,7 @@ mod tests {
                 let local = chunk[..j].iter().filter(|&&e| e == expert).count();
                 let dst = if expert < 256 {
                     let offset = if expert == 0 { 0 } else { ends[expert - 1] };
-                    offset * m + bases[c / GROUP as usize][expert] + prefix[c][expert] + local
+                    offset * 32 + bases[c / GROUP as usize][expert] + prefix[c][expert] + local
                 } else {
                     0
                 };
@@ -920,34 +880,34 @@ mod tests {
         // route may itself own row zero, so padding cannot be scattered.
         let (real, tail) = destinations.split_at(tokens * 8);
         assert!(tail.iter().all(|&dst| dst == 0));
-        let mut packed = vec![None; m * capacity];
+        let mut packed = vec![None; 32 * capacity];
         for (slot, &dst) in real.iter().enumerate() {
-            assert!(dst < m * used);
-            assert_eq!(tiles[dst / m], experts[slot]);
+            assert!(dst < 32 * used);
+            assert_eq!(tiles[dst / 32], experts[slot]);
             assert!(packed[dst].replace(slot).is_none());
         }
         // A previously used row may now be padding. Mark exactly the rows
         // that sparse clear will change, starting from an arbitrary old tile.
-        let mut cleared = vec![false; m * capacity];
+        let mut cleared = vec![false; 32 * capacity];
         for (e, count) in counts.into_iter().enumerate() {
-            let size = count.div_ceil(m);
-            let base = m * (ends[e] - size);
-            for lane in 0..m {
+            let size = count.div_ceil(32);
+            let base = 32 * (ends[e] - size);
+            for lane in 0..32 {
                 let index = count + lane;
-                let row = (base + index) * usize::from(index < size * m);
+                let row = (base + index) * usize::from(index < size * 32);
                 if row != 0 {
-                    assert_eq!(tiles[row / m], e);
+                    assert_eq!(tiles[row / 32], e);
                     assert!(!std::mem::replace(&mut cleared[row], true));
                 }
             }
         }
         for (row, &slot) in packed.iter().enumerate() {
-            assert_eq!(cleared[row], row < m * used && slot.is_none());
+            assert_eq!(cleared[row], row < 32 * used && slot.is_none());
         }
         let down: Vec<_> = packed
             .iter()
             .enumerate()
-            .map(|(row, slot)| slot.map_or([0; 8], |i| grouped_output(i / 8, tiles[row / m])))
+            .map(|(row, slot)| slot.map_or([0; 8], |i| grouped_output(i / 8, tiles[row / 32])))
             .collect();
         for (slot, &dst) in real.iter().enumerate() {
             assert_eq!(packed[dst], Some(slot));
@@ -993,10 +953,10 @@ mod tests {
             let ids: Vec<_> = (0..tokens * 8)
                 .map(|i| (i / 8 * 31 + i % 8 * 17) % 256)
                 .collect();
-            check_permutation(&ids, 32);
+            check_permutation(&ids);
         }
         // The last real expert is not the sentinel, even in a one-expert batch.
-        check_permutation(&[255; 17 * 8], 32);
+        check_permutation(&[255; 17 * 8]);
     }
 
     #[test]
@@ -1010,7 +970,7 @@ mod tests {
                 .math
                 .contains(&constant("sentinels", "add", "zeros", 256.))
         );
-        for op in [histogram(), sort(32)] {
+        for op in [histogram(), sort()] {
             assert_eq!(op.spec.params[0]["value_range"]["max"], 256.);
             assert_eq!(op.spec.params[0]["shape"], pad.spec.params[1]["shape"]);
         }
@@ -1027,24 +987,11 @@ mod tests {
             let ids: Vec<_> = (0..tokens * 8)
                 .map(|i| (i / 8 * 31 + i % 8 * 17 + i / 127) % 256)
                 .collect();
-            check_permutation(&ids, 32);
+            check_permutation(&ids);
         }
         // This also exercises the last entry in ceil_tiles, independently of
         // the router's guarantee that a token selects distinct experts.
-        check_permutation(&vec![255; MAX_SLOTS as usize], 32);
-    }
-
-    #[test]
-    fn decode_m16_capacity_covers_every_batch_and_repeated_full_expert_tiles() {
-        for tokens in 16..=96 {
-            // First occupy all experts, then fill eight hot experts to
-            // force up to four additional tiles each at the decode limit.
-            let ids: Vec<_> = (0..tokens * 8)
-                .map(|i| if i < 256 { i } else { i % 8 })
-                .collect();
-            check_permutation(&ids, 16);
-        }
-        check_permutation(&[255; 96 * 8], 16);
+        check_permutation(&vec![255; MAX_SLOTS as usize]);
     }
 
     #[test]
@@ -1060,7 +1007,7 @@ mod tests {
             assert!(!stores.contains("ld.global"));
             assert!(!op.ptx.contains("L_LOOP_"));
         }
-        for op in [histogram(), sort(32)] {
+        for op in [histogram(), sort()] {
             assert_eq!(op.ptx.matches("ld.global.v4.b32").count(), 2);
             assert_eq!(op.ptx.matches("st.global.v4.").count(), 1);
             assert!(!op.ptx.contains("bar.sync"));
@@ -1070,14 +1017,14 @@ mod tests {
 
     #[test]
     fn moe_group_clear_skips_null_rows_for_both_scatter_outputs() {
-        let op = clear(32);
+        let op = clear();
         assert_eq!(
             op.spec.params[0]["elem_invariant"],
             json!({"kind":"unique_except","value":0})
         );
         assert_eq!(
             op.spec.params[0]["shape"],
-            offsets(32).spec.params[4]["shape"]
+            offsets().spec.params[4]["shape"]
         );
         assert_eq!(op.launch.grid, ["256", "32", "1"]);
         for (index, name) in [(2, "sorted"), (3, "scales")] {
@@ -1098,8 +1045,8 @@ mod tests {
         assert_eq!(p.spec.params[2]["elem_invariant"]["kind"], "unique");
         assert_eq!(p.spec.params[0]["dtype"], "e4m3");
         assert_eq!(p.spec.params[3]["dtype"], "e4m3");
-        assert_eq!(init(32).spec.params[3]["dtype"], "e4m3");
-        assert_eq!(clear(32).spec.params[2]["dtype"], "e4m3");
+        assert_eq!(init().spec.params[3]["dtype"], "e4m3");
+        assert_eq!(clear().spec.params[2]["dtype"], "e4m3");
         assert_eq!(p.launch.block, [256, 1, 1]);
         assert_eq!(p.ptx.matches("ld.global.b16").count(), 4);
         assert_eq!(p.ptx.matches("ld.global.f32").count(), 1);

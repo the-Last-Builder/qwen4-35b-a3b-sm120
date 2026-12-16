@@ -44,7 +44,6 @@ const GROUPED: &str = "grouped_moe_manifest.json";
 const QSA_VEC_SMEM: &str = "qsa_vec_smem_manifest.json";
 const QSA_SCORE_WY: &str = "qsa_score_wy_manifest.json";
 const LONGCTX: &str = "longctx_topk_manifest.json";
-const DECODE_M16: &str = "decode_moe_m16_manifest.json";
 const PAD16: &str = "pad16_moe_manifest.json";
 const SMALL_N: &str = "gemv_smalln_manifest.json";
 const PREVIOUS: &str = "wave2c_manifest.json";
@@ -87,7 +86,7 @@ impl Options {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let cli = env::var_os("VERIKERNEL")
             .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("target/release/verikernel-z3"));
+            .unwrap_or_else(|| root.join("target/release/verikernel"));
         let cli = cli.canonicalize().map_err(|e| {
             format!(
                 "{}: {e}; build verikernel-cli first or set VERIKERNEL",
@@ -152,7 +151,7 @@ fn sha256(path: &Path) -> Result<String> {
 
 fn check_verdict(report: &Value, symbol: &str) -> Result<()> {
     if report["verdict"] != "PASS"
-        || report["solver"] != "z3"
+        || !matches!(report["solver"].as_str(), Some("z3" | "dual"))
         || report["entry"] != symbol
         || DOMAINS.iter().any(|d| report["domains"][*d] != "pass")
         || report["failures"].as_array().is_none_or(|v| !v.is_empty())
@@ -422,13 +421,7 @@ fn inventory(name: &str) -> &'static str {
         | "gdn_wy_inverse_product"
         | "gdn_wy_inverse"
         | "gdn_wy_gather_out" => QSA_SCORE_WY,
-        op if op.starts_with("decode_gemv_bf16_")
-            && (op.ends_with("_batch") || op.ends_with("_single")) =>
-        {
-            "manifest.json"
-        }
         op if op.starts_with("decode_gemv_bf16_") && op.ends_with("_1r") => SMALL_N,
-        op if op.starts_with("moe_") && op.ends_with("_m16") => DECODE_M16,
         op if op.starts_with("moe_group_") => GROUPED,
         "moe_pack_e4m3"
         | "moe_unpack_bf16"
@@ -477,9 +470,7 @@ fn included(name: &str, op: &str) -> bool {
     match inventory(op) {
         GROUPED => return matches!(name, GROUPED | PAD16 | "manifest.json"),
         LONGCTX => return name == LONGCTX,
-        FUSION | PAD16 | DECODE_M16 | QSA_SCORE_WY => {
-            return name == "manifest.json" || name == inventory(op);
-        }
+        FUSION | PAD16 | QSA_SCORE_WY => return name == "manifest.json" || name == inventory(op),
         _ => (),
     }
     if inventory(op) == SMALL_N && name != "manifest.json" {
@@ -551,7 +542,7 @@ fn main() -> Result<()> {
         {
             return Err("unified manifests require a full build; use a separate manifest for filtered builds".into());
         }
-        name @ (GROUPED | PAD16 | DECODE_M16 | FUSION | LONGCTX | SMALL_N | PREVIOUS | UNIFIED
+        name @ (GROUPED | PAD16 | FUSION | LONGCTX | SMALL_N | PREVIOUS | UNIFIED
         | "manifest.json" | QSA_VEC_SMEM | QSA_SCORE_WY) => {
             kernels.retain(|k| included(name, &k.spec.op_name))
         }
@@ -775,7 +766,7 @@ mod tests {
 
     #[test]
     fn verdict_requires_a_supported_solver_and_every_domain() {
-        let valid = json!({"verdict":"PASS","entry":"vk_test","solver":"z3","failures":[],"domains":{"contract":"pass","memory":"pass","sync":"pass","functional":"pass","numerics":"pass"}});
+        let valid = json!({"verdict":"PASS","entry":"vk_test","solver":"dual","failures":[],"domains":{"contract":"pass","memory":"pass","sync":"pass","functional":"pass","numerics":"pass"}});
         check_verdict(&valid, "vk_test").unwrap();
         for name in DOMAINS {
             let mut report = valid.clone();
@@ -783,8 +774,8 @@ mod tests {
             assert!(check_verdict(&report, "vk_test").is_err());
         }
         let mut report = valid;
-        report["solver"] = json!("dual");
-        assert!(check_verdict(&report, "vk_test").is_err());
+        report["solver"] = json!("z3");
+        check_verdict(&report, "vk_test").unwrap();
         report["solver"] = json!("unknown");
         assert!(check_verdict(&report, "vk_test").is_err());
     }
@@ -1191,7 +1182,6 @@ mod tests {
         assert_inventory(QSA_VEC_SMEM);
         assert_inventory(QSA_SCORE_WY);
         assert_inventory(PAD16);
-        assert_inventory(DECODE_M16);
         assert_inventory(PREVIOUS);
         assert_inventory(UNIFIED);
         assert_inventory("manifest.json");

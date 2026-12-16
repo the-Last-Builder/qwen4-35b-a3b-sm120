@@ -3,8 +3,7 @@ use crate::manifest::{KernelManifest, TARGET};
 use makos::Diagnostic;
 use makos::step::DType::{BF16, F32, FP8E4M3, U32};
 use makos::step::{
-    Access, DType, DimExpr, KernelArg, ModuleId, ModuleKind, OpId, ParamIdx, ResourceSlice,
-    StepBuilder,
+    Access, DType, DimExpr, KernelArg, ModuleKind, OpId, ParamIdx, ResourceSlice, StepBuilder,
 };
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
@@ -164,38 +163,9 @@ fn one_row_gemv(k: u64, n: u64) -> bool {
 fn dense(
     b: &mut StepBuilder,
     manifest: &KernelManifest,
-    modules: &mut BTreeMap<String, ModuleId>,
     k: u64,
-    columns: u64,
-    decode: bool,
+    one_row: bool,
 ) -> Result<OpId, Diagnostic> {
-    let mut declare = |suffix: &str, grid: [&str; 3], threads| {
-        let name = format!("decode_gemv_bf16_k{k}{suffix}");
-        let symbol = format!("vk_{name}");
-        let sha = manifest.digest(
-            &name,
-            &[
-                Read(BF16).signature("x"),
-                Read(BF16).signature("w"),
-                Write(BF16).signature("out"),
-                Dim.signature("n"),
-                Dim.signature("m"),
-            ],
-            grid,
-            threads,
-        )?;
-        let module = *modules.entry(symbol.clone()).or_insert_with(|| {
-            b.module(
-                &symbol,
-                sha,
-                format!("{symbol}.cubin"),
-                ModuleKind::Cubin,
-                TARGET,
-            )
-        });
-        Ok::<_, Diagnostic>((module, symbol))
-    };
-    let one_row = one_row_gemv(k, columns);
     let (suffix, grid_x, threads) = if one_row {
         ("_1r", "n", if k == 8192 { 256 } else { k as u32 / 8 })
     } else if k >= crate::config::HIDDEN {
@@ -203,67 +173,54 @@ fn dense(
     } else {
         ("", "cdiv(n, 8)", 256)
     };
-    // The scalar router keeps its block reduction. All prefill calls, including
-    // single-sequence LM heads, retain the original modules and M ranges.
-    let single = decode && columns != 1;
-    let (module, symbol) = if single {
-        declare("_single", [grid_x, "1", "1"], threads)?
-    } else {
-        declare(suffix, [grid_x, "m", "1"], threads)?
-    };
-    let (name, batch) = if decode {
-        let (axis, block) = if one_row {
-            ("n", 32)
-        } else {
-            ("cdiv(n, 4)", 128)
-        };
-        let (id, entry) = declare(&format!("_n{columns}_batch"), [axis, "1", "1"], block)?;
-        (
-            format!("gemm_bf16_k{k}_n{columns}"),
-            Some((id, entry, block)),
-        )
-    } else {
-        (format!("gemm_bf16_k{k}{suffix}"), None)
-    };
-    Ok(b.op(name, |op| {
+    let name = format!("decode_gemv_bf16_k{k}{suffix}");
+    let symbol = format!("vk_{name}");
+    let sha = manifest.digest(
+        &name,
+        &[
+            Read(BF16).signature("x"),
+            Read(BF16).signature("w"),
+            Write(BF16).signature("out"),
+            Dim.signature("n"),
+            Dim.signature("m"),
+        ],
+        [grid_x, "m", "1"],
+        threads,
+    )?;
+    let module = b.module(
+        &symbol,
+        sha,
+        format!("{symbol}.cubin"),
+        ModuleKind::Cubin,
+        TARGET,
+    );
+    Ok(b.op(format!("gemm_bf16_k{k}{suffix}"), |op| {
         let x = op.buf("x", BF16, Access::In);
         let w = op.buf("w", BF16, Access::In);
         let y = op.buf("out", BF16, Access::Out);
         let n = op.dim("n");
         let m = op.dim("m");
-        let args = vec![
-            KernelArg::param(x),
-            KernelArg::param(w),
-            KernelArg::param(y),
-            KernelArg::dim_u32(n),
-            KernelArg::dim_u32(m),
-        ];
         let blocks = if one_row {
             n.into()
         } else {
             DimExpr::param(n).ceil_div(u64::from(threads / 32))
         };
-        let rows = if single { 1.into() } else { m.into() };
         op.kernel(
             module,
             symbol,
-            [blocks, rows, 1.into()],
+            [blocks, m.into(), 1.into()],
             [threads, 1, 1],
-            args.clone(),
+            vec![
+                KernelArg::param(x),
+                KernelArg::param(w),
+                KernelArg::param(y),
+                KernelArg::dim_u32(n),
+                KernelArg::dim_u32(m),
+            ],
         )
         .when(m, 1, 1);
-        let first_gemm = if let Some((id, entry, block)) = batch {
-            let blocks = if one_row {
-                n.into()
-            } else {
-                DimExpr::param(n).ceil_div(4)
-            };
-            op.kernel(id, entry, [blocks, 1.into(), 1.into()], [block, 1, 1], args)
-                .when(m, 2, 8);
-            9
-        } else {
-            2
-        };
+        // A grid per token repeats every weight read. Let the GEMM reuse W
+        // across rows as soon as the packed batch has more than one row.
         op.gemm(
             ResourceSlice::param(x),
             ResourceSlice::param(w),
@@ -273,24 +230,19 @@ fn dense(
             k,
         )
         .trans_b(true)
-        .when(m, first_gemm, crate::config::MAX_BATCH_TOKENS);
+        .when(m, 2, crate::config::MAX_BATCH_TOKENS);
     }))
 }
 
 macro_rules! declare_ops {
     ($($name:ident [$x:literal, $y:literal, $z:literal; $threads:literal] ($($param:ident: $kind:expr),+);)+) => {
         pub struct Ops {
-            prefill_gemm: BTreeMap<(u64, bool), OpId>,
-            decode_gemm: BTreeMap<[u64; 2], OpId>,
+            gemm: BTreeMap<(u64, bool), OpId>,
             $(pub $name: OpId,)+
         }
         impl Ops {
-            pub fn gemm(&self, k: u64, n: u64, decode: bool) -> OpId {
-                if decode {
-                    self.decode_gemm[&[n, k]]
-                } else {
-                    self.prefill_gemm[&(k, one_row_gemv(k, n))]
-                }
+            pub fn gemm(&self, k: u64, n: u64) -> OpId {
+                self.gemm[&(k, one_row_gemv(k, n))]
             }
 
             pub fn declare(
@@ -298,21 +250,16 @@ macro_rules! declare_ops {
                 manifest: &KernelManifest,
                 projection_shapes: &BTreeSet<[u64; 2]>,
             ) -> Result<Self, Diagnostic> {
-                let mut modules = BTreeMap::new();
-                let mut prefill_gemm = BTreeMap::new();
+                let mut gemm = BTreeMap::new();
                 for &[n, k] in projection_shapes {
                     let one_row = one_row_gemv(k, n);
-                    if let Entry::Vacant(op) = prefill_gemm.entry((k, one_row)) {
-                        op.insert(dense(b, manifest, &mut modules, k, n, false)?);
+                    if let Entry::Vacant(op) = gemm.entry((k, one_row)) {
+                        op.insert(dense(b, manifest, k, one_row)?);
                     }
                 }
                 Ok(Self {
-                    prefill_gemm,
+                    gemm,
                     $($name: kernel(b, manifest, stringify!($name), [$x, $y, $z], $threads, &[$((stringify!($param), $kind)),+])?,)+
-                    // Append the shape-specific entries without renumbering prefill.
-                    decode_gemm: projection_shapes.iter().map(|&[n, k]| {
-                        dense(b, manifest, &mut modules, k, n, true).map(|op| ([n, k], op))
-                    }).collect::<Result<_, _>>()?,
                 })
             }
         }
@@ -415,13 +362,6 @@ declare_ops! {
     // Append new operations without renumbering direct decode operations.
     moe_group_init ["tiles", "32", "1"; 256] (tile_ids: Read(U32), row_ids: Read(U32), column_ids: Read(U32), sorted: Write(FP8E4M3), scales: Write(F32), tiles: Dim);
     gdn_conv_prefill_direct ["tokens", "4", "1"; 256] (projected: Read(BF16), previous: Read(BF16), weight: Read(BF16), taps: Read(U32), conv: Write(F32), tokens: Dim, hist_cap: Dim);
-
-    moe_group_offsets_m16 ["256", "1", "1"; 256] (sizes: Read(F32), expert_ids: Read(U32), counts: Read(U32), row_ids: Read(U32), pad_rows: Write(U32), offsets: Write(F32), ends: Write(F32));
-    moe_group_sort_m16 ["chunks", "8", "1"; 128] (experts: Read(U32), prefix: Read(F32), bases: Read(F32), offsets: Read(F32), slot_ids: Read(U32), destinations: Write(U32), chunks: Dim);
-    moe_group_init_m16 ["tiles", "16", "1"; 256] (tile_ids: Read(U32), row_ids: Read(U32), column_ids: Read(U32), sorted: Write(FP8E4M3), scales: Write(F32), tiles: Dim);
-    moe_group_clear_m16 ["256", "16", "1"; 256] (pad_rows: Read(U32), column_ids: Read(U32), sorted: Update(FP8E4M3), scales: Update(F32), padded_rows: Dim);
-    moe_fp8_grouped_gate_up_mma_m16 ["4", "tiles", "1"; 128] (x: Read(FP8E4M3), tile_expert_ids: Read(U32), x_scale: Read(F32), w: Read(FP8E4M3), w_scale: Read(F32), y: Write(BF16), tiles: Dim);
-    moe_fp8_grouped_down_mma_m16 ["16", "tiles", "1"; 128] (x: Read(FP8E4M3), tile_expert_ids: Read(U32), x_scale: Read(F32), w: Read(FP8E4M3), w_scale: Read(F32), y: Write(BF16), tiles: Dim);
 }
 
 #[cfg(test)]

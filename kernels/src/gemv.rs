@@ -1,164 +1,11 @@
 use crate::common::*;
 use serde_json::json;
 
-#[cfg(test)]
-mod simulation;
-
-// The graph fixes N for every projection; M remains a runtime parameter.
-const PROJECTIONS: [(u32, u32); 12] = [
-    (256, 8192),
-    (512, 2048),
-    (2048, 1),
-    (2048, 1280),
-    (2048, 2048),
-    (2048, 8192),
-    (2048, 9856),
-    (2048, 12352),
-    (2048, VOCAB),
-    (4096, 2048),
-    (8192, 256),
-    (8192, 260),
-];
-
 pub fn kernels() -> Vec<Kernel> {
     [256, 512, 2048, 4096, 8192]
         .into_iter()
-        .flat_map(|width| [decode(width), decode_one_row(width), decode_single(width)])
-        .chain(PROJECTIONS.map(|(width, n)| decode_batch(width, n)))
+        .flat_map(|width| [decode(width), decode_one_row(width)])
         .collect()
-}
-
-// Decode only: the token is always zero and wide projections have no tail
-// warps. Keep the same FP32 reduction trees as the corresponding generic grids.
-fn decode_single(width: u32) -> Kernel {
-    let (mut s, mut k) = OpSpec::new(&format!("decode_gemv_bf16_k{width}_single"));
-    let size = width.to_string();
-    let x = s.bf16(&mut k, "x", &["m", &size], "in");
-    let w = s.bf16(&mut k, "w", &["n", &size], "in");
-    let out = s.bf16(&mut k, "out", &["m", "n"], "out");
-    let (grid, rows, threads) = match width {
-        8192 => ("n", 1, 256),
-        256 | 512 => ("cdiv(n, 8)", 8, 32),
-        _ => ("cdiv(n, 4)", 4, 32),
-    };
-    s.dim(&mut k, "n", rows, VOCAB);
-    s.dims
-        .entry("n".into())
-        .and_modify(|dim| dim["multiple_of"] = json!(rows));
-    s.dim(&mut k, "m", 1, 1);
-    // At K=2048 ptxas can issue all 16 vector loads before the first
-    // conversion with this budget. Reusing the old 48-register cap spills.
-    match width {
-        HIDDEN => k.maxnreg(80),
-        8192 => k.maxnreg(48),
-        _ => (),
-    }
-    let tile = k.ctaid_x();
-    let (row, tid) = if rows == 1 {
-        (tile, reduction_thread(&mut k))
-    } else {
-        let warp = k.warpid();
-        (k.mad_lo_u32_imm(tile, rows, warp), k.laneid())
-    };
-    let xp = k.global_addr_1d(x, tid, 16);
-    let vector = k.mad_lo_u32_imm(row, width / 8, tid);
-    let wp = k.global_addr_1d(w, vector, 16);
-    let stripes = if width == 4096 { 2 } else { 1 };
-    let steps = width / (8 * threads * stripes);
-    let partial = stream_dot(&mut k, xp, wp, threads, steps);
-    let leader = k.setp_eq_u32_imm(tid, 0);
-    if rows == 1 {
-        let base = write_partials(&mut k, partial, threads);
-        k.if_then(leader, |k| {
-            let total = read_partials(k, base, threads, false);
-            store(k, out, row, total);
-        });
-    } else {
-        let mut total = k.warp_reduce_sum_f32(partial);
-        if stripes == 2 {
-            let xp = k.add_u64_imm(xp, 4096);
-            let wp = k.add_u64_imm(wp, 4096);
-            let part = stream_dot(&mut k, xp, wp, threads, steps);
-            let sum = k.warp_reduce_sum_f32(part);
-            total = k.add_f32(total, sum);
-        }
-        k.if_then(leader, |k| store(k, out, row, total));
-    }
-    stream_spec(&mut s, &size, threads, steps, stripes, &["m", "n"]);
-    s.finish(k, "decode_opt", [grid, "1", "1"], rows * threads)
-}
-
-fn decode_batch(width: u32, columns: u32) -> Kernel {
-    let (mut s, mut k) = OpSpec::new(&format!("decode_gemv_bf16_k{width}_n{columns}_batch"));
-    let size = width.to_string();
-    // A fixed N makes all eight row offsets constant. The flat view also
-    // gives the coverage proof one contiguous set of shifted store sites.
-    let flat = format!("{columns} * m");
-    let x = s.bf16(&mut k, "x", &["m", &size], "in");
-    let w = s.bf16(&mut k, "w", &["n", &size], "in");
-    let out = s.bf16(&mut k, "out", &[&flat], "out");
-    s.dim(&mut k, "n", columns, columns);
-    let m = s.dim(&mut k, "m", 1, 8);
-    // Spread small projections across SMs instead of packing four warps per CTA.
-    let (grid, threads, row) = match columns {
-        1 => ("n", 32, k.const_u32(0)),
-        256 | 260 => ("n", 32, k.ctaid_x()),
-        _ => {
-            let tile = k.ctaid_x();
-            let warp = k.warpid();
-            ("cdiv(n, 4)", 128, k.mad_lo_u32_imm(tile, 4, warp))
-        }
-    };
-    let lane = k.laneid();
-    let wp = k.global_addr_2d(w, row, 2 * width, lane, 16);
-    let xp = k.global_addr_1d(x, lane, 16);
-    let active = std::array::from_fn::<_, 8, _>(|r| {
-        let token = k.const_u32(r as u32);
-        k.setp_lt_u32(token, m)
-    });
-    let mut totals = [k.const_f32(0.); 8];
-    let stripes = width.div_ceil(HIDDEN);
-    let steps = width.min(HIDDEN) / 256;
-    let group = steps.min(4);
-    for stripe in 0..stripes {
-        let acc = [(); 8].map(|_| k.const_f32(0.));
-        for base in (stripe * steps..(stripe + 1) * steps).step_by(group as usize) {
-            // Load a panel once, outside every token guard. Each lane owns
-            // eight consecutive BF16 elements every 256 K coordinates.
-            let weights: Vec<_> = (base..base + group)
-                .map(|step| load8(&mut k, wp, (step * 512) as i32))
-                .collect();
-            for (r, &sum) in acc.iter().enumerate() {
-                k.if_then(active[r], |k| {
-                    for (step, w) in (base..base + group).zip(&weights) {
-                        let a = load8(k, xp, (r as u32 * 2 * width + step * 512) as i32);
-                        for i in 0..8 {
-                            k.fma_f32_into(sum, a[i], w[i], sum);
-                        }
-                    }
-                });
-            }
-        }
-        for (r, sum) in acc.into_iter().enumerate() {
-            let total = k.warp_reduce_sum_f32(sum);
-            totals[r] = if stripe == 0 {
-                total
-            } else {
-                k.add_f32(totals[r], total)
-            };
-        }
-    }
-    let leader = k.setp_eq_u32_imm(lane, 0);
-    for (r, total) in totals.into_iter().enumerate() {
-        k.if_then(active[r], |k| {
-            k.if_then(leader, |k| {
-                let dst = k.add_u64_imm(out, 2 * u64::from(columns) * r as u64);
-                store(k, dst, row, total);
-            });
-        });
-    }
-    stream_spec(&mut s, &size, 32, steps, stripes, &[&flat]);
-    s.finish(k, "decode_opt", [grid, "1", "1"], threads)
 }
 
 fn decode_one_row(width: u32) -> Kernel {
@@ -216,7 +63,7 @@ fn decode_one_row(width: u32) -> Kernel {
         });
     }
     if steps > 1 {
-        stream_spec(&mut s, &size, threads, steps, 1, &["m", "n"]);
+        stream_spec(&mut s, &size, threads, steps, 1);
     } else {
         s.math = vec![
             reshape("input", "x", &["m", "1", &size]),
@@ -278,7 +125,7 @@ fn decode(width: u32) -> Kernel {
         let dst = k.mad_wide_u32(token, stride, out);
         store(k, dst, row, total);
     });
-    stream_spec(&mut s, &size, 32, steps, stripes, &["m", "n"]);
+    stream_spec(&mut s, &size, 32, steps, stripes);
     let grid = if rows == 4 {
         "cdiv(n, 4)"
     } else {
@@ -313,14 +160,7 @@ fn stream_dot(k: &mut KernelBuilder, x: Reg64, w: Reg64, threads: u32, steps: u3
     sums[0]
 }
 
-fn stream_spec(
-    s: &mut OpSpec,
-    size: &str,
-    threads: u32,
-    steps: u32,
-    stripes: u32,
-    output: &[&str],
-) {
+fn stream_spec(s: &mut OpSpec, size: &str, threads: u32, steps: u32, stripes: u32) {
     // Flatten K as stripe, step, thread, vector element. Reduce across
     // 32 threads for a warp-owned row or 256 for a block-owned row.
     s.math = vec![
@@ -345,7 +185,7 @@ fn stream_spec(
         .push(json!({"op":"reduce","out":"dots","input":lanes,"kind":"sum","axis":4}));
     let sum = sum_slices(s, "dots", 2, stripes);
     s.math.extend([
-        reshape("rows", &sum, output),
+        reshape("rows", &sum, &["m", "n"]),
         pw("out", "cast_bf16", &["rows"]),
     ]);
 }

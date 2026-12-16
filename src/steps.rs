@@ -224,14 +224,6 @@ impl GroupedWorkspace {
     }
 }
 
-// One M16 tile per route until all experts are occupied. Beyond 32
-// sequences, each extra tile needs 16 routes (two full tokens). Round
-// that bound up to pairs for the unchanged 32-row SwiGLU kernel.
-fn decode_tile_pairs(seqs: VarId) -> DimExpr {
-    let s = DimExpr::var(seqs);
-    s.clone().clamp(0, 32) * 4 + s.clamp(33, MAX_BATCH_SEQS as u64 - 33).ceil_div(4)
-}
-
 struct Workspace {
     grouped: GroupedWorkspace,
     wy: WyWorkspace,
@@ -287,7 +279,6 @@ struct Workspace {
     shared_router: BufId,
     tail: BufId,
     raw_logits: BufId,
-    tile_experts_m16: BufId,
 }
 
 impl Workspace {
@@ -414,12 +405,6 @@ impl Workspace {
                 DType::F32,
                 [DimExpr::var(batch.tokens), 4.into()],
             ),
-            // M16 needs more tile IDs, but fewer rows, than grouped prefill.
-            tile_experts_m16: b.workspace(
-                "moe_tile_experts_m16",
-                DType::U32,
-                [decode_tile_pairs(batch.seqs) * 2],
-            ),
         }
     }
 }
@@ -496,7 +481,7 @@ impl Step<'_> {
     }
 
     fn project(&mut self, input: BufId, projection: Linear, output: BufId, rows: VarId) {
-        let op = self.ops.gemm(projection.k, projection.n, self.decode);
+        let op = self.ops.gemm(projection.k, projection.n);
         self.program.call(op, |c| {
             c.buf(input)
                 .buf(projection.weight)
@@ -1101,15 +1086,7 @@ impl Step<'_> {
     fn grouped_experts(&mut self, m: &Moe, layer: usize) {
         let (w, b, ops) = (self.scratch, self.batch, self.ops);
         let g = &w.grouped;
-        let chunks = &g.chunks;
-        let (tiles, tile_rows, tile_experts, swiglu_tiles) = if self.decode {
-            let pairs = decode_tile_pairs(b.seqs);
-            (pairs.clone() * 2, 16, w.tile_experts_m16, pairs)
-        } else {
-            (g.tiles.clone(), 32, g.tile_experts, g.tiles.clone())
-        };
-        let decode = self.decode;
-        let select = |m32, m16| if decode { m16 } else { m32 };
+        let (chunks, tiles) = (&g.chunks, &g.tiles);
         // All immutable ID inputs are zero-based prefixes of the same iota.
         let ids = b.moe_ids;
         self.program.call(ops.moe_pad_experts_16, |c| {
@@ -1139,20 +1116,17 @@ impl Step<'_> {
         self.program.call(ops.moe_group_sizes, |c| {
             c.buf(g.counts).buf(b.ceil_tiles).buf(g.sizes);
         });
-        self.program.call(
-            select(ops.moe_group_offsets, ops.moe_group_offsets_m16),
-            |c| {
-                c.buf(g.sizes)
-                    .buf(ids)
-                    .buf(g.counts)
-                    .buf(ids)
-                    .buf(g.pad_rows)
-                    .buf(g.offsets)
-                    .buf(g.ends);
-            },
-        );
+        self.program.call(ops.moe_group_offsets, |c| {
+            c.buf(g.sizes)
+                .buf(ids)
+                .buf(g.counts)
+                .buf(ids)
+                .buf(g.pad_rows)
+                .buf(g.offsets)
+                .buf(g.ends);
+        });
         self.rows(
-            select(ops.moe_group_sort, ops.moe_group_sort_m16),
+            ops.moe_group_sort,
             &[
                 g.experts_pad,
                 g.prefix,
@@ -1165,19 +1139,19 @@ impl Step<'_> {
         );
         self.rows(
             ops.moe_group_tiles,
-            &[g.ends, ids, tile_experts],
+            &[g.ends, ids, g.tile_experts],
             tiles.clone(),
         );
-        let rows = tiles.clone() * tile_rows;
+        let rows = tiles.clone() * 32;
         if layer == 0 {
             self.rows(
-                select(ops.moe_group_init, ops.moe_group_init_m16),
+                ops.moe_group_init,
                 &[ids, ids, ids, g.sorted, g.scales],
                 tiles.clone(),
             );
         } else {
             self.rows(
-                select(ops.moe_group_clear, ops.moe_group_clear_m16),
+                ops.moe_group_clear,
                 &[g.pad_rows, ids, g.sorted, g.scales],
                 rows.clone(),
             );
@@ -1193,13 +1167,10 @@ impl Step<'_> {
         });
         for (projection, output) in [(&m.gate, g.gate), (&m.up, g.up)] {
             self.rows(
-                select(
-                    ops.moe_fp8_grouped_gate_up_mma,
-                    ops.moe_fp8_grouped_gate_up_mma_m16,
-                ),
+                ops.moe_fp8_grouped_gate_up_mma,
                 &[
                     g.sorted,
-                    tile_experts,
+                    g.tile_experts,
                     g.scales,
                     projection.weight,
                     projection.scale,
@@ -1211,22 +1182,19 @@ impl Step<'_> {
         self.rows(
             ops.moe_group_swiglu,
             &[g.gate, g.up, g.quantized, g.act_scale],
-            swiglu_tiles,
+            tiles.clone(),
         );
         self.rows(
-            select(
-                ops.moe_fp8_grouped_down_mma,
-                ops.moe_fp8_grouped_down_mma_m16,
-            ),
+            ops.moe_fp8_grouped_down_mma,
             &[
                 g.quantized,
-                tile_experts,
+                g.tile_experts,
                 g.act_scale,
                 m.down.weight,
                 m.down.scale,
                 g.down[layer],
             ],
-            tiles,
+            tiles.clone(),
         );
         if self.decode {
             self.rows(

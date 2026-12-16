@@ -144,11 +144,6 @@ fn graph_roles_profiles_and_layer_counts() {
                     "max_rows" => 8192u64.into(),
                     "row_cap" => 10_240u64.into(),
                     "hist_cap" => var("seqs") * 3 + 1,
-                    "padded_rows" if program.name == "decode_grouped" => {
-                        (var("seqs").clamp(0, 32) * 4 + var("seqs").clamp(33, 63).ceil_div(4))
-                            * 2
-                            * 16
-                    }
                     "padded_rows" => {
                         (var("tokens").clamp(0, 32) * 8
                             + var("tokens").clamp(32, 8192 - 32).ceil_div(4))
@@ -256,25 +251,10 @@ fn graph_roles_profiles_and_layer_counts() {
             count("moe_fp8_quant_act_bf16"),
             if grouped { 0 } else { 120 }
         );
-        for (op, layers) in [
-            ("moe_fp8_grouped_gate_up_mma", 80),
-            ("moe_fp8_grouped_down_mma", 40),
-            ("moe_group_offsets", 40),
-            ("moe_group_sort", 40),
-            ("moe_group_init", 1),
-            ("moe_group_clear", 39),
-        ] {
-            assert_eq!(
-                count(op),
-                if prefill && grouped { layers } else { 0 },
-                "{op}"
-            );
-            assert_eq!(
-                count(&format!("{op}_m16")),
-                if !prefill && grouped { layers } else { 0 },
-                "{op}_m16"
-            );
-        }
+        assert_eq!(
+            count("moe_fp8_grouped_gate_up_mma"),
+            if grouped { 80 } else { 0 }
+        );
         for op in [
             "moe_fp8_quant_act_e4m3",
             "moe_pad_experts_16",
@@ -282,12 +262,17 @@ fn graph_roles_profiles_and_layer_counts() {
             "moe_group_prefix",
             "moe_group_counts",
             "moe_group_sizes",
+            "moe_group_offsets",
+            "moe_group_sort",
             "moe_group_tiles",
             "moe_pack_e4m3",
             "moe_group_swiglu",
+            "moe_fp8_grouped_down_mma",
         ] {
             assert_eq!(count(op), if grouped { 40 } else { 0 }, "{op}");
         }
+        assert_eq!(count("moe_group_init"), usize::from(grouped));
+        assert_eq!(count("moe_group_clear"), if grouped { 39 } else { 0 });
         for op in ["fused_hc_add_norm", "fused_moe_merge_hc_add"] {
             assert_eq!(count(op), if prefill { 0 } else { 40 }, "{op}");
         }
@@ -404,7 +389,7 @@ fn audit_verikernel_certificates() {
     let dir = root().join(ARTIFACTS);
     let strict = dir.join("manifest.json").try_exists().unwrap()
         || std::env::var_os("MAKOS_REQUIRE_VK_CERTS").is_some_and(|v| v == "1");
-    // Strict load verifies both file hashes, native solver issuance, proof inputs,
+    // Strict load verifies both file hashes, native dual-solver issuance, proof inputs,
     // target and symbol for every record. Cross-check every graph launch independently.
     let manifest = if strict {
         KernelManifest::load(&dir)
@@ -438,16 +423,7 @@ fn audit_verikernel_certificates() {
                 } => {
                     let artifact = &graph.modules[module.index()];
                     if let Some(width) = op.name.strip_prefix("gemm_bf16_k") {
-                        let suffix = match width.split_once("_n") {
-                            Some((k, n)) => match launch.when.unwrap().min {
-                                1 if n == "1" => format!("{k}_1r"),
-                                1 => format!("{k}_single"),
-                                2 => format!("{width}_batch"),
-                                start => panic!("unexpected decode GEMV lower bound: {start}"),
-                            },
-                            None => width.to_owned(),
-                        };
-                        assert_eq!(entry, &format!("vk_decode_gemv_bf16_k{suffix}"));
+                        assert_eq!(entry, &format!("vk_decode_gemv_bf16_k{width}"));
                     } else if op.name == "qsa_attn_score_gather" {
                         let guard = launch.when.unwrap();
                         assert_eq!(op.params[guard.param.index()].name, "max_groups");
@@ -577,7 +553,7 @@ fn audit_verikernel_certificates() {
             }
         }
     }
-    assert_eq!(kernels.len(), 123);
+    assert_eq!(kernels.len(), 100);
     assert_eq!(graph.modules.len(), kernels.len());
     if strict {
         let deployed: serde_json::Value =
@@ -1151,42 +1127,9 @@ fn gemm_selects_static_output_width_and_tiles_packed_rows() {
                 assert_eq!(view.buffers[dst.index()].shape[1], DimExpr::Const(*n));
                 *packed_counts.entry((*n, *k)).or_insert(0) += 1;
             }
-            let dim = if *n == 248320 { "seqs" } else { "tokens" };
-            assert_eq!(
-                call.args[4],
-                CallArg::Dim(graph.var_id(dim).unwrap().into())
-            );
-            if program.name.starts_with("decode") {
-                assert_eq!(op.name, format!("gemm_bf16_k{k}_n{n}"));
-                let [single, batch, packed] = op.launches.as_slice() else {
-                    panic!("expected two decode GEMVs and one GEMM")
-                };
-                for (launch, bounds) in [(single, (1, 1)), (batch, (2, 8)), (packed, (9, 8192))] {
-                    let guard = launch.when.unwrap();
-                    assert_eq!(guard.param, makos::step::ParamIdx(4));
-                    assert_eq!((guard.min, guard.max), bounds);
-                }
-                assert!(matches!(single.action, LaunchAction::Kernel { .. }));
-                let columns = DimExpr::param(makos::step::ParamIdx(3));
-                let (blocks, threads) = if *n <= 1024 {
-                    (columns, 32)
-                } else {
-                    (columns.ceil_div(4), 128)
-                };
-                assert!(
-                    matches!(&batch.action, LaunchAction::Kernel { entry, block, grid, .. }
-                        if entry == &format!("vk_decode_gemv_bf16_k{k}_n{n}_batch")
-                            && *block == [threads, 1, 1]
-                            && *grid == [blocks, 1.into(), 1.into()])
-                );
-                assert!(
-                    matches!(packed.action, LaunchAction::Gemm { trans_b: true, k: DimExpr::Const(width), .. } if width == *k)
-                );
-            } else {
-                let suffix = if *n <= 1024 || *k == 8192 { "_1r" } else { "" };
-                assert_eq!(op.name, format!("gemm_bf16_k{k}{suffix}"), "n={n}");
-            }
-            if *k == 2048 && *n > 1024 {
+            let suffix = if *n <= 1024 || *k == 8192 { "_1r" } else { "" };
+            assert_eq!(op.name, format!("gemm_bf16_k{k}{suffix}"), "n={n}");
+            if op.name == "gemm_bf16_k2048" {
                 streaming += 1;
                 weight_bytes += n * k * 2;
             }
@@ -1765,7 +1708,7 @@ fn padded_decode_and_all_pad_graph_warmup_isolate_mutable_state() {
             slot_ids: BTreeMap::from([(state::SEQUENCE.into(), slots.clone())]),
             ..Default::default()
         };
-        let grouped = seqs >= 16;
+        let grouped = seqs >= 24;
         let expected = if grouped { "decode_grouped" } else { "decode" };
         assert_eq!(pkg.plan_step(&batch, &mut out).program_name, expected);
         assert_eq!(out.vars["tokens"], seqs as u64);
@@ -1960,6 +1903,7 @@ fn grouped_experts_pad_routing_but_gather_only_real_destinations() {
         buf: graph.buf_id(name).unwrap(),
         byte_offset: 0u64.into(),
     };
+    let padded_rows = tiles.clone() * 32;
     let groups = tokens.clone().ceil_div(256);
     for (name, shape) in [
         ("moe_prefix", [groups.clone(), 4096.into()]),
@@ -1987,25 +1931,12 @@ fn grouped_experts_pad_routing_but_gather_only_real_destinations() {
     }
     for program in ["decode_grouped", "prefill_grouped"] {
         let grouped = view.programs.iter().find(|p| p.name == program).unwrap();
-        let (tiles, swiglu_tiles, tile_rows, tile_experts) = if program == "decode_grouped" {
-            let s = DimExpr::var(graph.var_id("seqs").unwrap());
-            let pairs = s.clone().clamp(0, 32) * 4 + s.clamp(33, 63).ceil_div(4);
-            let name = "moe_tile_experts_m16";
-            assert_eq!(
-                view.buffers[graph.buf_id(name).unwrap().index()].shape,
-                [pairs.clone() * 2]
-            );
-            (pairs.clone() * 2, pairs, 16, buffer(name))
-        } else {
-            (tiles.clone(), tiles.clone(), 32, buffer("moe_tile_experts"))
-        };
-        let padded_rows = tiles.clone() * tile_rows;
         let mut layer = 0;
         let mut projections = ["gate", "up"].into_iter();
         for call in &grouped.calls {
             let op = &view.ops[call.op.index()];
             let args = &call.args;
-            let dim = match op.name.trim_end_matches("_m16") {
+            let dim = match op.name.as_str() {
                 "moe_pad_experts_16" => {
                     assert_eq!(args[0], buffer("selected_experts"));
                     assert_eq!(args[1], padded);
@@ -2080,7 +2011,7 @@ fn grouped_experts_pad_routing_but_gather_only_real_destinations() {
                         "model.language_model.layers.{layer}.mlp.experts.{projection}_proj"
                     );
                     assert_eq!(args[0], buffer("moe_sorted"));
-                    assert_eq!(args[1], tile_experts);
+                    assert_eq!(args[1], buffer("moe_tile_experts"));
                     assert_eq!(args[2], buffer("moe_sorted_scales"));
                     assert_eq!(args[3], buffer(&format!("{path}.weight")));
                     assert_eq!(args[4], buffer(&format!("{path}.weight_scale_inv")));
@@ -2094,7 +2025,7 @@ fn grouped_experts_pad_routing_but_gather_only_real_destinations() {
                     assert_eq!(args[1], buffer("moe_up"));
                     assert_eq!(args[2], buffer("moe_quantized"));
                     assert_eq!(args[3], buffer("moe_act_scale"));
-                    &swiglu_tiles
+                    &tiles
                 }
                 "moe_fp8_quant_act_e4m3" => {
                     assert_eq!(args[0], buffer("mixed"));
@@ -2102,14 +2033,11 @@ fn grouped_experts_pad_routing_but_gather_only_real_destinations() {
                 }
                 "moe_fp8_grouped_down_mma" => {
                     assert_eq!(args[0], buffer("moe_quantized"));
-                    assert_eq!(args[1], tile_experts);
+                    assert_eq!(args[1], buffer("moe_tile_experts"));
                     assert_eq!(args[2], buffer("moe_act_scale"));
                     &tiles
                 }
-                "moe_group_tiles" => {
-                    assert_eq!(args[2], tile_experts);
-                    &tiles
-                }
+                "moe_group_tiles" => &tiles,
                 _ => continue,
             };
             assert_eq!(args.last(), Some(&CallArg::Dim(dim.clone())));
@@ -2219,7 +2147,7 @@ fn packed_capacity_keeps_wy_and_convolution_indices_inside_physical_views() {
 
 #[test]
 fn grouped_decode_at_capacity_binds_all_heads_and_sparse_rows() {
-    for seqs in [16usize, 24, 32, 33, 34, 64, 96] {
+    for seqs in [24usize, 32, 64, 96] {
         let opts = RuntimeOptions {
             max_batch_seqs: seqs,
             per_seq_slots: if seqs == 96 { 160 } else { 128 },
@@ -2257,14 +2185,8 @@ fn grouped_decode_at_capacity_binds_all_heads_and_sparse_rows() {
             assert_eq!(out.buffers["gdn_direct_dests"].len(), seqs * 32 * 4);
             assert_eq!(
                 word(&out, "ceil_tiles", seqs * 8),
-                (seqs.div_ceil(2) as f32).to_bits()
+                ((seqs / 4) as f32).to_bits()
             );
-            for i in [0_usize, 1, 15, 16, 17, 31, 32, 33, 768, 65536] {
-                assert_eq!(
-                    word(&out, "ceil_tiles", i),
-                    (i.div_ceil(16) as f32).to_bits()
-                );
-            }
             let groups = end as usize / 4;
             for name in ["i_rows", "group_rows"] {
                 assert_eq!(out.buffers[name].len(), seqs * groups * 4);
