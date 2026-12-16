@@ -54,8 +54,7 @@
       "name": "qk",
       "shape": [
         "tokens",
-        "32",
-        "128"
+        "4096"
       ]
     },
     {
@@ -73,63 +72,9 @@
   },
   "math": [
     {
-      "const_f64": -1.4426950216293335,
-      "func": "scale",
+      "func": "silu",
       "inputs": [
         "conv"
-      ],
-      "op": "pointwise",
-      "out": "hi"
-    },
-    {
-      "const_f64": -1.925963033500011e-8,
-      "func": "scale",
-      "inputs": [
-        "conv"
-      ],
-      "op": "pointwise",
-      "out": "lo"
-    },
-    {
-      "func": "add",
-      "inputs": [
-        "hi",
-        "lo"
-      ],
-      "op": "pointwise",
-      "out": "total"
-    },
-    {
-      "const_f64": 0.6931471805599453,
-      "func": "scale",
-      "inputs": [
-        "total"
-      ],
-      "op": "pointwise",
-      "out": "z"
-    },
-    {
-      "func": "exp",
-      "inputs": [
-        "z"
-      ],
-      "op": "pointwise",
-      "out": "e"
-    },
-    {
-      "const_f64": 1.0,
-      "func": "add",
-      "inputs": [
-        "e"
-      ],
-      "op": "pointwise",
-      "out": "den"
-    },
-    {
-      "func": "div",
-      "inputs": [
-        "conv",
-        "den"
       ],
       "op": "pointwise",
       "out": "activated"
@@ -175,8 +120,8 @@
       "shape": [
         "tokens",
         "32",
-        "32",
-        "4"
+        "16",
+        "8"
       ]
     },
     {
@@ -212,13 +157,45 @@
       "start": "3"
     },
     {
+      "axis": 3,
+      "end": "5",
+      "input": "vectors",
+      "op": "slice",
+      "out": "sq4",
+      "start": "4"
+    },
+    {
+      "axis": 3,
+      "end": "6",
+      "input": "vectors",
+      "op": "slice",
+      "out": "sq5",
+      "start": "5"
+    },
+    {
+      "axis": 3,
+      "end": "7",
+      "input": "vectors",
+      "op": "slice",
+      "out": "sq6",
+      "start": "6"
+    },
+    {
+      "axis": 3,
+      "end": "8",
+      "input": "vectors",
+      "op": "slice",
+      "out": "sq7",
+      "start": "7"
+    },
+    {
       "func": "add",
       "inputs": [
         "sq0",
         "sq1"
       ],
       "op": "pointwise",
-      "out": "left"
+      "out": "even_left"
     },
     {
       "func": "add",
@@ -227,33 +204,87 @@
         "sq3"
       ],
       "op": "pointwise",
-      "out": "right"
+      "out": "even_right"
     },
     {
       "func": "add",
       "inputs": [
-        "left",
-        "right"
+        "even_left",
+        "even_right"
       ],
       "op": "pointwise",
-      "out": "partial"
+      "out": "even_partial"
     },
     {
-      "input": "partial",
+      "input": "even_partial",
       "op": "reshape",
-      "out": "lanes",
+      "out": "even_lanes",
       "shape": [
         "tokens",
         "32",
-        "32"
+        "16"
       ]
     },
     {
       "axis": 2,
-      "input": "lanes",
+      "input": "even_lanes",
       "keepdims": true,
       "kind": "sum",
       "op": "reduce",
+      "out": "even"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sq4",
+        "sq5"
+      ],
+      "op": "pointwise",
+      "out": "odd_left"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sq6",
+        "sq7"
+      ],
+      "op": "pointwise",
+      "out": "odd_right"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "odd_left",
+        "odd_right"
+      ],
+      "op": "pointwise",
+      "out": "odd_partial"
+    },
+    {
+      "input": "odd_partial",
+      "op": "reshape",
+      "out": "odd_lanes",
+      "shape": [
+        "tokens",
+        "32",
+        "16"
+      ]
+    },
+    {
+      "axis": 2,
+      "input": "odd_lanes",
+      "keepdims": true,
+      "kind": "sum",
+      "op": "reduce",
+      "out": "odd"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "even",
+        "odd"
+      ],
+      "op": "pointwise",
       "out": "sum"
     },
     {
@@ -280,7 +311,16 @@
         "inv"
       ],
       "op": "pointwise",
-      "out": "qk"
+      "out": "normalized"
+    },
+    {
+      "input": "normalized",
+      "op": "reshape",
+      "out": "qk",
+      "shape": [
+        "tokens",
+        "4096"
+      ]
     },
     {
       "input": "rounded",

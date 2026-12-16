@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_conv_prefill_direct",
-      "sha256": "93c717ceaa1dd65fff9ad202da95ba9faf9cec93b596b4f078e7c18f13ee5f7d",
+      "sha256": "4d419271a12af61fc95357bc6d141b56ff85cf3f9e378768295ded17e6f9d12f",
       "source": "vk_gdn_conv_prefill_direct.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"

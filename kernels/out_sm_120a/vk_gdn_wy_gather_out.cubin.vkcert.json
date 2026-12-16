@@ -1,11 +1,11 @@
 {
-  "cubin_sha256": "ef0f75331be40b71848c25bb02e2599416102cc346c9025e58378b3669745e88",
+  "cubin_sha256": "f397435542db89001633a803d9c33172b8a703a59a3ba0fed73a08da9522a622",
   "entry": "vk_gdn_wy_gather_out",
   "format_version": 1,
-  "launch_sha256": "bc622682565503489b137628787ff0237bb8f39551af5cbfcd8dca79b0b78337",
+  "launch_sha256": "fdeb902142a57be7790cd0d74515766e4d0c6275375dbea266f5033e021184b3",
   "multicast_verified": false,
-  "ptx_sha256": "a553b60252b9c74e01c28fd2c6b062c0e7870847cf653927c1f9e7ba66966072",
-  "solver": "dual",
+  "ptx_sha256": "f7ea17a47f11e1e6893fb785535776371ffddd34e708014988b11c972d3e8959",
+  "solver": "z3",
   "spec_sha256": "98d27ff0e117c7606008575c690a0bfdf10f6313ee8b712d453dd872df4db240",
   "target_sm": "sm_120a"
 }

@@ -77,8 +77,8 @@ fn kernel(
         if let Ok(n) = expr.parse::<u64>() {
             return Ok(n.into());
         }
-        if expr == "cdiv(max_groups, 8)" {
-            return Ok(DimExpr::param(ParamIdx(8)).ceil_div(8));
+        if expr == "cdiv(max_groups, 16)" {
+            return Ok(DimExpr::param(ParamIdx(8)).ceil_div(16));
         }
         let (scale, dim) = expr.split_once('*').unwrap_or(("1", expr));
         let invalid = || {
@@ -290,7 +290,7 @@ declare_ops! {
     gdn_conv_prefill ["tokens", "32", "1"; 256] (rows: Read(BF16), weight: Read(BF16), taps: Read(U32), conv: Write(F32), tokens: Dim, row_cap: Dim);
     gdn_conv_prefill_vec ["tokens", "4", "1"; 256] (rows: Read(BF16), weight: Read(BF16), taps: Read(U32), conv: Write(F32), tokens: Dim, row_cap: Dim);
     gdn_conv_commit ["chunks", "1", "1"; 512] (projected: Read(BF16), previous: Read(BF16), tail: Read(U32), destinations: Read(U32), history: MutState(BF16), chunks: Dim, seq_slots_m1: Dim, tokens: Dim, hist_cap: Dim);
-    fused_gdn_silu_qk_norm_prefill ["8", "tokens", "2"; 128] (conv: Read(F32), active: Read(F32), qkv: Write(BF16), qk: Write(F32), tokens: Dim);
+    fused_gdn_silu_qk_norm_prefill ["4", "tokens", "2"; 128] (conv: Read(F32), active: Read(F32), qkv: Write(BF16), qk: Write(F32), tokens: Dim);
     gdn_gates ["tokens", "1", "1"; 32] (projected: Read(BF16), a_log: Read(BF16), dt_bias: Read(BF16), decay: Write(F32), beta: Write(F32), tokens: Dim);
     gdn_matrix_load ["chunks", "1", "1"; 512] (state: State(F32), sources: Read(U32), matrix: Write(F32), chunks: Dim, seq_slots_m1: Dim);
     gdn_recurrent_decode_direct ["32", "tokens", "4"; 32] (qk: Read(F32), qkv: Read(BF16), decay: Read(F32), beta: Read(F32), destinations: Read(U32), positions: Read(U32), matrix: MutState(F32), o: Write(F32), tokens: Dim, seq_slots_m1: Dim);
@@ -308,7 +308,7 @@ declare_ops! {
     gdn_wy_inverse ["32*chunks", "4", "2"; 256] (mid: Read(F32), left_rows: Read(F32), right_rows: Read(F32), inverse: Write(BF16), chunks: Dim);
     gdn_wy_transform_mma ["64*chunks", "4", "1"; 128] (inverse: Read(BF16), w_raw: Read(BF16), u_raw: Read(BF16), w: Write(BF16), u: Write(BF16), chunks: Dim);
     gdn_wy_chunked_mma ["seqs", "32", "8"; 128] (u: Read(BF16), w: Read(BF16), q: Read(BF16), a: Read(BF16), kt: Read(BF16), p: Read(F32), decay: Read(F32), starts: Read(U32), counts: Read(U32), state: Update(F32), out: Write(BF16), chunks: Dim, seqs: Dim);
-    gdn_wy_gather_out ["32", "tokens", "1"; 128] (o_chunk: Read(BF16), source_rows: Read(U32), projected: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
+    gdn_wy_gather_out ["8", "tokens", "1"; 128] (o_chunk: Read(BF16), source_rows: Read(U32), projected: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
     gdn_matrix_commit ["chunks", "1", "1"; 512] (matrix: Read(F32), destinations: Read(U32), state: MutState(F32), chunks: Dim, seq_slots_m1: Dim);
     gdn_output_bf16 ["32", "tokens", "1"; 128] (o: Read(F32), projected: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
 
@@ -322,7 +322,7 @@ declare_ops! {
     qsa_index_commit ["seqs", "1", "1"; 128] (sums: Read(F32), last: Read(U32), tail_rows: Read(U32), tail: MutState(F32), seqs: Dim, seq_slots_m1: Dim, max_rows: Dim);
     qsa_ik_rope ["tokens", "1", "1"; 32] (mean: Read(BF16), ik_norm: Read(BF16), trig: Read(F32), ik: Write(BF16), tokens: Dim);
     qsa_ik_scatter ["groups", "1", "1"; 128] (ik: Read(BF16), completed: Read(U32), rows: Read(U32), plane: MutState(BF16), groups: Dim, kv_pages_m1: Dim, max_rows: Dim);
-    qsa_index_score_fast ["cdiv(max_groups, 8)", "tokens", "1"; 64] (iq: Read(BF16), positions: Read(U32), token_seq_indices: Read(U32), i_rows: Read(U32), plane: State(BF16), ranks: Read(U32), scores: Write(F32), tokens: Dim, max_groups: Dim, kv_pages_m1: Dim, seq_slots: Dim);
+    qsa_index_score_fast ["cdiv(max_groups, 16)", "tokens", "1"; 128] (iq: Read(BF16), positions: Read(U32), token_seq_indices: Read(U32), i_rows: Read(U32), plane: State(BF16), ranks: Read(U32), scores: Write(F32), tokens: Dim, max_groups: Dim, kv_pages_m1: Dim, seq_slots: Dim);
     qsa_topk_select ["tokens", "1", "1"; 512] (scores: Read(F32), positions: Read(U32), ranks: Read(U32), groups: Write(U32), tokens: Dim, max_groups: Dim);
     qsa_attn_score_gather ["tokens", "1", "1"; 512] (group_rows: Read(U32), token_seq_indices: Read(U32), groups: Read(U32), ranks: Read(U32), counts: Read(U32), tails: Read(U32), selected: Write(U32), tokens: Dim, seq_slots: Dim);
     qsa_attention_pack ["16*tokens", "1", "1"; 512] (q: Read(BF16), selected: Read(U32), indices: Read(U32), queries: Write(BF16), pages: Write(U32), tokens: Dim);

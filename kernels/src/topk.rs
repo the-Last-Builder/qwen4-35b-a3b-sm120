@@ -341,7 +341,7 @@ pub(super) fn score(fast: bool) -> Kernel {
     let (g, index) = if fast {
         let tid = k.tid_x();
         let group = k.shr_u32_imm(tid, 3);
-        let g = k.mad_lo_u32_imm(tile, 8, group);
+        let g = k.mad_lo_u32_imm(tile, 16, group);
         // All four subgroups must reach the full-mask shuffles on a tail.
         let last = k.sub_s32_imm(width, 1);
         (g, k.min_u32(g, last))
@@ -422,9 +422,17 @@ pub(super) fn score(fast: bool) -> Kernel {
                     }
                 });
             });
+            // A fully masked warp need not fetch the four query heads. Keep
+            // all lanes live through the same full-mask exchanges on tails.
+            k.maxnreg(48);
             let query = k.global_addr_2d(iq, t, 1024, local, 16);
             for (h, acc) in dots.into_iter().enumerate() {
-                let qs = score_stripes(k, query, h as i32 * 256);
+                let qs = [(); 16].map(|_| k.const_f32(0.));
+                k.if_then(valid, |k| {
+                    for (dst, x) in qs.into_iter().zip(score_stripes(k, query, h as i32 * 256)) {
+                        k.assign_f32(dst, x);
+                    }
+                });
                 for (q, x) in qs.into_iter().zip(xs) {
                     k.fma_f32_into(acc, q, x, acc);
                 }
@@ -540,7 +548,7 @@ pub(super) fn score(fast: bool) -> Kernel {
         mask,
     ]);
     if fast {
-        s.finish(k, "paged", ["cdiv(max_groups, 8)", "tokens", "1"], 64)
+        s.finish(k, "paged", ["cdiv(max_groups, 16)", "tokens", "1"], 128)
     } else {
         s.finish(k, "paged", ["max_groups", "tokens", "1"], 32)
     }
@@ -997,8 +1005,8 @@ mod tests {
             [&math[..=start], &math[end..]].concat()
         };
         assert_eq!(outside_dot(&fast), outside_dot(&baseline));
-        assert_eq!(fast.launch.grid, ["cdiv(max_groups, 8)", "tokens", "1"]);
-        assert_eq!(fast.launch.block, [64, 1, 1]);
+        assert_eq!(fast.launch.grid, ["cdiv(max_groups, 16)", "tokens", "1"]);
+        assert_eq!(fast.launch.block, [128, 1, 1]);
         assert!(!fast.ptx.contains("bar.sync"));
         assert!(!fast.ptx.contains(".shared"));
         assert_eq!(fast.ptx.matches("ld.global.v4.b32").count(), 10);
@@ -1020,7 +1028,7 @@ mod tests {
             (x as i32 >> 24) as f32 * 2f32.powi(-7 - ((x >> 8) & 7) as i32)
         };
         let mut error = 0f32;
-        for width in (512usize..520).chain([1024]) {
+        for width in (512usize..528).chain([1024]) {
             // The mask uses the supplied ranks, not the output coordinates.
             let ranks: Vec<_> = (0..width).map(|g| (g + 7) % width).collect();
             let rows: Vec<_> = (0..2 * width).map(|i| (i * 19 + 3) % 2649).collect();
@@ -1038,9 +1046,9 @@ mod tests {
                 });
                 let key = |row: usize, d: usize| sample(128 * row + d + 47);
                 let mut scores = vec![f32::NAN; width];
-                for tile in 0..width.div_ceil(8) {
-                    for warp in 0..2 {
-                        let first = 8 * tile + 4 * warp;
+                for tile in 0..width.div_ceil(16) {
+                    for warp in 0..4 {
+                        let first = 16 * tile + 4 * warp;
                         let mut totals = [0f32; 4];
                         for head in query {
                             let mut lanes = [0f32; 32];

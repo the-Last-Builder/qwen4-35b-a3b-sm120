@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_fused_gdn_silu_qk_norm_prefill",
-      "sha256": "a06d6cbbdb5904596fe11bfd981f37d13fb724aa5c3c78edae7c996b1011d9c9",
+      "sha256": "806a39d884bc76ca76b6486e7d3c8e5dab82a16ca9e465ad71e255b66ac81bec",
       "source": "vk_fused_gdn_silu_qk_norm_prefill.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -23,7 +23,7 @@
           "entry": "vk_fused_gdn_silu_qk_norm_prefill",
           "grid": [
             {
-              "Const": 8
+              "Const": 4
             },
             {
               "Param": 4

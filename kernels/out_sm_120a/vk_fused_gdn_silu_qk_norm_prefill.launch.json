@@ -2,7 +2,7 @@
   "entry": "vk_fused_gdn_silu_qk_norm_prefill",
   "target_sm": "sm_120a",
   "grid": [
-    "8",
+    "4",
     "tokens",
     "2"
   ],

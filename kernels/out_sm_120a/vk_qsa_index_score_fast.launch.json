@@ -2,12 +2,12 @@
   "entry": "vk_qsa_index_score_fast",
   "target_sm": "sm_120a",
   "grid": [
-    "cdiv(max_groups, 8)",
+    "cdiv(max_groups, 16)",
     "tokens",
     "1"
   ],
   "block": [
-    64,
+    128,
     1,
     1
   ],
