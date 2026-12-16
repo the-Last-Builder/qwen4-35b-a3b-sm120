@@ -18,6 +18,8 @@ use std::sync::Mutex;
 pub const PREFILL: &str = "prefill";
 pub const PREFILL_GROUPED: &str = "prefill_grouped";
 pub const DECODE: &str = "decode";
+pub const DECODE_GROUPED: &str = "decode_grouped";
+const GROUPED_MOE_MIN_TOKENS: usize = 16;
 pub const QSA_SPLITS: u64 = 16;
 pub const QSA_SPLIT_GROUPS: u64 = 513u64.div_ceil(QSA_SPLITS);
 const TOKENS: &str = "tokens";
@@ -277,7 +279,8 @@ pub fn bindings() -> ServingBindings {
         .output(OutputRole::SampledTokens, SAMPLED)
         .program_batch(PREFILL, BatchRole::tokens_and_seqs(TOKENS, SEQS))
         .program_batch(PREFILL_GROUPED, BatchRole::tokens_and_seqs(TOKENS, SEQS))
-        .program_batch(DECODE, BatchRole::tokens_and_seqs(TOKENS, SEQS));
+        .program_batch(DECODE, BatchRole::tokens_and_seqs(TOKENS, SEQS))
+        .program_batch(DECODE_GROUPED, BatchRole::tokens_and_seqs(TOKENS, SEQS));
     for name in [
         MOE_IDS,
         CEIL_TILES,
@@ -851,21 +854,25 @@ pub fn plan_step(
     out.set_u32_slice(QUERIES, &batch.query_lens);
     out.set_u32_slice("in_ple_rows", &rows);
     recurrent(out, &segments, batch.tokens.len() as u32, decode);
-    let program = if decode {
-        DECODE
-    } else {
+    if !decode {
         wy_inputs(
             out,
             &segments,
             batch.tokens.len() as u32,
             config.runtime.max_batch_tokens,
         );
-        if batch.tokens.len() >= 16 {
-            grouped_inputs(out);
-            PREFILL_GROUPED
-        } else {
-            PREFILL
-        }
+    }
+    // Select the whole projection chain before capture. Small decode steps
+    // need neither the grouped metadata launches nor their immutable tables.
+    let grouped = batch.tokens.len() >= GROUPED_MOE_MIN_TOKENS;
+    if grouped {
+        grouped_inputs(out);
+    }
+    let program = match (decode, grouped) {
+        (true, false) => DECODE,
+        (true, true) => DECODE_GROUPED,
+        (false, false) => PREFILL,
+        (false, true) => PREFILL_GROUPED,
     };
     attention(out, &segments, &batch.positions, config.runtime, decode);
     *current = next;

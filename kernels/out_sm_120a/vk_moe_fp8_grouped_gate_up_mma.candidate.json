@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_moe_fp8_grouped_gate_up_mma",
-      "sha256": "7282ed4a430a31fa38d246557330f30e1d63a7d82b7867723e4e9666847f7293",
+      "sha256": "4622e8a8599637fa6625f66f30e83519734cead4c6b27719dae3865a0f4a5c0f",
       "source": "vk_moe_fp8_grouped_gate_up_mma.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -23,7 +23,7 @@
           "entry": "vk_moe_fp8_grouped_gate_up_mma",
           "grid": [
             {
-              "Const": 8
+              "Const": 4
             },
             {
               "Param": 6

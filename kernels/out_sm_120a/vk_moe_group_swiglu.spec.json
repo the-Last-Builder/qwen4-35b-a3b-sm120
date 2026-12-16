@@ -13,8 +13,9 @@
       "kind": "buffer",
       "name": "gate",
       "shape": [
-        "64*tiles",
-        "256"
+        "8*tiles",
+        "16",
+        "128"
       ],
       "value_range": {
         "max": 65536.0,
@@ -27,8 +28,9 @@
       "kind": "buffer",
       "name": "up",
       "shape": [
-        "64*tiles",
-        "256"
+        "8*tiles",
+        "16",
+        "128"
       ],
       "value_range": {
         "max": 65536.0,
@@ -37,12 +39,24 @@
     },
     {
       "access": "out",
-      "dtype": "bf16",
+      "dtype": "e4m3",
       "kind": "buffer",
-      "name": "act",
+      "name": "x_q",
       "shape": [
-        "64*tiles",
-        "256"
+        "8*tiles",
+        "16",
+        "128"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "x_scale",
+      "shape": [
+        "8*tiles",
+        "16",
+        "1"
       ]
     },
     {
@@ -82,7 +96,127 @@
         "product"
       ],
       "op": "pointwise",
-      "out": "act"
+      "out": "x"
+    },
+    {
+      "input": "x",
+      "op": "reshape",
+      "out": "groups",
+      "shape": [
+        "8*tiles",
+        "16",
+        "32",
+        "4"
+      ]
+    },
+    {
+      "func": "abs",
+      "inputs": [
+        "groups"
+      ],
+      "op": "pointwise",
+      "out": "magnitudes"
+    },
+    {
+      "axis": 3,
+      "end": "1",
+      "input": "magnitudes",
+      "op": "slice",
+      "out": "m0",
+      "start": "0"
+    },
+    {
+      "axis": 3,
+      "end": "2",
+      "input": "magnitudes",
+      "op": "slice",
+      "out": "m1",
+      "start": "1"
+    },
+    {
+      "axis": 3,
+      "end": "3",
+      "input": "magnitudes",
+      "op": "slice",
+      "out": "m2",
+      "start": "2"
+    },
+    {
+      "axis": 3,
+      "end": "4",
+      "input": "magnitudes",
+      "op": "slice",
+      "out": "m3",
+      "start": "3"
+    },
+    {
+      "func": "max",
+      "inputs": [
+        "m0",
+        "m1"
+      ],
+      "op": "pointwise",
+      "out": "max01"
+    },
+    {
+      "func": "max",
+      "inputs": [
+        "max01",
+        "m2"
+      ],
+      "op": "pointwise",
+      "out": "max012"
+    },
+    {
+      "func": "max",
+      "inputs": [
+        "max012",
+        "m3"
+      ],
+      "op": "pointwise",
+      "out": "local"
+    },
+    {
+      "axis": 2,
+      "input": "local",
+      "kind": "max",
+      "op": "reduce",
+      "out": "amax"
+    },
+    {
+      "const_f64": 1.000000013351432e-10,
+      "func": "max",
+      "inputs": [
+        "amax"
+      ],
+      "op": "pointwise",
+      "out": "clamped"
+    },
+    {
+      "const_f64": 448.0,
+      "func": "div",
+      "inputs": [
+        "clamped"
+      ],
+      "op": "pointwise",
+      "out": "scale"
+    },
+    {
+      "func": "cast_f32",
+      "inputs": [
+        "scale"
+      ],
+      "op": "pointwise",
+      "out": "x_scale"
+    },
+    {
+      "func": "div",
+      "inputs": [
+        "x",
+        "scale"
+      ],
+      "op": "pointwise",
+      "out": "x_q"
     }
   ]
 }

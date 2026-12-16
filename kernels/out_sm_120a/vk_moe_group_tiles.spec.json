@@ -79,15 +79,6 @@
       "input": "le",
       "kind": "sum",
       "op": "reduce",
-      "out": "count"
-    },
-    {
-      "const_f64": 255.0,
-      "func": "min",
-      "inputs": [
-        "count"
-      ],
-      "op": "pointwise",
       "out": "tile_expert_ids"
     }
   ]

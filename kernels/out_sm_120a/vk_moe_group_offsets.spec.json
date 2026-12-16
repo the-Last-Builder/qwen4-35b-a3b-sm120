@@ -81,15 +81,6 @@
       "out": "lt"
     },
     {
-      "func": "cmp_le",
-      "inputs": [
-        "cols",
-        "rows"
-      ],
-      "op": "pointwise",
-      "out": "le"
-    },
-    {
       "func": "mul",
       "inputs": [
         "lt",
@@ -99,15 +90,6 @@
       "out": "prior"
     },
     {
-      "func": "mul",
-      "inputs": [
-        "le",
-        "sizes"
-      ],
-      "op": "pointwise",
-      "out": "through"
-    },
-    {
       "axis": 1,
       "input": "prior",
       "kind": "sum",
@@ -115,10 +97,12 @@
       "out": "offsets"
     },
     {
-      "axis": 1,
-      "input": "through",
-      "kind": "sum",
-      "op": "reduce",
+      "func": "add",
+      "inputs": [
+        "offsets",
+        "sizes"
+      ],
+      "op": "pointwise",
       "out": "ends"
     }
   ]

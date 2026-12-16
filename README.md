@@ -1,10 +1,10 @@
 # Qwen4-35B-A3B-FP8 for Makos · sm_120a
 
-Standalone **text-only** model package for one NVIDIA RTX PRO 6000 Blackwell 96 GB. Both profiles select a VeriKernel BF16 GEMV for one projection row, cuBLASLt for multiple rows, and one VeriKernel cubin per custom entry. See [KERNEL_ABI.md](KERNEL_ABI.md) for the 97 required symbols, argument order, launch geometry, state offsets and numerical contract. No vision tower, speculative head, weight conversion, or alternative kernel backend is required.
+Standalone **text-only** model package for one NVIDIA RTX PRO 6000 Blackwell 96 GB. Both profiles select a VeriKernel BF16 GEMV for one projection row, cuBLASLt for multiple rows, and one VeriKernel cubin per custom entry. See [KERNEL_ABI.md](KERNEL_ABI.md) for the 98 required symbols, argument order, launch geometry, state offsets and numerical contract. No vision tower, speculative head, weight conversion, or alternative kernel backend is required.
 
 **An offline CPU pass is not a deployment certificate.** A complete `kernels/out_sm_120a/manifest.json` plus matching artifacts is required for CLI execution, including weightless `verify`. `--help` and argument errors are handled first. The CPU test harness alone can construct a graph with zero SHA-256s when the manifest is absent. A present but incomplete or invalid manifest always fails. Set `MAKOS_REQUIRE_VK_CERTS=1` to prohibit the offline path.
 
-The [deployment manifest](kernels/out_sm_120a/manifest.json) includes a parallel 256-to-8 router, four fixed-width bitonic group selectors and matching page gathers, full-context fallbacks, [Tensor Core GQA prefill](kernels/QSA_PREFILL_OPT_REPORT.md), [16-way split decode attention](kernels/QSA_VEC_SMEM_REPORT.md), [direct-state GDN and decode fusions](kernels/DECODE_FUSION_REPORT.md), [tiled QSA scoring](kernels/QSA_SCORE_WY_REPORT.md), [coalesced WY packing and a fused C=64 recurrent chunk step](kernels/GDN_WY_FAST_REPORT.md), direct FP8 projections and the [15 grouped prefill kernels](kernels/PREFILL_PAD16_REPORT.md). The [hierarchical Top-512 kernels](kernels/LONGCTX_TOPK_REPORT.md) remain separate candidates, not part of the execution graph. The static weight scales cover 128×128 tiles; both the expert input and the post-SwiGLU activation use dynamic 1×128 E4M3 scaling. Intermediate rounding follows the checkpoint execution conventions, not a guarantee that another inference engine will return bit-identical logits.
+The [deployment manifest](kernels/out_sm_120a/manifest.json) includes a parallel 256-to-8 router, four fixed-width bitonic group selectors and matching page gathers, full-context fallbacks, [Tensor Core GQA prefill](kernels/QSA_PREFILL_OPT_REPORT.md), [16-way split decode attention](kernels/QSA_VEC_SMEM_REPORT.md), [direct-state GDN and decode fusions](kernels/DECODE_FUSION_REPORT.md), [tiled QSA scoring](kernels/QSA_SCORE_WY_REPORT.md), [coalesced WY packing and a fused C=64 recurrent chunk step](kernels/GDN_WY_FAST_REPORT.md), direct FP8 projections and the [16 grouped expert kernels](kernels/MOE_TURBO_REPORT.md). The [hierarchical Top-512 kernels](kernels/LONGCTX_TOPK_REPORT.md) remain separate candidates, not part of the execution graph. The static weight scales cover 128×128 tiles; both the expert input and the post-SwiGLU activation use dynamic 1×128 E4M3 scaling. Intermediate rounding follows the checkpoint execution conventions, not a guarantee that another inference engine will return bit-identical logits.
 
 ## Package map
 
@@ -24,9 +24,10 @@ The graph declares 50 inputs, two outputs and two state arenas. Each program sta
 
 | Program | Dispatch | Active inputs | Calls at 2,048 / 4,096 token limits |
 |---|---|---:|---:|
-| `decode` | Every query has length one; graph capture, direct GDN and split QSA | 29 | 1,501 / 1,501 |
-| `prefill_grouped` | Otherwise, 16–4,096 tokens; eager WY and sentinel-padded grouped FP8 MMA | 46 | 4,495 / 6,415 |
-| `prefill` | Other packed or mixed queries below 16 tokens; eager WY and the same direct FP8 projections as decode | 44 | 4,015 / 5,935 |
+| `decode` | All queries have length one, 1–15 tokens; captured direct GDN, split QSA and direct MoE | 29 | 1,501 / 1,501 |
+| `decode_grouped` | All queries have length one, 16–31 tokens; captured direct GDN, split QSA and grouped MoE | 31 | 1,941 / 1,941 |
+| `prefill_grouped` | Otherwise, 16–4,096 tokens; eager WY and sentinel-padded grouped FP8 MMA | 46 | 4,415 / 6,335 |
+| `prefill` | Other packed or mixed queries below 16 tokens; eager WY and direct FP8 projections | 44 | 4,015 / 5,935 |
 
 `plan_step` checks token IDs, positions, sequence packing, slots and writable page ownership before computing PLE rows, convolution taps, matrix transfer codes or direct 64 KiB head IDs, compressed-key group and tail indices, causal attention lengths and ranks. Invalid batches return an unbound `invalid_batch` dispatch with empty inputs. Text uses zero RoPE deltas: the CPU reduces angles in FP64, then two `vk_rope_trig_eval` launches generate per-step FP32 trig tables shared across QSA layers. PLE reuses the certified four-tap convolution with dilation-three indices instead of copying nine history rows per token.
 

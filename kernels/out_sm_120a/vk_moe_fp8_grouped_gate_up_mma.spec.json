@@ -26,7 +26,7 @@
         "tiles"
       ],
       "value_range": {
-        "max": 255.0,
+        "max": 256.0,
         "min": 0.0
       }
     },
@@ -114,10 +114,62 @@
       ]
     },
     {
+      "axis": 0,
+      "end": "1",
+      "input": "experts",
+      "op": "slice",
+      "out": "weight_banks_first",
+      "start": "0"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "weight_banks_first"
+      ],
+      "op": "pointwise",
+      "out": "weight_banks_zero"
+    },
+    {
+      "axis": 0,
+      "inputs": [
+        "experts",
+        "weight_banks_zero"
+      ],
+      "op": "concat",
+      "out": "weight_banks"
+    },
+    {
+      "axis": 0,
+      "end": "1",
+      "input": "w_scale",
+      "op": "slice",
+      "out": "scale_banks_first",
+      "start": "0"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "scale_banks_first"
+      ],
+      "op": "pointwise",
+      "out": "scale_banks_zero"
+    },
+    {
+      "axis": 0,
+      "inputs": [
+        "w_scale",
+        "scale_banks_zero"
+      ],
+      "op": "concat",
+      "out": "scale_banks"
+    },
+    {
       "indices": "tile_expert_ids",
       "op": "gather",
       "out": "weights",
-      "table": "experts"
+      "table": "weight_banks"
     },
     {
       "input": "x_scale",
@@ -134,7 +186,7 @@
       "indices": "tile_expert_ids",
       "op": "gather",
       "out": "sw",
-      "table": "w_scale"
+      "table": "scale_banks"
     },
     {
       "input": "sw",
@@ -1371,7 +1423,37 @@
       "out": "sum_15"
     },
     {
-      "input": "sum_15",
+      "const_f64": 256.0,
+      "func": "cmp_lt",
+      "inputs": [
+        "tile_expert_ids"
+      ],
+      "op": "pointwise",
+      "out": "active"
+    },
+    {
+      "input": "active",
+      "op": "reshape",
+      "out": "mask",
+      "shape": [
+        "tiles",
+        "1",
+        "1",
+        "1"
+      ]
+    },
+    {
+      "const_f64": 0.0,
+      "func": "where",
+      "inputs": [
+        "mask",
+        "sum_15"
+      ],
+      "op": "pointwise",
+      "out": "valid"
+    },
+    {
+      "input": "valid",
       "op": "reshape",
       "out": "flat",
       "shape": [

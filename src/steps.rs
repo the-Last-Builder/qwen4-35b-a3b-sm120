@@ -5,8 +5,8 @@ use crate::config::{
 use crate::manifest::KernelManifest;
 use crate::ops::Ops;
 use crate::plan::{
-    Batch, CHUNK, ConvInputs, DECODE, DEPTH_ROWS, DEPTH_SLOTS, PREFILL, PREFILL_GROUPED,
-    QSA_SPLIT_GROUPS, QSA_SPLITS,
+    Batch, CHUNK, ConvInputs, DECODE, DECODE_GROUPED, DEPTH_ROWS, DEPTH_SLOTS, PREFILL,
+    PREFILL_GROUPED, QSA_SPLIT_GROUPS, QSA_SPLITS,
 };
 use crate::state::{self, State};
 use crate::weights::{self, Attention, Connection, Gdn, Linear, Mixer, Moe, Ple, Qsa, Weights};
@@ -28,8 +28,8 @@ pub fn build(
     let (weights, bindings) = weights::declare(&mut b, options.ple_on_host);
     let ops = Ops::declare(&mut b, manifest, &weights.projection_shapes)?;
     let scratch = Workspace::declare(&mut b, &batch);
-    for name in [PREFILL, DECODE, PREFILL_GROUPED] {
-        let decode = name == DECODE;
+    for name in [PREFILL, DECODE, PREFILL_GROUPED, DECODE_GROUPED] {
+        let decode = matches!(name, DECODE | DECODE_GROUPED);
         b.step_program(name, decode, |program| {
             let mut step = Step {
                 program,
@@ -39,7 +39,7 @@ pub fn build(
                 ops: &ops,
                 scratch: &scratch,
             };
-            step.forward(&weights, name == PREFILL_GROUPED);
+            step.forward(&weights, matches!(name, PREFILL_GROUPED | DECODE_GROUPED));
         });
     }
     Ok((b.build(), bindings))
@@ -156,7 +156,6 @@ struct GroupedWorkspace {
     scales: BufId,
     gate: BufId,
     up: BufId,
-    act: BufId,
     quantized: BufId,
     act_scale: BufId,
     down: [BufId; LAYERS],
@@ -167,8 +166,10 @@ impl GroupedWorkspace {
         use DType::{BF16, F32, FP8E4M3, U32};
         let t = DimExpr::var(batch.tokens);
         let chunks = t.clone().ceil_div(16);
-        // Eight ranks per token, 32 rows per tile and one rounding tile per expert.
-        let tiles = chunks.clone() * 4 + EXPERTS;
+        // Up to 32 tokens, one tile per route is sufficient. Once all 256
+        // experts have a tile, every extra tile needs 32 additional routes.
+        let tiles =
+            t.clone().clamp(0, 32) * 8 + t.clone().clamp(32, MAX_BATCH_TOKENS - 32).ceil_div(4);
         let rows = tiles.clone() * 32;
         let intermediate = [rows.clone(), 512.into()];
         Self {
@@ -192,7 +193,6 @@ impl GroupedWorkspace {
             }),
             gate: b.workspace("moe_gate", BF16, intermediate.clone()),
             up: b.workspace("moe_up", BF16, intermediate.clone()),
-            act: b.workspace("moe_act", BF16, intermediate.clone()),
             quantized: b.workspace("moe_quantized", FP8E4M3, intermediate),
             act_scale: b.workspace("moe_act_scale", F32, [rows, 4.into()]),
             chunks,
@@ -973,11 +973,26 @@ impl Step<'_> {
                 t,
             );
         } else {
-            self.rows(
-                ops.moe_merge,
-                &[w.routed[layer], w.weights, w.shared, w.shared_router, w.y],
-                t,
-            );
+            if grouped {
+                self.rows(
+                    ops.moe_group_merge,
+                    &[
+                        w.grouped.down[layer],
+                        w.grouped.destinations,
+                        w.weights,
+                        w.shared,
+                        w.shared_router,
+                        w.y,
+                    ],
+                    t,
+                );
+            } else {
+                self.rows(
+                    ops.moe_merge,
+                    &[w.routed[layer], w.weights, w.shared, w.shared_router, w.y],
+                    t,
+                );
+            }
             self.rows(ops.hc_add, &[w.h, w.y, w.inject], t);
         }
     }
@@ -1091,12 +1106,10 @@ impl Step<'_> {
                 tiles.clone(),
             );
         }
-        self.rows(ops.moe_group_swiglu, &[g.gate, g.up, g.act], tiles.clone());
-        // Four contiguous 512-element ranks form one 2048-wide quantizer row.
         self.rows(
-            ops.moe_fp8_quant_act_e4m3,
-            &[g.act, g.quantized, g.act_scale],
-            tiles.clone() * 8,
+            ops.moe_group_swiglu,
+            &[g.gate, g.up, g.quantized, g.act_scale],
+            tiles.clone(),
         );
         self.rows(
             ops.moe_fp8_grouped_down_mma,
@@ -1110,12 +1123,12 @@ impl Step<'_> {
             ],
             tiles.clone(),
         );
-        self.program.call(ops.moe_unpack_bf16, |c| {
-            c.buf(g.down[layer])
-                .buf(g.destinations)
-                .buf(w.routed[layer])
-                .dim(b.tokens)
-                .dim(PADDED_ROWS);
-        });
+        if self.decode {
+            self.rows(
+                ops.moe_unpack_bf16,
+                &[g.down[layer], g.destinations, w.routed[layer]],
+                b.tokens,
+            );
+        }
     }
 }

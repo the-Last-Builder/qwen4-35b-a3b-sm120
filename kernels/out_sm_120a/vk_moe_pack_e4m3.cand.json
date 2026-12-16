@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_moe_pack_e4m3",
-      "sha256": "60c93318f612b04c7c064a80d6df1b3a5cb8eb0810aba388ed58c4328e1d899a",
+      "sha256": "19f1b7215827556b016aa141996bef092666b8f8265799f9c0d3042a446d63d5",
       "source": "vk_moe_pack_e4m3.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -33,7 +33,7 @@
             }
           ],
           "block": [
-            256,
+            128,
             1,
             1
           ],
