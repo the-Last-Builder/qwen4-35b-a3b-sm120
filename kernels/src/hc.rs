@@ -1,10 +1,13 @@
 use crate::common::*;
 use serde_json::json;
 
+mod up_mix;
+
 pub fn kernels() -> Vec<Kernel> {
     vec![
         mix(false),
         mix(true),
+        up_mix::kernel(),
         silu_inject(false),
         silu_inject(true),
         add(),

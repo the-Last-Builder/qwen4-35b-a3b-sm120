@@ -1,6 +1,6 @@
 # Qwen4-35B-A3B-FP8 for Makos · sm_120a
 
-Standalone **text-only** model package for one NVIDIA RTX PRO 6000 Blackwell 96 GB. Both profiles select a VeriKernel BF16 GEMV for one projection row, cuBLASLt for multiple rows, and one VeriKernel cubin per custom entry. See [KERNEL_ABI.md](KERNEL_ABI.md) for the 100 required symbols, argument order, launch geometry, state offsets and numerical contract. No vision tower, speculative head, weight conversion, or alternative kernel backend is required.
+Standalone **text-only** model package for one NVIDIA RTX PRO 6000 Blackwell 96 GB. Both profiles select a VeriKernel BF16 GEMV for one projection row and cuBLASLt for multiple rows, except for the [fused up projection and mix](kernels/WAVE16B_HC_UPMIX_BF16_REPORT.md) above 4,096 packed prefill tokens. See [KERNEL_ABI.md](KERNEL_ABI.md) for the 101 required symbols, argument order, launch geometry, state offsets and numerical contract. No vision tower, speculative head, weight conversion, or alternative kernel backend is required.
 
 **An offline CPU pass is not a deployment certificate.** A complete `kernels/out_sm_120a/manifest.json` plus matching artifacts is required for CLI execution, including weightless `verify`. `--help` and argument errors are handled first. The CPU test harness alone can construct a graph with zero SHA-256s when the manifest is absent. A present but incomplete or invalid manifest always fails. Set `MAKOS_REQUIRE_VK_CERTS=1` to prohibit the offline path.
 
@@ -20,13 +20,14 @@ The [deployment manifest](kernels/out_sm_120a/manifest.json) includes a parallel
 | `src/main.rs` | Makos CLI, `TextFrontend` as the tokenizer, runtime bundle and HTTP/SSE serving with trace support. |
 | `tests/cpu_gate.rs` | Verify the graph and roles, profile resolution, `when` tiling, mixed batches, exact-boundary cache reuse, checkpoint metadata and the artifact policy. |
 
-The graph declares 48 inputs, two outputs and two state arenas. Each program stages only its own inputs and returns one FP32 logits row and one greedy token per sequence. All four programs use the same 365 BF16 projections, including the packed shared gate, up and router weights. All calls use lane zero. Both eager prefill programs launch one persistent WY recurrence per gated delta layer.
+The graph declares 48 inputs, two outputs and two state arenas. Each program stages only its own inputs and returns one FP32 logits row and one greedy token per sequence. All five programs use the same 365 BF16 projections, including the packed shared gate, up and router weights. All calls use lane zero. All eager prefill programs launch one persistent WY recurrence per gated delta layer.
 
 | Program | Dispatch | Active inputs | Calls at 4,096 / 8,192 token limits |
 |---|---|---:|---:|
 | `decode` | All queries have length one, 1–23 tokens; captured direct GDN, split QSA and direct MoE | 29 | 1,221 / 1,221 |
 | `decode_grouped` | All queries have length one, 24–96 tokens; captured direct GDN, split QSA and grouped MoE | 31 | 1,661 / 1,661 |
-| `prefill_grouped` | Otherwise, 16–8,192 tokens; eager WY and sentinel-padded grouped FP8 MMA | 44 | 2,105 / 2,105 |
+| `prefill_grouped_long` | 4,097–8,192 packed tokens; grouped prefill with 81 fused up projections and mixes | 44 | unreachable / 2,024 |
+| `prefill_grouped` | Otherwise, 16–4,096 tokens; eager WY and sentinel-padded grouped FP8 MMA | 44 | 2,105 / 2,105 |
 | `prefill` | Other packed or mixed queries below 16 tokens; eager WY and direct FP8 projections | 42 | 1,705 / 1,705 |
 
 `plan_step` checks token IDs, positions, sequence packing, slots and writable page ownership before computing PLE rows, convolution taps, matrix transfer codes or direct 64 KiB head IDs, compressed-key group and tail indices, causal attention lengths and ranks. Invalid batches return an unbound `invalid_batch` dispatch with empty inputs. Text uses zero RoPE deltas: the CPU reduces angles in FP64, then two `vk_rope_trig_eval` launches generate per-step FP32 trig tables shared across QSA layers. PLE reuses the certified four-tap convolution with dilation-three indices instead of copying nine history rows per token.
@@ -53,7 +54,7 @@ To rebuild the complete deployment inventory using the pinned VeriKernel CLI, ve
 ```sh
 ./script/verify exec bash -ec '
 cd /workspace/models/qwen4-35b-a3b-sm120/kernels
-export VERIKERNEL=$PWD/target/release/verikernel CARGO_TARGET_DIR=$PWD/target
+export VERIKERNEL=$PWD/target/release/verikernel-z3 CARGO_TARGET_DIR=$PWD/target
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo build --release --offline --locked
@@ -66,7 +67,7 @@ MAKOS_REQUIRE_VK_CERTS=1 cargo test --test cpu_gate
 cargo run --bin makos -- verify --profile profiles/reference_sm120a.toml --check-artifacts'
 ```
 
-The native compiler issues a sidecar only after all five domains pass. Its schema has `solver = "dual"`, **not** a separate `status` field. The gate checks issuance metadata and file hashes; it does not rerun the solvers or establish numerical agreement with Hugging Face. Run GPU parity before freezing any logits baseline. `profiles/optimized_sm120a.toml` inherits the same `when` guards as the reference graph. The CPU gate checks each projection’s static output width and both sides of the packed-row split for all five GEMV widths. See the [decode GEMV and prefill mixer report](kernels/WAVE8A_DECODE_GEMV_REPORT.md) for the current launch policy, proof results and hardware checks still needed.
+The native compiler issues a sidecar only after all five domains pass. Its schema has `solver = "z3"` or `solver = "dual"`, **not** a separate `status` field. The gate checks issuance metadata and file hashes; it does not rerun the solvers or establish numerical agreement with Hugging Face. Run GPU parity before freezing any logits baseline. `profiles/optimized_sm120a.toml` inherits the same `when` guards as the reference graph. The CPU gate checks each projection’s static output width and both sides of the packed-row split for all five GEMV widths. See the [decode GEMV and prefill mixer report](kernels/WAVE8A_DECODE_GEMV_REPORT.md) for the current launch policy, proof results and hardware checks still needed.
 
 ## Capacity and serving
 

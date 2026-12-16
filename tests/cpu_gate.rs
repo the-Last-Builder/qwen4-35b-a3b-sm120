@@ -98,7 +98,7 @@ fn graph_roles_profiles_and_layer_counts() {
         caps.tool_parser_hint,
     )
     .unwrap();
-    assert_eq!(roles.step_programs.len(), 4);
+    assert_eq!(roles.step_programs.len(), 5);
     assert!(roles.outputs.contains_key(&OutputRole::Logits));
     assert!(roles.outputs.contains_key(&OutputRole::SampledTokens));
     pkg.weight_bindings()
@@ -158,11 +158,13 @@ fn graph_roles_profiles_and_layer_counts() {
             let op = graph.op_id(name).unwrap();
             program.calls.iter().filter(|call| call.op == op).count()
         };
-        let prefill = matches!(program.name.as_str(), "prefill" | "prefill_grouped");
-        let grouped = matches!(program.name.as_str(), "decode_grouped" | "prefill_grouped");
+        let long = program.name == "prefill_grouped_long";
+        let prefill = long || matches!(program.name.as_str(), "prefill" | "prefill_grouped");
+        let grouped = long || matches!(program.name.as_str(), "decode_grouped" | "prefill_grouped");
         let calls = match program.name.as_str() {
             "prefill" => 1705,
             "prefill_grouped" => 2105,
+            "prefill_grouped_long" => 2024,
             "decode" => 1221,
             "decode_grouped" => 1661,
             name => panic!("unexpected program {name}"),
@@ -297,10 +299,53 @@ fn graph_roles_profiles_and_layer_counts() {
         );
         assert_eq!(count("hc_silu"), 1);
         assert_eq!(count("hc_mix"), if prefill { 0 } else { 81 });
-        assert_eq!(count("hc_mix_prefill"), if prefill { 81 } else { 0 });
+        assert_eq!(
+            count("hc_mix_prefill"),
+            if prefill && !long { 81 } else { 0 }
+        );
+        assert_eq!(count("gemm_bf16_k256"), if long { 0 } else { 81 });
+        assert_eq!(count("fused_hc_up_mix_prefill"), if long { 81 } else { 0 });
         assert_eq!(count("gather_tail_masked"), if prefill { 1 } else { 0 });
         assert!(program.calls.iter().all(|call| call.lane == 0));
     }
+}
+
+#[test]
+fn prefill_grouped_long_only_replaces_the_81_up_projection_and_mix_pairs() {
+    let graph = package(Qwen4Config::default()).reference_graph();
+    let view = inspect(&graph);
+    let calls = |name: &str| &view.programs.iter().find(|p| p.name == name).unwrap().calls;
+    let mut short = calls("prefill_grouped").iter();
+    let fused = graph.op_id("fused_hc_up_mix_prefill").unwrap();
+    let up = graph.op_id("gemm_bf16_k256").unwrap();
+    let mix = graph.op_id("hc_mix_prefill").unwrap();
+    let scratch = graph.buf_id("mix_up").unwrap();
+    let mut replacements = 0;
+    for call in calls("prefill_grouped_long") {
+        assert!(
+            !call
+                .args
+                .iter()
+                .any(|a| matches!(a, CallArg::Buffer { buf, .. } if *buf == scratch))
+        );
+        let original = short.next().unwrap();
+        if call.op == fused {
+            let mixer = short.next().unwrap();
+            assert_eq!((original.op, mixer.op), (up, mix));
+            assert_eq!(original.args[2], mixer.args[1]);
+            assert_eq!(original.args[3], CallArg::Dim(8192u64.into()));
+            assert_eq!(original.args[4], mixer.args[3]);
+            assert_eq!(call.args[..2], original.args[..2]);
+            assert_eq!(call.args[2], mixer.args[0]);
+            assert_eq!(call.args[3..], mixer.args[2..]);
+            replacements += 1;
+        } else {
+            assert_eq!(call.op, original.op);
+            assert_eq!(call.args, original.args);
+        }
+    }
+    assert!(short.next().is_none());
+    assert_eq!(replacements, 81);
 }
 
 #[test]
@@ -314,7 +359,7 @@ fn prefill_residuals_reach_the_next_norm_before_injection_reuse() {
     let weight = |path: &str| buffer(&format!("model.language_model.{path}.weight"));
     let tokens = DimExpr::var(graph.var_id("tokens").unwrap());
     for program in &view.programs {
-        if !matches!(program.name.as_str(), "prefill" | "prefill_grouped") {
+        if !program.name.starts_with("prefill") {
             continue;
         }
         let mut pending = false;
@@ -389,7 +434,7 @@ fn audit_verikernel_certificates() {
     let dir = root().join(ARTIFACTS);
     let strict = dir.join("manifest.json").try_exists().unwrap()
         || std::env::var_os("MAKOS_REQUIRE_VK_CERTS").is_some_and(|v| v == "1");
-    // Strict load verifies both file hashes, native dual-solver issuance, proof inputs,
+    // Strict load verifies both file hashes, native solver issuance, proof inputs,
     // target and symbol for every record. Cross-check every graph launch independently.
     let manifest = if strict {
         KernelManifest::load(&dir)
@@ -553,7 +598,7 @@ fn audit_verikernel_certificates() {
             }
         }
     }
-    assert_eq!(kernels.len(), 100);
+    assert_eq!(kernels.len(), 101);
     assert_eq!(graph.modules.len(), kernels.len());
     if strict {
         let deployed: serde_json::Value =
@@ -626,6 +671,7 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
     for (name, calls) in [
         ("prefill", 1705),
         ("prefill_grouped", 2105),
+        ("prefill_grouped_long", 2024),
         ("decode", 1221),
         ("decode_grouped", 1661),
     ] {
@@ -1145,7 +1191,12 @@ fn gemm_selects_static_output_width_and_tiles_packed_rows() {
             ])
         );
         assert_eq!((streaming, weight_bytes), (83, 3_190_292_480));
-        assert_eq!(projections, 365, "{}", program.name);
+        let expected = if program.name == "prefill_grouped_long" {
+            365 - 81
+        } else {
+            365
+        };
+        assert_eq!(projections, expected, "{}", program.name);
     }
 }
 
@@ -1541,7 +1592,7 @@ fn wy_full_batch_runs_one_persistent_launch_per_layer() {
     let batch = one_slot(0, &[42; 8192]);
     assert_eq!(
         pkg.plan_step(&batch, &mut out).program_name,
-        "prefill_grouped"
+        "prefill_grouped_long"
     );
     assert_wy_partition(&out, &[128]);
     assert_eq!(word(&out, "gdn_chunk_rows", 8191), 8191);
@@ -1847,7 +1898,7 @@ fn packed_shared_projection_feeds_routing_and_merge_in_every_program() {
         let (merge, weights) = match program.name.as_str() {
             "decode" | "decode_grouped" => ("fused_moe_merge_hc_add", 1),
             "prefill" => ("moe_merge", 1),
-            "prefill_grouped" => ("moe_group_merge", 2),
+            "prefill_grouped" | "prefill_grouped_long" => ("moe_group_merge", 2),
             name => panic!("unexpected program {name}"),
         };
         let mut layer = 0;
@@ -1929,7 +1980,7 @@ fn grouped_experts_pad_routing_but_gather_only_real_destinations() {
         let id = graph.buf_id(name).unwrap();
         assert_eq!(view.buffers[id.index()].shape, [chunks.clone(), 128.into()]);
     }
-    for program in ["decode_grouped", "prefill_grouped"] {
+    for program in ["decode_grouped", "prefill_grouped", "prefill_grouped_long"] {
         let grouped = view.programs.iter().find(|p| p.name == program).unwrap();
         let mut layer = 0;
         let mut projections = ["gate", "up"].into_iter();
@@ -2056,19 +2107,21 @@ fn grouped_prefill_dispatch_and_immutable_routing_tables() {
         (17, "prefill_grouped"),
         (31, "prefill_grouped"),
         (32, "prefill_grouped"),
+        (128, "prefill_grouped"),
         (458, "prefill_grouped"),
+        (1024, "prefill_grouped"),
         (1025, "prefill_grouped"),
         (4095, "prefill_grouped"),
         (4096, "prefill_grouped"),
-        (4097, "prefill_grouped"),
-        (8191, "prefill_grouped"),
-        (8192, "prefill_grouped"),
+        (4097, "prefill_grouped_long"),
+        (8191, "prefill_grouped_long"),
+        (8192, "prefill_grouped_long"),
         (8193, "invalid_batch"),
         (1, "decode"),
     ] {
         let batch = one_slot(0, &vec![42; tokens]);
         assert_eq!(pkg.plan_step(&batch, &mut out).program_name, program);
-        if program == "prefill_grouped" {
+        if matches!(program, "prefill_grouped" | "prefill_grouped_long") {
             assert_eq!(out.buffers.len(), 44);
             assert_eq!(out.buffers["moe_ids"].len(), 2304 * 4);
             assert_eq!(out.buffers["ceil_tiles"].len(), 65537 * 4);
@@ -2085,6 +2138,15 @@ fn grouped_prefill_dispatch_and_immutable_routing_tables() {
             assert!(!out.buffers.contains_key("ceil_tiles"));
             assert!(!out.buffers.contains_key("moe_ids"));
         }
+    }
+
+    let capped = package(Qwen4Config::weightless(RuntimeOptions {
+        max_batch_tokens: 4096,
+        ..Default::default()
+    }));
+    for (tokens, program) in [(4096, "prefill_grouped"), (4097, "invalid_batch")] {
+        let batch = one_slot(0, &vec![42; tokens]);
+        assert_eq!(capped.plan_step(&batch, &mut out).program_name, program);
     }
 }
 
@@ -2115,7 +2177,11 @@ fn packed_capacity_keeps_wy_and_convolution_indices_inside_physical_views() {
     let mut out = StepInputs::default();
     assert_eq!(
         pkg.plan_step(&batch, &mut out).program_name,
-        "prefill_grouped"
+        if tokens > 4096 {
+            "prefill_grouped_long"
+        } else {
+            "prefill_grouped"
+        }
     );
     let mut counts = vec![1; seqs];
     counts[0] = first.div_ceil(64) as u32;

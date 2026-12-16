@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 use std::{collections::BTreeMap, fs};
-use verikernel_sim::hw_numerics::f32_to_bf16_rn;
+use verikernel_sim::hw_numerics::{bf16_to_f32, f32_to_bf16_rn};
 use verikernel_sim::ptx::parse_ptx;
 use verikernel_sim::sim::{SimConfig, simulate_grid};
 
@@ -16,6 +16,7 @@ fn run(dir: &str, op: &str, cfg: &mut SimConfig) -> Buffers {
     let dim = |key: &str| cfg.scalars[key] as u32;
     cfg.grid = std::array::from_fn(|i| match launch["grid"][i].as_str().unwrap() {
         "tokens" => dim("tokens"),
+        "cdiv(tokens, 64)" => dim("tokens").div_ceil(64),
         "cdiv(max_groups, 8)" => dim("max_groups").div_ceil(8),
         "cdiv(max_groups, 16)" => dim("max_groups").div_ceil(16),
         x => x.parse().unwrap(),
@@ -68,6 +69,78 @@ impl Samples {
         (0..n)
             .flat_map(|_| f32_to_bf16_rn(self.value()).to_le_bytes())
             .collect()
+    }
+}
+
+// Mirror the standalone mixer's split exponent. The biased, downward-rounded
+// FMA in PTX extracts the integer part of 252 * shifted exactly this way.
+fn sigmoid(x: f32) -> f32 {
+    let shifted = x.mul_add(f32::from_bits(0xbbbb989d), 0.5).clamp(0., 1.);
+    let n = (252. * f64::from(shifted)).floor() as i32 - 126;
+    let hi = x.mul_add(f32::from_bits(0xbfb8aa3b), -(n as f32));
+    let rem = x.mul_add(f32::from_bits(0xb2a57060), hi);
+    rem.exp2().mul_add(2_f32.powi(n), 1.).recip()
+}
+
+#[test]
+fn fused_hc_up_mix_prefill_matches_bf16_rounded_projection_on_full_grids() {
+    // Small dyadic inputs make the K=256 FP32 sums exact in any order,
+    // while still straddling BF16 midpoints at the projection boundary.
+    let sample = |mut seed: u32, count, divisor| -> Vec<f32> {
+        (0..count)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                ((seed >> 27) as f32 - 16.) / divisor
+            })
+            .collect()
+    };
+    let pack = |values: &[f32]| -> Vec<u8> {
+        values
+            .iter()
+            .flat_map(|&x| f32_to_bf16_rn(x).to_le_bytes())
+            .collect()
+    };
+    let weights = sample(2317, 8192 * 256, 128.);
+    for tokens in [1_usize, 64, 65] {
+        let low_rank = sample(1087, tokens * 256, 128.);
+        let norm = sample(7263, tokens * 8192, 16.);
+        let mut cfg = SimConfig::default();
+        cfg.scalars.insert("tokens".into(), tokens as u64);
+        cfg.buffers = BTreeMap::from([
+            ("low_rank".into(), pack(&low_rank)),
+            ("w_up".into(), pack(&weights)),
+            ("norm".into(), pack(&norm)),
+            ("x".into(), vec![0xff; tokens * 2048 * 2]),
+        ]);
+        let result = run("out_sm_120a", "fused_hc_up_mix_prefill", &mut cfg);
+        let mut mismatches = 0;
+        let mut sensitive = 0;
+        for (i, bits) in result["x"].as_chunks::<2>().0.iter().enumerate() {
+            let (row, col) = (i / 2048, i % 2048);
+            let mut sum = 0.;
+            let mut unrounded = 0.;
+            for stream in 0..4 {
+                let j = stream * 2048 + col;
+                let mut dot = 0.;
+                for k in 0..256 {
+                    dot = low_rank[row * 256 + k].mul_add(weights[j * 256 + k], dot);
+                }
+                let v = norm[row * 8192 + j];
+                let up = bf16_to_f32(f32_to_bf16_rn(dot));
+                sum = sigmoid(up).mul_add(v, sum);
+                unrounded = sigmoid(dot).mul_add(v, unrounded);
+            }
+            let expected = f32_to_bf16_rn(sum * 0.25);
+            mismatches += usize::from(u16::from_le_bytes(*bits) != expected);
+            sensitive += usize::from(f32_to_bf16_rn(unrounded * 0.25) != expected);
+        }
+        assert_eq!(result["x"].len(), tokens * 2048 * 2);
+        eprintln!(
+            "T={tokens}: {mismatches}/{} bit mismatches; {sensitive} without rounding",
+            tokens * 2048
+        );
+        assert!(sensitive > 0);
+        assert_eq!(mismatches, 0);
     }
 }
 

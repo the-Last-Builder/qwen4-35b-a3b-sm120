@@ -6,7 +6,7 @@ use crate::manifest::KernelManifest;
 use crate::ops::Ops;
 use crate::plan::{
     Batch, CHUNK, DECODE, DECODE_GROUPED, MAX_MOE_TILES, PREFILL, PREFILL_GROUPED,
-    QSA_SPLIT_GROUPS, QSA_SPLITS,
+    PREFILL_GROUPED_LONG, QSA_SPLIT_GROUPS, QSA_SPLITS,
 };
 use crate::state::{self, State};
 use crate::weights::{self, Attention, Gdn, Linear, Mixer, Moe, Ple, Qsa, Weights};
@@ -30,18 +30,31 @@ pub fn build(
     let (weights, bindings) = weights::declare(&mut b, options.ple_on_host);
     let ops = Ops::declare(&mut b, manifest, &weights.projection_shapes)?;
     let scratch = Workspace::declare(&mut b, &batch);
-    for name in [PREFILL, DECODE, PREFILL_GROUPED, DECODE_GROUPED] {
+    for name in [
+        PREFILL,
+        DECODE,
+        PREFILL_GROUPED,
+        DECODE_GROUPED,
+        PREFILL_GROUPED_LONG,
+    ] {
         let decode = matches!(name, DECODE | DECODE_GROUPED);
         b.step_program(name, decode, |program| {
             let mut step = Step {
                 program,
                 decode,
+                fuse_hc_up_mix: name == PREFILL_GROUPED_LONG,
                 batch: &batch,
                 state: &state,
                 ops: &ops,
                 scratch: &scratch,
             };
-            step.forward(&weights, matches!(name, PREFILL_GROUPED | DECODE_GROUPED));
+            step.forward(
+                &weights,
+                matches!(
+                    name,
+                    PREFILL_GROUPED | DECODE_GROUPED | PREFILL_GROUPED_LONG
+                ),
+            );
         });
     }
     Ok((b.build(), bindings))
@@ -411,6 +424,7 @@ impl Workspace {
 
 struct Step<'a> {
     decode: bool,
+    fuse_hc_up_mix: bool,
     program: &'a mut ProgramBuilder,
     batch: &'a Batch,
     state: &'a State,
@@ -529,6 +543,14 @@ impl Step<'_> {
                 (ops.hc_silu_inject_prefill, w.hc_beta)
             };
             self.rows(op, &[w.down_inject, w.low_rank, gain], t);
+        }
+        if self.fuse_hc_up_mix {
+            self.rows(
+                ops.fused_hc_up_mix_prefill,
+                &[w.low_rank, m.up.weight, w.norm, w.x],
+                t,
+            );
+            return;
         }
         self.project(w.low_rank, m.up, w.up, t);
         let mix = if self.decode {

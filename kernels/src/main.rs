@@ -437,6 +437,7 @@ fn inventory(name: &str) -> &'static str {
         | "gdn_conv_prefill_direct"
         | "fused_gdn_silu_qk_norm_prefill"
         | "hc_mix_prefill"
+        | "fused_hc_up_mix_prefill"
         | "moe_fp8_gate_up"
         | "moe_fp8_down"
         | "moe_fp8_gate_up_decode"
@@ -1209,6 +1210,13 @@ mod tests {
             assert_eq!(r.grid, k.launch.grid);
             assert_eq!(r.block, k.launch.block);
             assert_eq!(r.spills, 0);
+            if r.op_name == "fused_hc_up_mix_prefill" {
+                assert!(
+                    (1..=104).contains(&r.regs),
+                    "{symbol}: {} registers",
+                    r.regs
+                );
+            }
             assert_eq!(
                 r.params,
                 k.spec

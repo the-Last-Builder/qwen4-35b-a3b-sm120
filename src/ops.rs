@@ -77,6 +77,9 @@ fn kernel(
         if let Ok(n) = expr.parse::<u64>() {
             return Ok(n.into());
         }
+        if expr == "cdiv(tokens, 64)" {
+            return Ok(DimExpr::param(ParamIdx(4)).ceil_div(64));
+        }
         if expr == "cdiv(max_groups, 16)" {
             return Ok(DimExpr::param(ParamIdx(8)).ceil_div(16));
         }
@@ -362,6 +365,7 @@ declare_ops! {
     // Append new operations without renumbering direct decode operations.
     moe_group_init ["tiles", "32", "1"; 256] (tile_ids: Read(U32), row_ids: Read(U32), column_ids: Read(U32), sorted: Write(FP8E4M3), scales: Write(F32), tiles: Dim);
     gdn_conv_prefill_direct ["tokens", "4", "1"; 256] (projected: Read(BF16), previous: Read(BF16), weight: Read(BF16), taps: Read(U32), conv: Write(F32), tokens: Dim, hist_cap: Dim);
+    fused_hc_up_mix_prefill ["32", "cdiv(tokens, 64)", "1"; 256] (low_rank: Read(BF16), w_up: Read(BF16), norm: Read(BF16), x: Write(BF16), tokens: Dim);
 }
 
 #[cfg(test)]

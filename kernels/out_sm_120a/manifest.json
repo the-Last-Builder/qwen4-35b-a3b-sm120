@@ -322,6 +322,35 @@
       "spills": 0
     },
     {
+      "op_name": "fused_hc_up_mix_prefill",
+      "variant": "fused",
+      "symbol": "vk_fused_hc_up_mix_prefill",
+      "cubin": "vk_fused_hc_up_mix_prefill.cubin",
+      "cubin_sha256": "8d96907e1eeb432868871844faaa3de59dbd0bbec6306d2af3d92b77b57b673c",
+      "vkcert": "vk_fused_hc_up_mix_prefill.cubin.vkcert.json",
+      "vkcert_sha256": "9c0ad0c8529a62be9919acef18e4b2661a494acf988ed326e283e568e8b2f07b",
+      "candidate": "vk_fused_hc_up_mix_prefill.candidate.json",
+      "params": [
+        "low_rank",
+        "w_up",
+        "norm",
+        "x",
+        "tokens"
+      ],
+      "grid": [
+        "32",
+        "cdiv(tokens, 64)",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 98,
+      "spills": 0
+    },
+    {
       "op_name": "fused_moe_merge_hc_add",
       "variant": "fused",
       "symbol": "vk_fused_moe_merge_hc_add",
