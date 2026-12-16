@@ -60,6 +60,238 @@
       "spills": 0
     },
     {
+      "op_name": "decode_gemv_bf16_k2048_n12352_batch",
+      "variant": "decode_opt",
+      "symbol": "vk_decode_gemv_bf16_k2048_n12352_batch",
+      "cubin": "vk_decode_gemv_bf16_k2048_n12352_batch.cubin",
+      "cubin_sha256": "0ef558c9c681d5e5dddedb790d680a5e949a31d5d5b73e7554b555e41dc5f130",
+      "vkcert": "vk_decode_gemv_bf16_k2048_n12352_batch.cubin.vkcert.json",
+      "vkcert_sha256": "1109f5798dae496fe097990c13fa033c03c392adbc41599ed295ee73b2442090",
+      "candidate": "vk_decode_gemv_bf16_k2048_n12352_batch.candidate.json",
+      "params": [
+        "x",
+        "w",
+        "out",
+        "n",
+        "m"
+      ],
+      "grid": [
+        "cdiv(n, 4)",
+        "1",
+        "1"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 64,
+      "spills": 0
+    },
+    {
+      "op_name": "decode_gemv_bf16_k2048_n1280_batch",
+      "variant": "decode_opt",
+      "symbol": "vk_decode_gemv_bf16_k2048_n1280_batch",
+      "cubin": "vk_decode_gemv_bf16_k2048_n1280_batch.cubin",
+      "cubin_sha256": "cbb9beccf30e4ea3fea3d19311303a98cc292d13b354bdad4d3c134e5185471c",
+      "vkcert": "vk_decode_gemv_bf16_k2048_n1280_batch.cubin.vkcert.json",
+      "vkcert_sha256": "01719b0bf11836cc56aca3861832b3d38f2b10ec0ef3bc87b56dd5730127bb46",
+      "candidate": "vk_decode_gemv_bf16_k2048_n1280_batch.candidate.json",
+      "params": [
+        "x",
+        "w",
+        "out",
+        "n",
+        "m"
+      ],
+      "grid": [
+        "cdiv(n, 4)",
+        "1",
+        "1"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 64,
+      "spills": 0
+    },
+    {
+      "op_name": "decode_gemv_bf16_k2048_n1_batch",
+      "variant": "decode_opt",
+      "symbol": "vk_decode_gemv_bf16_k2048_n1_batch",
+      "cubin": "vk_decode_gemv_bf16_k2048_n1_batch.cubin",
+      "cubin_sha256": "e38bb591aef4d015dcba00bd3823a389f587f42dc3e44d81e16b7916d299698a",
+      "vkcert": "vk_decode_gemv_bf16_k2048_n1_batch.cubin.vkcert.json",
+      "vkcert_sha256": "33c8b0ea5bbc0e694d4a11278dbfeac69b7c3acd2a0a3e470442619f05111ade",
+      "candidate": "vk_decode_gemv_bf16_k2048_n1_batch.candidate.json",
+      "params": [
+        "x",
+        "w",
+        "out",
+        "n",
+        "m"
+      ],
+      "grid": [
+        "n",
+        "1",
+        "1"
+      ],
+      "block": [
+        32,
+        1,
+        1
+      ],
+      "regs": 64,
+      "spills": 0
+    },
+    {
+      "op_name": "decode_gemv_bf16_k2048_n2048_batch",
+      "variant": "decode_opt",
+      "symbol": "vk_decode_gemv_bf16_k2048_n2048_batch",
+      "cubin": "vk_decode_gemv_bf16_k2048_n2048_batch.cubin",
+      "cubin_sha256": "c9a552cd845f62f285e1f04f6af225c88e13b304f1106ab15c1cb4d6a40c10ee",
+      "vkcert": "vk_decode_gemv_bf16_k2048_n2048_batch.cubin.vkcert.json",
+      "vkcert_sha256": "92fea8353a8ce75d47fbb37d562f7133a0ab3380d426ea5338ba8db95c193bf4",
+      "candidate": "vk_decode_gemv_bf16_k2048_n2048_batch.candidate.json",
+      "params": [
+        "x",
+        "w",
+        "out",
+        "n",
+        "m"
+      ],
+      "grid": [
+        "cdiv(n, 4)",
+        "1",
+        "1"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 64,
+      "spills": 0
+    },
+    {
+      "op_name": "decode_gemv_bf16_k2048_n248320_batch",
+      "variant": "decode_opt",
+      "symbol": "vk_decode_gemv_bf16_k2048_n248320_batch",
+      "cubin": "vk_decode_gemv_bf16_k2048_n248320_batch.cubin",
+      "cubin_sha256": "b722e71e5b734faf857c5dee1dba96d964ea7d73c544cdf8fc0e6b4bc6a2e33b",
+      "vkcert": "vk_decode_gemv_bf16_k2048_n248320_batch.cubin.vkcert.json",
+      "vkcert_sha256": "9622cf8f3b63aa88263fbded7d2f41f2150e7d4efa490262861baa6876b632b2",
+      "candidate": "vk_decode_gemv_bf16_k2048_n248320_batch.candidate.json",
+      "params": [
+        "x",
+        "w",
+        "out",
+        "n",
+        "m"
+      ],
+      "grid": [
+        "cdiv(n, 4)",
+        "1",
+        "1"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 64,
+      "spills": 0
+    },
+    {
+      "op_name": "decode_gemv_bf16_k2048_n8192_batch",
+      "variant": "decode_opt",
+      "symbol": "vk_decode_gemv_bf16_k2048_n8192_batch",
+      "cubin": "vk_decode_gemv_bf16_k2048_n8192_batch.cubin",
+      "cubin_sha256": "4a3054b879bd5a6eda1b90c2071698247064db795e6a8a76aa402844c2343db9",
+      "vkcert": "vk_decode_gemv_bf16_k2048_n8192_batch.cubin.vkcert.json",
+      "vkcert_sha256": "1499f50730061e235cef1f2f101592c609f88ac4a1e984a88b53b9fae4154960",
+      "candidate": "vk_decode_gemv_bf16_k2048_n8192_batch.candidate.json",
+      "params": [
+        "x",
+        "w",
+        "out",
+        "n",
+        "m"
+      ],
+      "grid": [
+        "cdiv(n, 4)",
+        "1",
+        "1"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 64,
+      "spills": 0
+    },
+    {
+      "op_name": "decode_gemv_bf16_k2048_n9856_batch",
+      "variant": "decode_opt",
+      "symbol": "vk_decode_gemv_bf16_k2048_n9856_batch",
+      "cubin": "vk_decode_gemv_bf16_k2048_n9856_batch.cubin",
+      "cubin_sha256": "a8faa9c2940919819d43153f8f2572b259ad6e38468bc693f09b3889e6d7cce4",
+      "vkcert": "vk_decode_gemv_bf16_k2048_n9856_batch.cubin.vkcert.json",
+      "vkcert_sha256": "db1bf77a677e5c255fff134605ab8abc848fd7b8b148f2abc51d1fd95ab6e169",
+      "candidate": "vk_decode_gemv_bf16_k2048_n9856_batch.candidate.json",
+      "params": [
+        "x",
+        "w",
+        "out",
+        "n",
+        "m"
+      ],
+      "grid": [
+        "cdiv(n, 4)",
+        "1",
+        "1"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 64,
+      "spills": 0
+    },
+    {
+      "op_name": "decode_gemv_bf16_k2048_single",
+      "variant": "decode_opt",
+      "symbol": "vk_decode_gemv_bf16_k2048_single",
+      "cubin": "vk_decode_gemv_bf16_k2048_single.cubin",
+      "cubin_sha256": "935bd48fbe186cbb838c5c5bc312d98922dbeafefd28c5536a2dd0178ff79354",
+      "vkcert": "vk_decode_gemv_bf16_k2048_single.cubin.vkcert.json",
+      "vkcert_sha256": "dbf4317f06549a99e2ef5333d961828b3270694099ce709a22bac3d683ff9bd5",
+      "candidate": "vk_decode_gemv_bf16_k2048_single.candidate.json",
+      "params": [
+        "x",
+        "w",
+        "out",
+        "n",
+        "m"
+      ],
+      "grid": [
+        "cdiv(n, 4)",
+        "1",
+        "1"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 78,
+      "spills": 0
+    },
+    {
       "op_name": "decode_gemv_bf16_k256",
       "variant": "decode_opt",
       "symbol": "vk_decode_gemv_bf16_k256",
@@ -86,6 +318,64 @@
         1
       ],
       "regs": 24,
+      "spills": 0
+    },
+    {
+      "op_name": "decode_gemv_bf16_k256_n8192_batch",
+      "variant": "decode_opt",
+      "symbol": "vk_decode_gemv_bf16_k256_n8192_batch",
+      "cubin": "vk_decode_gemv_bf16_k256_n8192_batch.cubin",
+      "cubin_sha256": "6cd72eda31f00b4369a303ed6c4d4528148a438c501dbbbc0cc86ebd67627c49",
+      "vkcert": "vk_decode_gemv_bf16_k256_n8192_batch.cubin.vkcert.json",
+      "vkcert_sha256": "9b74c6da1d93a0880a9793f4704f24d284f9bcf7e3b944c2f7b6d0c24bd4ad45",
+      "candidate": "vk_decode_gemv_bf16_k256_n8192_batch.candidate.json",
+      "params": [
+        "x",
+        "w",
+        "out",
+        "n",
+        "m"
+      ],
+      "grid": [
+        "cdiv(n, 4)",
+        "1",
+        "1"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 40,
+      "spills": 0
+    },
+    {
+      "op_name": "decode_gemv_bf16_k256_single",
+      "variant": "decode_opt",
+      "symbol": "vk_decode_gemv_bf16_k256_single",
+      "cubin": "vk_decode_gemv_bf16_k256_single.cubin",
+      "cubin_sha256": "c3f9c81075808ae54d6a3b1834416b1af31bd4756fed8cc0af3a7dfd2bc8d74c",
+      "vkcert": "vk_decode_gemv_bf16_k256_single.cubin.vkcert.json",
+      "vkcert_sha256": "22119a3c9d6dc4427fe37f9c366f81a8ec569b24f791747041d0937c08c1e338",
+      "candidate": "vk_decode_gemv_bf16_k256_single.candidate.json",
+      "params": [
+        "x",
+        "w",
+        "out",
+        "n",
+        "m"
+      ],
+      "grid": [
+        "cdiv(n, 8)",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 23,
       "spills": 0
     },
     {
@@ -118,6 +408,64 @@
       "spills": 0
     },
     {
+      "op_name": "decode_gemv_bf16_k4096_n2048_batch",
+      "variant": "decode_opt",
+      "symbol": "vk_decode_gemv_bf16_k4096_n2048_batch",
+      "cubin": "vk_decode_gemv_bf16_k4096_n2048_batch.cubin",
+      "cubin_sha256": "fd436de7c609515de9f0769b7dc9f29fefe0e6e54c5397d3317987d96028fd34",
+      "vkcert": "vk_decode_gemv_bf16_k4096_n2048_batch.cubin.vkcert.json",
+      "vkcert_sha256": "fd162da8b0f41f6fb325c46c1c34157c56e3d436680acd3845b32e65042e5807",
+      "candidate": "vk_decode_gemv_bf16_k4096_n2048_batch.candidate.json",
+      "params": [
+        "x",
+        "w",
+        "out",
+        "n",
+        "m"
+      ],
+      "grid": [
+        "cdiv(n, 4)",
+        "1",
+        "1"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 72,
+      "spills": 0
+    },
+    {
+      "op_name": "decode_gemv_bf16_k4096_single",
+      "variant": "decode_opt",
+      "symbol": "vk_decode_gemv_bf16_k4096_single",
+      "cubin": "vk_decode_gemv_bf16_k4096_single.cubin",
+      "cubin_sha256": "4d86a2296a726ac5fa9a85c2da8511720712144e47a63f1c77a6e3c039ec9e08",
+      "vkcert": "vk_decode_gemv_bf16_k4096_single.cubin.vkcert.json",
+      "vkcert_sha256": "da7fbab3df182e0a2c657f6e1c6b922480ebff5004702aa0ff1e95b2df946ed1",
+      "candidate": "vk_decode_gemv_bf16_k4096_single.candidate.json",
+      "params": [
+        "x",
+        "w",
+        "out",
+        "n",
+        "m"
+      ],
+      "grid": [
+        "cdiv(n, 4)",
+        "1",
+        "1"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 66,
+      "spills": 0
+    },
+    {
       "op_name": "decode_gemv_bf16_k512",
       "variant": "decode_opt",
       "symbol": "vk_decode_gemv_bf16_k512",
@@ -147,6 +495,64 @@
       "spills": 0
     },
     {
+      "op_name": "decode_gemv_bf16_k512_n2048_batch",
+      "variant": "decode_opt",
+      "symbol": "vk_decode_gemv_bf16_k512_n2048_batch",
+      "cubin": "vk_decode_gemv_bf16_k512_n2048_batch.cubin",
+      "cubin_sha256": "fe5fbcd8c87af3e506a94b29b0bb74b22dd74b6a10de55b725faaca8130d3ca5",
+      "vkcert": "vk_decode_gemv_bf16_k512_n2048_batch.cubin.vkcert.json",
+      "vkcert_sha256": "fa37e281eff49bc5177878a7b8759d0a443200f343073f5d60c05ac60d458cdf",
+      "candidate": "vk_decode_gemv_bf16_k512_n2048_batch.candidate.json",
+      "params": [
+        "x",
+        "w",
+        "out",
+        "n",
+        "m"
+      ],
+      "grid": [
+        "cdiv(n, 4)",
+        "1",
+        "1"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 40,
+      "spills": 0
+    },
+    {
+      "op_name": "decode_gemv_bf16_k512_single",
+      "variant": "decode_opt",
+      "symbol": "vk_decode_gemv_bf16_k512_single",
+      "cubin": "vk_decode_gemv_bf16_k512_single.cubin",
+      "cubin_sha256": "31a14ef1752fd71dae5052b1b94e78d3be5714b3d1a7d343cbe8cfa0e506be6c",
+      "vkcert": "vk_decode_gemv_bf16_k512_single.cubin.vkcert.json",
+      "vkcert_sha256": "0d69a885893620f9970464969a10f9589c9489c445160e015626256238c45afc",
+      "candidate": "vk_decode_gemv_bf16_k512_single.candidate.json",
+      "params": [
+        "x",
+        "w",
+        "out",
+        "n",
+        "m"
+      ],
+      "grid": [
+        "cdiv(n, 8)",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 32,
+      "spills": 0
+    },
+    {
       "op_name": "decode_gemv_bf16_k8192_1r",
       "variant": "decode_opt",
       "symbol": "vk_decode_gemv_bf16_k8192_1r",
@@ -165,6 +571,93 @@
       "grid": [
         "n",
         "m",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 48,
+      "spills": 0
+    },
+    {
+      "op_name": "decode_gemv_bf16_k8192_n256_batch",
+      "variant": "decode_opt",
+      "symbol": "vk_decode_gemv_bf16_k8192_n256_batch",
+      "cubin": "vk_decode_gemv_bf16_k8192_n256_batch.cubin",
+      "cubin_sha256": "6396e0a57fc71f81c5075d7ef77945ba2d75935bcb66ab1c1967089654b42f56",
+      "vkcert": "vk_decode_gemv_bf16_k8192_n256_batch.cubin.vkcert.json",
+      "vkcert_sha256": "1aa66655105fd2c790dddbd0527c63132aae373d5c17e7b521f143400971cb9f",
+      "candidate": "vk_decode_gemv_bf16_k8192_n256_batch.candidate.json",
+      "params": [
+        "x",
+        "w",
+        "out",
+        "n",
+        "m"
+      ],
+      "grid": [
+        "n",
+        "1",
+        "1"
+      ],
+      "block": [
+        32,
+        1,
+        1
+      ],
+      "regs": 75,
+      "spills": 0
+    },
+    {
+      "op_name": "decode_gemv_bf16_k8192_n260_batch",
+      "variant": "decode_opt",
+      "symbol": "vk_decode_gemv_bf16_k8192_n260_batch",
+      "cubin": "vk_decode_gemv_bf16_k8192_n260_batch.cubin",
+      "cubin_sha256": "560bd348ca7878fb5fcc7fc79fabdc406751c4ea2c827ad1c303269887cb4719",
+      "vkcert": "vk_decode_gemv_bf16_k8192_n260_batch.cubin.vkcert.json",
+      "vkcert_sha256": "972f807e0b485ea9fdefac9de3538569bb1457937bb300149b6120a6deac6230",
+      "candidate": "vk_decode_gemv_bf16_k8192_n260_batch.candidate.json",
+      "params": [
+        "x",
+        "w",
+        "out",
+        "n",
+        "m"
+      ],
+      "grid": [
+        "n",
+        "1",
+        "1"
+      ],
+      "block": [
+        32,
+        1,
+        1
+      ],
+      "regs": 75,
+      "spills": 0
+    },
+    {
+      "op_name": "decode_gemv_bf16_k8192_single",
+      "variant": "decode_opt",
+      "symbol": "vk_decode_gemv_bf16_k8192_single",
+      "cubin": "vk_decode_gemv_bf16_k8192_single.cubin",
+      "cubin_sha256": "900484288c0c925db81b7cd3dae6e0d0baf2258a40ef504a1b670f519125fe0b",
+      "vkcert": "vk_decode_gemv_bf16_k8192_single.cubin.vkcert.json",
+      "vkcert_sha256": "fc5e0a33e7df68499f5fb1a84ed35dc986a09f201d5d3f54330de88931de5d89",
+      "candidate": "vk_decode_gemv_bf16_k8192_single.candidate.json",
+      "params": [
+        "x",
+        "w",
+        "out",
+        "n",
+        "m"
+      ],
+      "grid": [
+        "n",
+        "1",
         "1"
       ],
       "block": [

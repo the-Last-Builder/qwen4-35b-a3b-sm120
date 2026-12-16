@@ -389,7 +389,7 @@ fn audit_verikernel_certificates() {
     let dir = root().join(ARTIFACTS);
     let strict = dir.join("manifest.json").try_exists().unwrap()
         || std::env::var_os("MAKOS_REQUIRE_VK_CERTS").is_some_and(|v| v == "1");
-    // Strict load verifies both file hashes, native dual-solver issuance, proof inputs,
+    // Strict load verifies both file hashes, native solver metadata, proof inputs,
     // target and symbol for every record. Cross-check every graph launch independently.
     let manifest = if strict {
         KernelManifest::load(&dir)
@@ -423,7 +423,16 @@ fn audit_verikernel_certificates() {
                 } => {
                     let artifact = &graph.modules[module.index()];
                     if let Some(width) = op.name.strip_prefix("gemm_bf16_k") {
-                        assert_eq!(entry, &format!("vk_decode_gemv_bf16_k{width}"));
+                        let suffix = match width.split_once("_n") {
+                            Some((k, n)) => match launch.when.unwrap().min {
+                                1 if n == "1" => format!("{k}_1r"),
+                                1 => format!("{k}_single"),
+                                2 => format!("{width}_batch"),
+                                start => panic!("unexpected decode GEMV lower bound: {start}"),
+                            },
+                            None => width.to_owned(),
+                        };
+                        assert_eq!(entry, &format!("vk_decode_gemv_bf16_k{suffix}"));
                     } else if op.name == "qsa_attn_score_gather" {
                         let guard = launch.when.unwrap();
                         assert_eq!(op.params[guard.param.index()].name, "max_groups");
@@ -553,7 +562,7 @@ fn audit_verikernel_certificates() {
             }
         }
     }
-    assert_eq!(kernels.len(), 100);
+    assert_eq!(kernels.len(), 117);
     assert_eq!(graph.modules.len(), kernels.len());
     if strict {
         let deployed: serde_json::Value =
@@ -1127,9 +1136,42 @@ fn gemm_selects_static_output_width_and_tiles_packed_rows() {
                 assert_eq!(view.buffers[dst.index()].shape[1], DimExpr::Const(*n));
                 *packed_counts.entry((*n, *k)).or_insert(0) += 1;
             }
-            let suffix = if *n <= 1024 || *k == 8192 { "_1r" } else { "" };
-            assert_eq!(op.name, format!("gemm_bf16_k{k}{suffix}"), "n={n}");
-            if op.name == "gemm_bf16_k2048" {
+            let dim = if *n == 248320 { "seqs" } else { "tokens" };
+            assert_eq!(
+                call.args[4],
+                CallArg::Dim(graph.var_id(dim).unwrap().into())
+            );
+            if program.name.starts_with("decode") {
+                assert_eq!(op.name, format!("gemm_bf16_k{k}_n{n}"));
+                let [single, batch, packed] = op.launches.as_slice() else {
+                    panic!("expected two decode GEMVs and one GEMM")
+                };
+                for (launch, bounds) in [(single, (1, 1)), (batch, (2, 8)), (packed, (9, 8192))] {
+                    let guard = launch.when.unwrap();
+                    assert_eq!(guard.param, makos::step::ParamIdx(4));
+                    assert_eq!((guard.min, guard.max), bounds);
+                }
+                assert!(matches!(single.action, LaunchAction::Kernel { .. }));
+                let columns = DimExpr::param(makos::step::ParamIdx(3));
+                let (blocks, threads) = if *n <= 1024 {
+                    (columns, 32)
+                } else {
+                    (columns.ceil_div(4), 128)
+                };
+                assert!(
+                    matches!(&batch.action, LaunchAction::Kernel { entry, block, grid, .. }
+                        if entry == &format!("vk_decode_gemv_bf16_k{k}_n{n}_batch")
+                            && *block == [threads, 1, 1]
+                            && *grid == [blocks, 1.into(), 1.into()])
+                );
+                assert!(
+                    matches!(packed.action, LaunchAction::Gemm { trans_b: true, k: DimExpr::Const(width), .. } if width == *k)
+                );
+            } else {
+                let suffix = if *n <= 1024 || *k == 8192 { "_1r" } else { "" };
+                assert_eq!(op.name, format!("gemm_bf16_k{k}{suffix}"), "n={n}");
+            }
+            if *k == 2048 && *n > 1024 {
                 streaming += 1;
                 weight_bytes += n * k * 2;
             }

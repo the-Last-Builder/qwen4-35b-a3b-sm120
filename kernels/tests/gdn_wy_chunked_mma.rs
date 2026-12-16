@@ -3,9 +3,9 @@
 
 use serde_json::Value;
 use std::{collections::BTreeMap, fs};
-use verikernel::hw_numerics::f32_to_bf16_rn;
-use verikernel::ptx::parse_ptx;
-use verikernel::sim::{SimConfig, simulate_grid};
+use verikernel_sim::hw_numerics::f32_to_bf16_rn;
+use verikernel_sim::ptx::parse_ptx;
+use verikernel_sim::sim::{SimConfig, simulate_grid};
 
 const C: usize = 64;
 const D: usize = 128;
