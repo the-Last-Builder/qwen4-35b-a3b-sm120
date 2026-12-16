@@ -88,8 +88,88 @@
       "out": "matches"
     },
     {
-      "axis": 2,
       "input": "matches",
+      "op": "reshape",
+      "out": "lanes",
+      "shape": [
+        "chunks",
+        "256",
+        "32",
+        "4"
+      ]
+    },
+    {
+      "axis": 3,
+      "end": "1",
+      "input": "lanes",
+      "op": "slice",
+      "out": "v0",
+      "start": "0"
+    },
+    {
+      "axis": 3,
+      "end": "2",
+      "input": "lanes",
+      "op": "slice",
+      "out": "v1",
+      "start": "1"
+    },
+    {
+      "axis": 3,
+      "end": "3",
+      "input": "lanes",
+      "op": "slice",
+      "out": "v2",
+      "start": "2"
+    },
+    {
+      "axis": 3,
+      "end": "4",
+      "input": "lanes",
+      "op": "slice",
+      "out": "v3",
+      "start": "3"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "v0",
+        "v1"
+      ],
+      "op": "pointwise",
+      "out": "pair"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "pair",
+        "v2"
+      ],
+      "op": "pointwise",
+      "out": "triple"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "triple",
+        "v3"
+      ],
+      "op": "pointwise",
+      "out": "local"
+    },
+    {
+      "input": "local",
+      "op": "reshape",
+      "out": "terms",
+      "shape": [
+        "chunks",
+        "256",
+        "32"
+      ]
+    },
+    {
+      "axis": 2,
+      "input": "terms",
       "kind": "sum",
       "op": "reduce",
       "out": "hist"

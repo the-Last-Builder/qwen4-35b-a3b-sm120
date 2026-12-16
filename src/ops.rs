@@ -344,14 +344,15 @@ declare_ops! {
 
     moe_fp8_quant_act_e4m3 ["tokens", "4", "1"; 128] (x: Read(BF16), x_q: Write(FP8E4M3), x_scale: Write(F32), tokens: Dim);
     moe_pad_experts_16 ["chunks", "1", "1"; 128] (experts: Read(U32), experts_pad: Write(U32), tokens: Dim, chunks: Dim);
-    moe_group_histogram ["chunks", "256", "1"; 128] (experts: Read(U32), expert_ids: Read(U32), hist: Write(F32), chunks: Dim);
-    moe_group_prefix ["chunks", "1", "1"; 256] (hist: Read(F32), chunk_ids: Read(U32), prefix: Write(F32), chunks: Dim);
-    moe_group_counts ["1", "1", "1"; 256] (hist: Read(F32), counts: Write(U32), chunks: Dim);
+    moe_group_histogram ["chunks", "16", "1"; 128] (experts: Read(U32), expert_ids: Read(U32), hist: Write(F32), chunks: Dim);
+    moe_group_prefix ["groups", "8", "1"; 32] (hist: Read(F32), local: Write(F32), sums: Write(F32), chunks: Dim, groups: Dim);
+    moe_group_counts ["8", "1", "1"; 32] (sums: Read(F32), bases: Write(F32), counts: Write(U32), groups: Dim);
     moe_group_sizes ["1", "1", "1"; 256] (counts: Read(U32), ceil_tiles: Read(F32), sizes: Write(F32));
-    moe_group_offsets ["256", "1", "1"; 256] (sizes: Read(F32), expert_ids: Read(U32), offsets: Write(F32), ends: Write(F32));
-    moe_group_sort ["chunks", "128", "1"; 128] (experts: Read(U32), prefix: Read(F32), offsets: Read(F32), slot_ids: Read(U32), destinations: Write(U32), chunks: Dim);
+    moe_group_offsets ["256", "1", "1"; 256] (sizes: Read(F32), expert_ids: Read(U32), counts: Read(U32), row_ids: Read(U32), pad_rows: Write(U32), offsets: Write(F32), ends: Write(F32));
+    moe_group_sort ["chunks", "8", "1"; 128] (experts: Read(U32), prefix: Read(F32), bases: Read(F32), offsets: Read(F32), slot_ids: Read(U32), destinations: Write(U32), chunks: Dim);
     moe_group_tiles ["tiles", "1", "1"; 256] (ends: Read(F32), tile_ids: Read(U32), tile_expert_ids: Write(U32), tiles: Dim);
-    moe_group_clear ["tiles", "32", "1"; 256] (tile_ids: Read(U32), row_ids: Read(U32), column_ids: Read(U32), sorted: Write(FP8E4M3), scales: Write(F32), tiles: Dim);
+    moe_group_init ["tiles", "32", "1"; 256] (tile_ids: Read(U32), row_ids: Read(U32), column_ids: Read(U32), sorted: Write(FP8E4M3), scales: Write(F32), tiles: Dim);
+    moe_group_clear ["256", "32", "1"; 256] (pad_rows: Read(U32), column_ids: Read(U32), sorted: Update(FP8E4M3), scales: Update(F32), padded_rows: Dim);
     moe_pack_e4m3 ["tokens", "1", "1"; 256] (x: Read(FP8E4M3), scale: Read(F32), destinations: Read(U32), sorted: Update(FP8E4M3), scales: Update(F32), tokens: Dim, padded_rows: Dim);
     moe_fp8_grouped_gate_up_mma ["4", "tiles", "1"; 128] (x: Read(FP8E4M3), tile_expert_ids: Read(U32), x_scale: Read(F32), w: Read(FP8E4M3), w_scale: Read(F32), y: Write(BF16), tiles: Dim);
     moe_group_swiglu ["8*tiles", "4", "1"; 128] (gate: Read(BF16), up: Read(BF16), x_q: Write(FP8E4M3), x_scale: Write(F32), tiles: Dim);

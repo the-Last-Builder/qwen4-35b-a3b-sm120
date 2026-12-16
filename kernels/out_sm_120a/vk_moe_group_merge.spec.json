@@ -42,8 +42,7 @@
       "name": "weights",
       "shape": [
         "tokens",
-        "8",
-        "1"
+        "8"
       ],
       "value_range": {
         "max": 1.0,
@@ -109,9 +108,19 @@
       "table": "sorted"
     },
     {
+      "input": "weights",
+      "op": "reshape",
+      "out": "factors",
+      "shape": [
+        "tokens",
+        "8",
+        "1"
+      ]
+    },
+    {
       "func": "mul",
       "inputs": [
-        "weights",
+        "factors",
         "routed"
       ],
       "op": "pointwise",

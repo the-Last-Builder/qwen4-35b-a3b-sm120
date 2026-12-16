@@ -152,10 +152,14 @@ impl WyWorkspace {
 
 struct GroupedWorkspace {
     chunks: DimExpr,
+    groups: DimExpr,
     tiles: DimExpr,
     experts_pad: BufId,
     hist: BufId,
     prefix: BufId,
+    sums: BufId,
+    bases: BufId,
+    pad_rows: BufId,
     counts: BufId,
     sizes: BufId,
     offsets: BufId,
@@ -163,7 +167,7 @@ struct GroupedWorkspace {
     destinations: BufId,
     tile_experts: BufId,
     x: BufId,
-    sorted: [BufId; LAYERS],
+    sorted: BufId,
     scales: BufId,
     gate: BufId,
     up: BufId,
@@ -177,6 +181,7 @@ impl GroupedWorkspace {
         use DType::{BF16, F32, FP8E4M3, U32};
         let t = DimExpr::var(batch.tokens);
         let chunks = t.clone().ceil_div(16);
+        let groups = t.clone().ceil_div(256);
         // Up to 32 tokens, one tile per route is sufficient. Once all 256
         // experts have a tile, every extra tile needs 32 additional routes.
         let tiles =
@@ -186,7 +191,10 @@ impl GroupedWorkspace {
         Self {
             experts_pad: b.workspace("moe_experts_pad", U32, [chunks.clone(), 128.into()]),
             hist: b.workspace("moe_hist", F32, [chunks.clone(), 256.into()]),
-            prefix: b.workspace("moe_prefix", F32, [chunks.clone(), 256.into()]),
+            prefix: b.workspace("moe_prefix", F32, [groups.clone(), 4096.into()]),
+            sums: b.workspace("moe_group_sums", F32, [groups.clone(), 256.into()]),
+            bases: b.workspace("moe_group_bases", F32, [32u64, 256]),
+            pad_rows: b.workspace("moe_pad_rows", U32, [256u64, 32]),
             counts: b.workspace("moe_counts", U32, [256u64]),
             sizes: b.workspace("moe_sizes", F32, [256u64]),
             offsets: b.workspace("moe_offsets", F32, [256u64]),
@@ -194,10 +202,8 @@ impl GroupedWorkspace {
             destinations: b.workspace("moe_destinations", U32, [chunks.clone(), 128.into()]),
             tile_experts: b.workspace("moe_tile_experts", U32, [tiles.clone()]),
             x: b.workspace("moe_x", FP8E4M3, [t, HIDDEN.into()]),
-            // Indexed pack/unpack require the full physical views, not just live rows.
-            sorted: std::array::from_fn(|i| {
-                b.workspace(format!("moe_sorted_{i}"), FP8E4M3, [PADDED_ROWS, HIDDEN])
-            }),
+            // All layers update the same initialized packed activation storage.
+            sorted: b.workspace("moe_sorted", FP8E4M3, [PADDED_ROWS, HIDDEN]),
             scales: b.workspace("moe_sorted_scales", F32, [PADDED_ROWS, 16]),
             down: std::array::from_fn(|i| {
                 b.workspace(format!("moe_down_{i}"), BF16, [PADDED_ROWS, HIDDEN])
@@ -207,6 +213,7 @@ impl GroupedWorkspace {
             quantized: b.workspace("moe_quantized", FP8E4M3, intermediate),
             act_scale: b.workspace("moe_act_scale", F32, [rows, 4.into()]),
             chunks,
+            groups,
             tiles,
         }
     }
@@ -1074,21 +1081,40 @@ impl Step<'_> {
             &[g.experts_pad, ids, g.hist],
             chunks.clone(),
         );
+        self.program.call(ops.moe_group_prefix, |c| {
+            c.buf(g.hist)
+                .buf(g.prefix)
+                .buf(g.sums)
+                .dim(chunks.clone())
+                .dim(g.groups.clone());
+        });
         self.rows(
-            ops.moe_group_prefix,
-            &[g.hist, ids, g.prefix],
-            chunks.clone(),
+            ops.moe_group_counts,
+            &[g.sums, g.bases, g.counts],
+            g.groups.clone(),
         );
-        self.rows(ops.moe_group_counts, &[g.hist, g.counts], chunks.clone());
         self.program.call(ops.moe_group_sizes, |c| {
             c.buf(g.counts).buf(b.ceil_tiles).buf(g.sizes);
         });
         self.program.call(ops.moe_group_offsets, |c| {
-            c.buf(g.sizes).buf(ids).buf(g.offsets).buf(g.ends);
+            c.buf(g.sizes)
+                .buf(ids)
+                .buf(g.counts)
+                .buf(ids)
+                .buf(g.pad_rows)
+                .buf(g.offsets)
+                .buf(g.ends);
         });
         self.rows(
             ops.moe_group_sort,
-            &[g.experts_pad, g.prefix, g.offsets, ids, g.destinations],
+            &[
+                g.experts_pad,
+                g.prefix,
+                g.bases,
+                g.offsets,
+                ids,
+                g.destinations,
+            ],
             chunks.clone(),
         );
         self.rows(
@@ -1096,25 +1122,34 @@ impl Step<'_> {
             &[g.ends, ids, g.tile_experts],
             tiles.clone(),
         );
-        self.rows(
-            ops.moe_group_clear,
-            &[ids, ids, ids, g.sorted[layer], g.scales],
-            tiles.clone(),
-        );
+        let rows = tiles.clone() * 32;
+        if layer == 0 {
+            self.rows(
+                ops.moe_group_init,
+                &[ids, ids, ids, g.sorted, g.scales],
+                tiles.clone(),
+            );
+        } else {
+            self.rows(
+                ops.moe_group_clear,
+                &[g.pad_rows, ids, g.sorted, g.scales],
+                rows.clone(),
+            );
+        }
         self.program.call(ops.moe_pack_e4m3, |c| {
             c.buf(g.x)
                 .buf(w.scales)
                 .buf(g.destinations)
-                .buf(g.sorted[layer])
+                .buf(g.sorted)
                 .buf(g.scales)
                 .dim(b.tokens)
-                .dim(PADDED_ROWS);
+                .dim(rows);
         });
         for (projection, output) in [(&m.gate, g.gate), (&m.up, g.up)] {
             self.rows(
                 ops.moe_fp8_grouped_gate_up_mma,
                 &[
-                    g.sorted[layer],
+                    g.sorted,
                     g.tile_experts,
                     g.scales,
                     projection.weight,

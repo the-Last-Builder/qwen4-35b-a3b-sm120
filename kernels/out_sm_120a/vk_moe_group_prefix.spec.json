@@ -4,6 +4,10 @@
     "chunks": {
       "max": 512,
       "min": 1
+    },
+    "groups": {
+      "max": 32,
+      "min": 1
     }
   },
   "params": [
@@ -22,25 +26,22 @@
       }
     },
     {
-      "access": "in",
-      "dtype": "u32",
+      "access": "out",
+      "dtype": "f32",
       "kind": "buffer",
-      "name": "chunk_ids",
+      "name": "local",
       "shape": [
-        "chunks"
-      ],
-      "value_range": {
-        "max": 511.0,
-        "min": 0.0
-      }
+        "groups",
+        "4096"
+      ]
     },
     {
       "access": "out",
       "dtype": "f32",
       "kind": "buffer",
-      "name": "prefix",
+      "name": "sums",
       "shape": [
-        "chunks",
+        "groups",
         "256"
       ]
     },
@@ -49,6 +50,13 @@
       "dtype": "u32",
       "kind": "scalar",
       "name": "chunks",
+      "positive": true
+    },
+    {
+      "binds_dim": "groups",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "groups",
       "positive": true
     }
   ],
@@ -59,37 +67,400 @@
   },
   "math": [
     {
-      "input": "chunk_ids",
-      "op": "reshape",
-      "out": "rows",
-      "shape": [
-        "chunks",
-        "1"
-      ]
+      "axis": 0,
+      "end": "1",
+      "input": "hist",
+      "op": "slice",
+      "out": "head",
+      "start": "0"
     },
     {
-      "input": "chunk_ids",
-      "op": "reshape",
-      "out": "cols",
-      "shape": [
-        "1",
-        "chunks"
-      ]
-    },
-    {
-      "func": "cmp_lt",
+      "const_f64": 0.0,
+      "func": "scale",
       "inputs": [
-        "cols",
-        "rows"
+        "head"
       ],
       "op": "pointwise",
-      "out": "earlier"
+      "out": "zero"
     },
     {
-      "lhs": "earlier",
-      "op": "contract",
-      "out": "prefix",
-      "rhs": "hist"
+      "axis": 0,
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "op": "concat",
+      "out": "tail"
+    },
+    {
+      "axis": 0,
+      "inputs": [
+        "hist",
+        "tail"
+      ],
+      "op": "concat",
+      "out": "padded"
+    },
+    {
+      "axis": 0,
+      "end": "16*groups",
+      "input": "padded",
+      "op": "slice",
+      "out": "aligned",
+      "start": "0"
+    },
+    {
+      "input": "aligned",
+      "op": "reshape",
+      "out": "bins",
+      "shape": [
+        "groups",
+        "16",
+        "256"
+      ]
+    },
+    {
+      "axis": 1,
+      "end": "1",
+      "input": "bins",
+      "op": "slice",
+      "out": "first",
+      "start": "0"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "first"
+      ],
+      "op": "pointwise",
+      "out": "s0"
+    },
+    {
+      "axis": 1,
+      "end": "1",
+      "input": "bins",
+      "op": "slice",
+      "out": "h0",
+      "start": "0"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s0",
+        "h0"
+      ],
+      "op": "pointwise",
+      "out": "s1"
+    },
+    {
+      "axis": 1,
+      "end": "2",
+      "input": "bins",
+      "op": "slice",
+      "out": "h1",
+      "start": "1"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s1",
+        "h1"
+      ],
+      "op": "pointwise",
+      "out": "s2"
+    },
+    {
+      "axis": 1,
+      "end": "3",
+      "input": "bins",
+      "op": "slice",
+      "out": "h2",
+      "start": "2"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s2",
+        "h2"
+      ],
+      "op": "pointwise",
+      "out": "s3"
+    },
+    {
+      "axis": 1,
+      "end": "4",
+      "input": "bins",
+      "op": "slice",
+      "out": "h3",
+      "start": "3"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s3",
+        "h3"
+      ],
+      "op": "pointwise",
+      "out": "s4"
+    },
+    {
+      "axis": 1,
+      "end": "5",
+      "input": "bins",
+      "op": "slice",
+      "out": "h4",
+      "start": "4"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s4",
+        "h4"
+      ],
+      "op": "pointwise",
+      "out": "s5"
+    },
+    {
+      "axis": 1,
+      "end": "6",
+      "input": "bins",
+      "op": "slice",
+      "out": "h5",
+      "start": "5"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s5",
+        "h5"
+      ],
+      "op": "pointwise",
+      "out": "s6"
+    },
+    {
+      "axis": 1,
+      "end": "7",
+      "input": "bins",
+      "op": "slice",
+      "out": "h6",
+      "start": "6"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s6",
+        "h6"
+      ],
+      "op": "pointwise",
+      "out": "s7"
+    },
+    {
+      "axis": 1,
+      "end": "8",
+      "input": "bins",
+      "op": "slice",
+      "out": "h7",
+      "start": "7"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s7",
+        "h7"
+      ],
+      "op": "pointwise",
+      "out": "s8"
+    },
+    {
+      "axis": 1,
+      "end": "9",
+      "input": "bins",
+      "op": "slice",
+      "out": "h8",
+      "start": "8"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s8",
+        "h8"
+      ],
+      "op": "pointwise",
+      "out": "s9"
+    },
+    {
+      "axis": 1,
+      "end": "10",
+      "input": "bins",
+      "op": "slice",
+      "out": "h9",
+      "start": "9"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s9",
+        "h9"
+      ],
+      "op": "pointwise",
+      "out": "s10"
+    },
+    {
+      "axis": 1,
+      "end": "11",
+      "input": "bins",
+      "op": "slice",
+      "out": "h10",
+      "start": "10"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s10",
+        "h10"
+      ],
+      "op": "pointwise",
+      "out": "s11"
+    },
+    {
+      "axis": 1,
+      "end": "12",
+      "input": "bins",
+      "op": "slice",
+      "out": "h11",
+      "start": "11"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s11",
+        "h11"
+      ],
+      "op": "pointwise",
+      "out": "s12"
+    },
+    {
+      "axis": 1,
+      "end": "13",
+      "input": "bins",
+      "op": "slice",
+      "out": "h12",
+      "start": "12"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s12",
+        "h12"
+      ],
+      "op": "pointwise",
+      "out": "s13"
+    },
+    {
+      "axis": 1,
+      "end": "14",
+      "input": "bins",
+      "op": "slice",
+      "out": "h13",
+      "start": "13"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s13",
+        "h13"
+      ],
+      "op": "pointwise",
+      "out": "s14"
+    },
+    {
+      "axis": 1,
+      "end": "15",
+      "input": "bins",
+      "op": "slice",
+      "out": "h14",
+      "start": "14"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s14",
+        "h14"
+      ],
+      "op": "pointwise",
+      "out": "s15"
+    },
+    {
+      "axis": 1,
+      "end": "16",
+      "input": "bins",
+      "op": "slice",
+      "out": "h15",
+      "start": "15"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s15",
+        "h15"
+      ],
+      "op": "pointwise",
+      "out": "s16"
+    },
+    {
+      "axis": 1,
+      "inputs": [
+        "s0",
+        "s1",
+        "s2",
+        "s3",
+        "s4",
+        "s5",
+        "s6",
+        "s7",
+        "s8",
+        "s9",
+        "s10",
+        "s11",
+        "s12",
+        "s13",
+        "s14",
+        "s15"
+      ],
+      "op": "concat",
+      "out": "parts"
+    },
+    {
+      "input": "parts",
+      "op": "reshape",
+      "out": "local",
+      "shape": [
+        "groups",
+        "4096"
+      ]
+    },
+    {
+      "input": "s16",
+      "op": "reshape",
+      "out": "sums",
+      "shape": [
+        "groups",
+        "256"
+      ]
     }
   ]
 }

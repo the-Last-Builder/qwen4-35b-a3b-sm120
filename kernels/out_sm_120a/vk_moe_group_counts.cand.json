@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_moe_group_counts",
-      "sha256": "796edd7876fcd214d0c64126aed69b8e183b707c65e74f857b563f531191f554",
+      "sha256": "298764fca8dbd4473bc386baf305305891e8a4a430b9c31f000ab36b0d4418c3",
       "source": "vk_moe_group_counts.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -23,7 +23,7 @@
           "entry": "vk_moe_group_counts",
           "grid": [
             {
-              "Const": 1
+              "Const": 8
             },
             {
               "Const": 1
@@ -33,7 +33,7 @@
             }
           ],
           "block": [
-            256,
+            32,
             1,
             1
           ],
@@ -64,9 +64,19 @@
               }
             },
             {
+              "Slice": {
+                "resource": {
+                  "Param": 2
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
               "Dim": {
                 "expr": {
-                  "Param": 2
+                  "Param": 3
                 },
                 "dtype": "U32"
               }

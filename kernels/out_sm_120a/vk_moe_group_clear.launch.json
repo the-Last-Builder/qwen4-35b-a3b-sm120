@@ -2,7 +2,7 @@
   "entry": "vk_moe_group_clear",
   "target_sm": "sm_120a",
   "grid": [
-    "tiles",
+    "256",
     "32",
     "1"
   ],

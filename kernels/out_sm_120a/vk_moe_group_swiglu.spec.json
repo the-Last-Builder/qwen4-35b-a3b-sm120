@@ -101,6 +101,30 @@
     {
       "input": "x",
       "op": "reshape",
+      "out": "pairs",
+      "shape": [
+        "8*tiles",
+        "16",
+        "2",
+        "32",
+        "2"
+      ]
+    },
+    {
+      "input": "pairs",
+      "op": "transpose",
+      "out": "lanes",
+      "perm": [
+        0,
+        1,
+        3,
+        2,
+        4
+      ]
+    },
+    {
+      "input": "lanes",
+      "op": "reshape",
       "out": "groups",
       "shape": [
         "8*tiles",
