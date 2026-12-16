@@ -481,7 +481,7 @@ impl Step<'_> {
     }
 
     fn project(&mut self, input: BufId, projection: Linear, output: BufId, rows: VarId) {
-        let op = self.ops.gemm(projection.k, projection.n);
+        let op = self.ops.gemm(projection.k, projection.n, self.decode);
         self.program.call(op, |c| {
             c.buf(input)
                 .buf(projection.weight)

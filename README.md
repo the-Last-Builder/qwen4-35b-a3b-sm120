@@ -1,6 +1,6 @@
 # Qwen4-35B-A3B-FP8 for Makos · sm_120a
 
-Standalone **text-only** model package for one NVIDIA RTX PRO 6000 Blackwell 96 GB. Both profiles select a VeriKernel BF16 GEMV for one projection row, cuBLASLt for multiple rows, and one VeriKernel cubin per custom entry. See [KERNEL_ABI.md](KERNEL_ABI.md) for the 100 required symbols, argument order, launch geometry, state offsets and numerical contract. No vision tower, speculative head, weight conversion, or alternative kernel backend is required.
+Standalone **text-only** model package for one NVIDIA RTX PRO 6000 Blackwell 96 GB. Both profiles select a VeriKernel BF16 GEMV for 1–8 decode rows or one prefill row, cuBLASLt for larger projections, and one VeriKernel cubin per custom entry. See [KERNEL_ABI.md](KERNEL_ABI.md) for the 117 required symbols, argument order, launch geometry, state offsets and numerical contract. No vision tower, speculative head, weight conversion, or alternative kernel backend is required.
 
 **An offline CPU pass is not a deployment certificate.** A complete `kernels/out_sm_120a/manifest.json` plus matching artifacts is required for CLI execution, including weightless `verify`. `--help` and argument errors are handled first. The CPU test harness alone can construct a graph with zero SHA-256s when the manifest is absent. A present but incomplete or invalid manifest always fails. Set `MAKOS_REQUIRE_VK_CERTS=1` to prohibit the offline path.
 
@@ -48,25 +48,26 @@ just audit package models/qwen4-35b-a3b-sm120
 
 The container mounts the host model store at `/models` read-only. The checkpoint test discovers `/models/Qwen4-35B-A3B-FP8` or `/data/nvme2/lvjf/models/Qwen4-35B-A3B-FP8` if available. Set `MAKOS_MODEL_DIR` to require a specific directory. It compares the full text key set, types, resolved shapes and byte counts against the index and all shard headers, reading only the three small PLE hash tensors as payloads. The bundled `tokenizer-compat` frontend is exercised when present.
 
-To rebuild the complete deployment inventory using the pinned VeriKernel CLI, verify it independently, then check all sidecars and the deployment graph:
+To recheck the decode GEMVs using the pinned Z3 CLI, then check all deployment sidecars and the graph (see the [GEMV report](kernels/WAVE15A_DECODE_GEMV_REPORT.md) for isolated rebuilds):
 
 ```sh
 ./script/verify exec bash -ec '
 cd /workspace/models/qwen4-35b-a3b-sm120/kernels
-export VERIKERNEL=$PWD/target/release/verikernel CARGO_TARGET_DIR=$PWD/target
+export VERIKERNEL=$PWD/target/release/verikernel-z3 CARGO_TARGET_DIR=$PWD/target
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo build --release --offline --locked
-bin=target/release/qwen4-vk-kernels
-$bin build --out out_sm_120a --manifest-out manifest.json
-$bin build --out out_sm_120a --manifest-out manifest.json --verify-only
+cargo build --offline --locked
+for file in out_sm_120a/vk_decode_gemv_bf16_k*_{single,batch}.ptx; do
+  name=${file##*/}
+  target/debug/qwen4-vk-kernels build --out target/recheck --manifest-out manifest.json --filter "${name%.ptx}" --verify-only
+done
 cargo test --offline --locked'
 ./script/dev exec bash -lc 'set -e; cd models/qwen4-35b-a3b-sm120
 MAKOS_REQUIRE_VK_CERTS=1 cargo test --test cpu_gate
 cargo run --bin makos -- verify --profile profiles/reference_sm120a.toml --check-artifacts'
 ```
 
-The native compiler issues a sidecar only after all five domains pass. Its schema has `solver = "dual"`, **not** a separate `status` field. The gate checks issuance metadata and file hashes; it does not rerun the solvers or establish numerical agreement with Hugging Face. Run GPU parity before freezing any logits baseline. `profiles/optimized_sm120a.toml` inherits the same `when` guards as the reference graph. The CPU gate checks each projection’s static output width and both sides of the packed-row split for all five GEMV widths. See the [decode GEMV and prefill mixer report](kernels/WAVE8A_DECODE_GEMV_REPORT.md) for the current launch policy, proof results and hardware checks still needed.
+The native compiler issues a sidecar only after all five domains pass. New certificates use `solver = "z3"`; existing `"dual"` certificates remain valid. The schema has verification metadata, **not** a separate `status` field. The gate checks issuance metadata and file hashes; it does not rerun the solvers or establish numerical agreement with Hugging Face. Run GPU parity before freezing any logits baseline. `profiles/optimized_sm120a.toml` inherits the same `when` guards as the reference graph. The CPU gate checks each projection’s static output width and both sides of the packed-row split for all five GEMV widths. See the [decode GEMV report](kernels/WAVE15A_DECODE_GEMV_REPORT.md) for the current launch policy, proof results and hardware checks still needed.
 
 ## Capacity and serving
 
