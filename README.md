@@ -25,9 +25,9 @@ The graph declares 48 inputs, two outputs and two state arenas. Each program sta
 | Program | Dispatch | Active inputs | Calls at 4,096 / 8,192 token limits |
 |---|---|---:|---:|
 | `decode` | All queries have length one, 1–23 tokens; captured direct GDN, split QSA and direct MoE | 29 | 1,221 / 1,221 |
-| `decode_grouped` | All queries have length one, 24–96 tokens; captured direct GDN, split QSA and grouped MoE | 31 | 1,661 / 1,661 |
-| `prefill_grouped_long` | 4,097–8,192 packed tokens; grouped prefill with 81 fused up projections and mixes | 44 | unreachable / 2,024 |
-| `prefill_grouped` | Otherwise, 16–4,096 tokens; eager WY and sentinel-padded grouped FP8 MMA | 44 | 2,105 / 2,105 |
+| `decode_grouped` | All queries have length one, 24–96 tokens; captured direct GDN, split QSA and grouped MoE | 31 | 1,621 / 1,621 |
+| `prefill_grouped_long` | 4,097–8,192 packed tokens; grouped prefill with 81 fused up projections/mixes and fused gate+up MoE | 44 | unreachable / 1,984 |
+| `prefill_grouped` | Otherwise, 16–4,096 tokens; eager WY and sentinel-padded fused gate+up FP8 MMA | 44 | 2,065 / 2,065 |
 | `prefill` | Other packed or mixed queries below 16 tokens; eager WY and direct FP8 projections | 42 | 1,705 / 1,705 |
 
 `plan_step` checks token IDs, positions, sequence packing, slots and writable page ownership before computing PLE rows, convolution taps, matrix transfer codes or direct 64 KiB head IDs, compressed-key group and tail indices, causal attention lengths and ranks. Invalid batches return an unbound `invalid_batch` dispatch with empty inputs. Text uses zero RoPE deltas: the CPU reduces angles in FP64, then two `vk_rope_trig_eval` launches generate per-step FP32 trig tables shared across QSA layers. PLE reuses the certified four-tap convolution with dilation-three indices instead of copying nine history rows per token.
@@ -67,7 +67,7 @@ MAKOS_REQUIRE_VK_CERTS=1 cargo test --test cpu_gate
 cargo run --bin makos -- verify --profile profiles/reference_sm120a.toml --check-artifacts'
 ```
 
-The native compiler issues a sidecar only after all five domains pass. Its schema has `solver = "z3"` or `solver = "dual"`, **not** a separate `status` field. The gate checks issuance metadata and file hashes; it does not rerun the solvers or establish numerical agreement with Hugging Face. Run GPU parity before freezing any logits baseline. `profiles/optimized_sm120a.toml` inherits the same `when` guards as the reference graph. The CPU gate checks each projection’s static output width and both sides of the packed-row split for all five GEMV widths. See the [decode GEMV and prefill mixer report](kernels/WAVE8A_DECODE_GEMV_REPORT.md) for the current launch policy, proof results and hardware checks still needed.
+The native compiler issues a sidecar only after all five domains pass. The loader accepts `solver = "z3"` and existing `solver = "dual"` certificates; there is **no** separate `status` field. The gate checks issuance metadata and file hashes; it does not rerun the solvers or establish numerical agreement with Hugging Face. Run GPU parity before freezing any logits baseline. `profiles/optimized_sm120a.toml` inherits the same `when` guards as the reference graph. The CPU gate checks each projection’s static output width and both sides of the packed-row split for all five GEMV widths. See the [decode GEMV and prefill mixer report](kernels/WAVE8A_DECODE_GEMV_REPORT.md) for the current launch policy, proof results and hardware checks still needed.
 
 ## Capacity and serving
 

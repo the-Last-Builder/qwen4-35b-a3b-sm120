@@ -1187,20 +1187,21 @@ impl Step<'_> {
                 .dim(b.tokens)
                 .dim(rows);
         });
-        for (projection, output) in [(&m.gate, g.gate), (&m.up, g.up)] {
-            self.rows(
-                ops.moe_fp8_grouped_gate_up_mma,
-                &[
-                    g.sorted,
-                    g.tile_experts,
-                    g.scales,
-                    projection.weight,
-                    projection.scale,
-                    output,
-                ],
-                tiles.clone(),
-            );
-        }
+        self.rows(
+            ops.moe_fp8_grouped_gate_up_fused_mma,
+            &[
+                g.sorted,
+                g.tile_experts,
+                g.scales,
+                m.gate.weight,
+                m.gate.scale,
+                m.up.weight,
+                m.up.scale,
+                g.gate,
+                g.up,
+            ],
+            tiles.clone(),
+        );
         self.rows(
             ops.moe_group_swiglu,
             &[g.gate, g.up, g.quantized, g.act_scale],

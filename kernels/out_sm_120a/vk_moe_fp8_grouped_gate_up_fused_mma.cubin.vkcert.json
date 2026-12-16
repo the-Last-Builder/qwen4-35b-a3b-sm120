@@ -1,0 +1,11 @@
+{
+  "cubin_sha256": "61514eb895830a239a709128ac4edb6468d48b2fbb6c4ae482543ce1aa536e51",
+  "entry": "vk_moe_fp8_grouped_gate_up_fused_mma",
+  "format_version": 1,
+  "launch_sha256": "63b9a6e144672d8eeb3b9eef100a94e7bfd7342396537387e9c47769d01b5e24",
+  "multicast_verified": false,
+  "ptx_sha256": "38fa06485fbdaee6a75334b3bdeb97d76b5bff38dab7294cb4a43cd40bcf6b7e",
+  "solver": "z3",
+  "spec_sha256": "c490021d8261f3fd08b818c31a2873f5b5a2e697d8e45471f2eabf3f1a9285f6",
+  "target_sm": "sm_120a"
+}
