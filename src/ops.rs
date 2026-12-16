@@ -327,7 +327,7 @@ declare_ops! {
     qsa_index_commit ["seqs", "1", "1"; 128] (sums: Read(F32), last: Read(U32), tail_rows: Read(U32), tail: MutState(F32), seqs: Dim, seq_slots_m1: Dim, max_rows: Dim);
     qsa_ik_rope ["tokens", "1", "1"; 32] (mean: Read(BF16), ik_norm: Read(BF16), trig: Read(F32), ik: Write(BF16), tokens: Dim);
     qsa_ik_scatter ["groups", "1", "1"; 128] (ik: Read(BF16), completed: Read(U32), rows: Read(U32), plane: MutState(BF16), groups: Dim, kv_pages_m1: Dim, max_rows: Dim);
-    qsa_index_score_fast ["cdiv(max_groups, 8)", "tokens", "1"; 256] (iq: Read(BF16), positions: Read(U32), token_seq_indices: Read(U32), i_rows: Read(U32), plane: State(BF16), ranks: Read(U32), scores: Write(F32), tokens: Dim, max_groups: Dim, kv_pages_m1: Dim, seq_slots: Dim);
+    qsa_index_score_fast ["cdiv(max_groups, 8)", "tokens", "1"; 64] (iq: Read(BF16), positions: Read(U32), token_seq_indices: Read(U32), i_rows: Read(U32), plane: State(BF16), ranks: Read(U32), scores: Write(F32), tokens: Dim, max_groups: Dim, kv_pages_m1: Dim, seq_slots: Dim);
     qsa_topk_select ["tokens", "1", "1"; 512] (scores: Read(F32), positions: Read(U32), ranks: Read(U32), groups: Write(U32), tokens: Dim, max_groups: Dim);
     qsa_attn_score_gather ["tokens", "1", "1"; 512] (group_rows: Read(U32), token_seq_indices: Read(U32), groups: Read(U32), ranks: Read(U32), counts: Read(U32), tails: Read(U32), selected: Write(U32), tokens: Dim, seq_slots: Dim);
     qsa_attention_pack ["16*tokens", "1", "1"; 512] (q: Read(BF16), selected: Read(U32), indices: Read(U32), queries: Write(BF16), pages: Write(U32), tokens: Dim);
