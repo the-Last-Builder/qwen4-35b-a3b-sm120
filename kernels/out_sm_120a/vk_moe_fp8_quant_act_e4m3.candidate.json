@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_moe_fp8_quant_act_e4m3",
-      "sha256": "6a4931f29d77968a2f60fa7d0eb72a84b2d1b5a296920968491591d134093645",
+      "sha256": "8877a9980a6f3b549f2af2f584c38a2245e03b8749bee9dd1875b89ba7c7cf22",
       "source": "vk_moe_fp8_quant_act_e4m3.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -26,14 +26,14 @@
               "Param": 3
             },
             {
-              "Const": 16
+              "Const": 4
             },
             {
               "Const": 1
             }
           ],
           "block": [
-            32,
+            128,
             1,
             1
           ],

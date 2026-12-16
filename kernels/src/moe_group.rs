@@ -2,13 +2,12 @@
 //! All *_ids inputs other than routing data are immutable zero-based iotas.
 //! Counts and row offsets are exact integers in FP32 (at most 40960).
 use crate::common::*;
-use crate::moe_mma::MAX_TILES;
+use crate::moe_mma::{MAX_ROWS, MAX_TILES};
 use serde_json::json;
 
 const MAX_CHUNKS: u32 = MAX_BATCH_TOKENS / 16;
 const MAX_SLOTS: u32 = MAX_BATCH_TOKENS * 8;
 const PAD_EXPERT: u32 = 256;
-const MAX_PADDED_ROWS: u32 = MAX_TOKENS * 8 + 256 * 32;
 
 pub fn kernels() -> Vec<Kernel> {
     vec![
@@ -22,8 +21,8 @@ pub fn kernels() -> Vec<Kernel> {
         tiles(),
         clear(),
         pack(),
-        swiglu(),
         unpack(),
+        merge(),
     ]
 }
 
@@ -67,6 +66,7 @@ fn pad_experts() -> Kernel {
     s.finish(k, "stage", ["chunks", "1", "1"], 128)
 }
 
+// One CTA per (chunk, expert), not one serial 128-slot scan per thread.
 fn histogram() -> Kernel {
     let (mut s, mut k) = OpSpec::new("moe_group_histogram");
     let experts = s.ids(&mut k, "experts", &["chunks", "128"], PAD_EXPERT + 1);
@@ -74,31 +74,33 @@ fn histogram() -> Kernel {
     let hist = s.buffer(&mut k, "hist", "f32", &["chunks", "256"], "out", None);
     s.dim(&mut k, "chunks", 1, MAX_CHUNKS);
     let chunk = k.ctaid_x();
-    let tid = k.tid_x();
-    let e = id_at(&mut k, ids, tid);
+    let expert = k.ctaid_y();
+    let tid = reduction_thread(&mut k);
+    let e = id_at(&mut k, ids, expert);
     let e = k.cvt_rn_f32_u32(e);
-    let count = k.const_f32(0.);
+    let i = k.mad_lo_u32_imm(chunk, 128, tid);
+    let id = id_at(&mut k, experts, i);
+    let id = k.cvt_rn_f32_u32(id);
+    let matches = k.setp_eq_f32(e, id);
     let zero = k.const_f32(0.);
     let one = k.const_f32(1.);
-    let start = k.const_u32(0);
-    let end = k.const_u32(128);
-    k.while_lt_u32_step(start, end, 1, |k, j| {
-        let i = k.mad_lo_u32_imm(chunk, 128, j);
-        let id = id_at(k, experts, i);
-        let id = k.cvt_rn_f32_u32(id);
-        let matches = k.setp_eq_f32(e, id);
-        let inc = k.selp_f32(one, zero, matches);
-        k.add_f32_into(count, count, inc);
+    let inc = k.selp_f32(one, zero, matches);
+    let count = block_sum(&mut k, inc, 128);
+    let leader = k.setp_eq_u32_imm(tid, 0);
+    k.if_then(leader, |k| {
+        let dst = k.mad_lo_u32_imm(chunk, 256, expert);
+        // Re-establish a finite integer envelope after the shared reduction.
+        let count = k.cvt_rni_s32_f32(count);
+        let count = k.cvt_rn_f32_u32(count);
+        store_f32(k, hist, dst, count);
     });
-    let dst = k.mad_lo_u32_imm(chunk, 256, tid);
-    store_f32(&mut k, hist, dst, count);
     s.math = vec![
         reshape("ids", "expert_ids", &["1", "256", "1"]),
         reshape("slots", "experts", &["chunks", "1", "128"]),
         pw("matches", "cmp_eq", &["ids", "slots"]),
         json!({"op":"reduce","input":"matches","out":"hist","axis":2,"kind":"sum"}),
     ];
-    s.finish(k, "stage", ["chunks", "1", "1"], 256)
+    s.finish(k, "stage", ["chunks", "256", "1"], 128)
 }
 
 // prefix[c,e] = sum_{j<c} hist[j,e]. The triangular mask is evaluated
@@ -199,39 +201,37 @@ fn offsets() -> Kernel {
     let ids = s.ids(&mut k, "expert_ids", &["256"], 256);
     let offsets = s.buffer(&mut k, "offsets", "f32", &["256"], "out", None);
     let ends = s.buffer(&mut k, "ends", "f32", &["256"], "out", None);
-    let tid = k.tid_x();
-    let row = id_at(&mut k, ids, tid);
+    let expert = k.ctaid_x();
+    let tid = reduction_thread(&mut k);
+    let row = id_at(&mut k, ids, expert);
     let row = k.cvt_rn_f32_u32(row);
-    let lo = k.const_f32(0.);
-    let hi = k.const_f32(0.);
+    let tiles = load_f32(&mut k, sizes, tid);
+    let id = id_at(&mut k, ids, tid);
+    let id = k.cvt_rn_f32_u32(id);
+    let lt = k.setp_lt_f32(id, row);
     let zero = k.const_f32(0.);
     let one = k.const_f32(1.);
-    let start = k.const_u32(0);
-    let end = k.const_u32(256);
-    k.while_lt_u32_step(start, end, 1, |k, j| {
-        let tiles = load_f32(k, sizes, j);
-        let id = id_at(k, ids, j);
-        let id = k.cvt_rn_f32_u32(id);
-        let lt = k.setp_lt_f32(id, row);
-        let le = k.setp_ge_f32(row, id);
-        let a = k.selp_f32(one, zero, lt);
-        let b = k.selp_f32(one, zero, le);
-        k.fma_f32_into(lo, a, tiles, lo);
-        k.fma_f32_into(hi, b, tiles, hi);
+    let inc = k.selp_f32(one, zero, lt);
+    let term = k.mul_f32(inc, tiles);
+    let lo = block_sum(&mut k, term, 256);
+    let leader = k.setp_eq_u32_imm(tid, 0);
+    k.if_then(leader, |k| {
+        let size = load_f32(k, sizes, expert);
+        let lo = k.cvt_rni_s32_f32(lo);
+        let lo = k.cvt_rn_f32_u32(lo);
+        let hi = k.add_f32(lo, size);
+        store_f32(k, offsets, expert, lo);
+        store_f32(k, ends, expert, hi);
     });
-    store_f32(&mut k, offsets, tid, lo);
-    store_f32(&mut k, ends, tid, hi);
     s.math = vec![
         reshape("rows", "expert_ids", &["256", "1"]),
         reshape("cols", "expert_ids", &["1", "256"]),
         pw("lt", "cmp_lt", &["cols", "rows"]),
-        pw("le", "cmp_le", &["cols", "rows"]),
         pw("prior", "mul", &["lt", "sizes"]),
-        pw("through", "mul", &["le", "sizes"]),
         json!({"op":"reduce","input":"prior","out":"offsets","axis":1,"kind":"sum"}),
-        json!({"op":"reduce","input":"through","out":"ends","axis":1,"kind":"sum"}),
+        pw("ends", "add", &["offsets", "sizes"]),
     ];
-    s.finish(k, "stage", ["1", "1", "1"], 256)
+    s.finish(k, "stage", ["256", "1", "1"], 256)
 }
 
 // For each slot, add its exclusive rank within the chunk to the matching
@@ -266,8 +266,9 @@ fn sort() -> Kernel {
     );
     s.dim(&mut k, "chunks", 1, MAX_CHUNKS);
     let chunk = k.ctaid_x();
-    let tid = k.tid_x();
-    let slot = k.mad_lo_u32_imm(chunk, 128, tid);
+    let pos = k.ctaid_y();
+    let tid = reduction_thread(&mut k);
+    let slot = k.mad_lo_u32_imm(chunk, 128, pos);
     let e = id_at(&mut k, experts, slot);
     // The extra zero entries in the spec are virtual: neither 256-wide
     // table may be indexed by a sentinel, even before masking the result.
@@ -282,32 +283,31 @@ fn sort() -> Kernel {
         k.assign_f32(across, prior);
     });
     let e = k.cvt_rn_f32_u32(e);
-    let row = id_at(&mut k, ids, tid);
+    let row = id_at(&mut k, ids, pos);
     let row = k.cvt_rn_f32_u32(row);
-    let count = k.const_f32(0.);
     let zero = k.const_f32(0.);
     let one = k.const_f32(1.);
-    let start = k.const_u32(0);
-    let end = k.const_u32(128);
-    k.while_lt_u32_step(start, end, 1, |k, j| {
-        let i = k.mad_lo_u32_imm(chunk, 128, j);
-        let id = id_at(k, experts, i);
-        let id = k.cvt_rn_f32_u32(id);
-        let earlier = id_at(k, ids, j);
-        let earlier = k.cvt_rn_f32_u32(earlier);
-        let lt = k.setp_lt_f32(earlier, row);
-        let eq = k.setp_eq_f32(e, id);
-        let a = k.selp_f32(one, zero, lt);
-        let b = k.selp_f32(one, zero, eq);
-        k.fma_f32_into(count, a, b, count);
-    });
+    let i = k.mad_lo_u32_imm(chunk, 128, tid);
+    let id = id_at(&mut k, experts, i);
+    let id = k.cvt_rn_f32_u32(id);
+    let earlier = id_at(&mut k, ids, tid);
+    let earlier = k.cvt_rn_f32_u32(earlier);
+    let lt = k.setp_lt_f32(earlier, row);
+    let eq = k.setp_eq_f32(e, id);
+    let a = k.selp_f32(one, zero, lt);
+    let b = k.selp_f32(one, zero, eq);
+    let term = k.mul_f32(a, b);
+    let count = block_sum(&mut k, term, 128);
     let block = k.mul_f32_imm(base, 32.);
     let row = k.add_f32(block, across);
     let within = k.selp_f32(count, zero, valid);
     let row = k.add_f32(row, within);
     let id = k.cvt_rni_s32_f32(row);
-    let out = k.global_addr_1d(dst, slot, 4);
-    k.st_global_u32(out, id);
+    let leader = k.setp_eq_u32_imm(tid, 0);
+    k.if_then(leader, |k| {
+        let out = k.global_addr_1d(dst, slot, 4);
+        k.st_global_u32(out, id);
+    });
     s.math = vec![
         reshape("rows", "slot_ids", &["128", "1"]),
         reshape("cols", "slot_ids", &["1", "128"]),
@@ -331,11 +331,11 @@ fn sort() -> Kernel {
         pw("start", "add", &["base", "across"]),
         pw("destinations", "add", &["start", "within"]),
     ];
-    s.finish(k, "stage", ["chunks", "1", "1"], 128)
+    s.finish(k, "stage", ["chunks", "128", "1"], 128)
 }
 
-// Equal ends skip empty experts. Unused tiles point to the last valid
-// weight bank; their zero input rows never appear in destinations.
+// Equal ends skip empty experts. All 256 ends are <= an unused tile ID,
+// so the reduction produces the sentinel instead of a real expert.
 fn tiles() -> Kernel {
     let (mut s, mut k) = OpSpec::new("moe_group_tiles");
     let ends = s.buffer(
@@ -361,17 +361,14 @@ fn tiles() -> Kernel {
     let count = block_sum(&mut k, inc, 256);
     let leader = k.setp_eq_u32_imm(tid, 0);
     k.if_then(leader, |k| {
-        let last = k.const_f32(255.);
-        let id = k.min_f32(count, last);
-        let id = k.cvt_rni_s32_f32(id);
+        let id = k.cvt_rni_s32_f32(count);
         let out = k.global_addr_1d(dst, tile, 4);
         k.st_global_u32(out, id);
     });
     s.math = vec![
         reshape("rows", "tile_ids", &["tiles", "1"]),
         pw("le", "cmp_le", &["ends", "rows"]),
-        json!({"op":"reduce","input":"le","out":"count","axis":1,"kind":"sum"}),
-        constant("tile_expert_ids", "min", "count", 255.),
+        json!({"op":"reduce","input":"le","out":"tile_expert_ids","axis":1,"kind":"sum"}),
     ];
     s.finish(k, "stage", ["tiles", "1", "1"], 256)
 }
@@ -444,13 +441,7 @@ fn pack() -> Kernel {
         "in",
         Some((0., 147.)),
     );
-    let ids = s.destinations(
-        &mut k,
-        "destinations",
-        &["tokens", "8"],
-        MAX_PADDED_ROWS,
-        false,
-    );
+    let ids = s.destinations(&mut k, "destinations", &["tokens", "8"], MAX_ROWS, false);
     let sorted = s.buffer(
         &mut k,
         "sorted",
@@ -468,7 +459,7 @@ fn pack() -> Kernel {
         Some((0., 147.)),
     );
     s.tokens(&mut k);
-    let padded_rows = s.dim(&mut k, "padded_rows", 1, MAX_PADDED_ROWS);
+    let padded_rows = s.dim(&mut k, "padded_rows", 1, MAX_ROWS);
     let t = k.ctaid_x();
     let rank = k.ctaid_y();
     let tid = k.tid_x();
@@ -476,12 +467,15 @@ fn pack() -> Kernel {
     let dst = id_at(&mut k, ids, slot);
     let skip = k.setp_ge_u32(dst, padded_rows);
     k.return_if(skip);
-    for offset in [0, 256, 512, 768] {
-        let col = k.add_u32_imm(tid, offset);
-        let p = k.global_addr_2d(x, t, 2048, col, 2);
-        let q = k.global_addr_2d(sorted, dst, 2048, col, 2);
-        let (lo, hi) = k.ld_global_e4m3x2_as_f32(p);
-        k.st_global_f32x2_as_e4m3x2(q, hi, lo);
+    let p = k.global_addr_2d(x, t, 2048, tid, 16);
+    let q = k.global_addr_2d(sorted, dst, 2048, tid, 16);
+    let words = k.ld_global_v4_b32(p, 0);
+    for (i, word) in words.into_iter().enumerate() {
+        let [a, b, c, d] = k.unpack_e4m3x4_to_f32(word);
+        let dst = k.add_u64_imm(q, (4 * i) as u64);
+        k.st_global_f32x2_as_e4m3x2(dst, b, a);
+        let dst = k.add_u64_imm(dst, 2);
+        k.st_global_f32x2_as_e4m3x2(dst, d, c);
     }
     let active = k.setp_lt_u32_imm(tid, 16);
     k.if_then(active, |k| {
@@ -496,48 +490,81 @@ fn pack() -> Kernel {
         scatter("sorted", "destinations", "codes", false),
         scatter("scales", "destinations", "factors", false),
     ];
-    s.finish(k, "stage", ["tokens", "8", "1"], 256)
-}
-
-fn swiglu() -> Kernel {
-    let (mut s, mut k) = OpSpec::new("moe_group_swiglu");
-    let shape = ["64*tiles", "256"];
-    let gate = s.bf16(&mut k, "gate", &shape, "in");
-    let up = s.bf16(&mut k, "up", &shape, "in");
-    let act = s.bf16(&mut k, "act", &shape, "out");
-    s.dim(&mut k, "tiles", 1, MAX_TILES);
-    let i = linear_index(&mut k);
-    let g = load(&mut k, gate, i);
-    let u = load(&mut k, up, i);
-    let activated = silu(&mut k, g);
-    let result = k.mul_f32(activated, u);
-    store(&mut k, act, i, result);
-    s.math = vec![
-        pw("activated", "silu", &["gate"]),
-        pw("product", "mul", &["activated", "up"]),
-        pw("act", "cast_bf16", &["product"]),
-    ];
-    s.finish(k, "stage", ["64*tiles", "1", "1"], 256)
+    s.finish(k, "stage", ["tokens", "8", "1"], 128)
 }
 
 fn unpack() -> Kernel {
     let (mut s, mut k) = OpSpec::new("moe_unpack_bf16");
-    let sorted = s.bf16(&mut k, "sorted", &["padded_rows", "2048"], "in");
-    let ids = s.ids(&mut k, "destinations", &["tokens", "8"], MAX_PADDED_ROWS);
+    let sorted = s.bf16(&mut k, "sorted", &[&MAX_ROWS.to_string(), "2048"], "in");
+    let ids = s.ids(&mut k, "destinations", &["tokens", "8"], MAX_ROWS);
     let routed = s.bf16(&mut k, "routed", &["tokens", "8", "2048"], "out");
     s.tokens(&mut k);
-    let padded_rows = s.dim(&mut k, "padded_rows", 1, MAX_PADDED_ROWS);
     let t = k.ctaid_x();
     let rank = k.ctaid_y();
     let tid = k.tid_x();
     let slot = k.mad_lo_u32_imm(t, 8, rank);
     let src = id_at(&mut k, ids, slot);
-    let values = guarded_load8(&mut k, sorted, src, padded_rows, 4096, tid);
+    let p = k.global_addr_2d(sorted, src, 4096, tid, 16);
+    let values = k.ld_global_v4_b32(p, 0);
     let q = k.global_addr_2d(routed, slot, 4096, tid, 16);
-    store8(&mut k, q, 0, values);
-    s.math.extend(padded_table("padded", "sorted"));
-    s.math.push(gather("routed", "padded", "destinations"));
+    k.st_global_v4_b32(q, 0, values);
+    s.math.push(gather("routed", "sorted", "destinations"));
     s.finish(k, "stage", ["tokens", "8", "1"], 256)
+}
+
+// Prefill consumes the sorted down projection directly, without materializing
+// another [tokens,8,2048] buffer. Retain rank order and both BF16 roundings.
+fn merge() -> Kernel {
+    let (mut s, mut k) = OpSpec::new("moe_group_merge");
+    let sorted = s.bf16(&mut k, "sorted", &[&MAX_ROWS.to_string(), "2048"], "in");
+    let ids = s.ids(&mut k, "destinations", &["tokens", "8"], MAX_ROWS);
+    let weights = s.buffer(
+        &mut k,
+        "weights",
+        "bf16",
+        &["tokens", "8", "1"],
+        "in",
+        Some((0., 1.)),
+    );
+    let shared = s.bf16(&mut k, "shared", &["tokens", "2048"], "in");
+    let sg = s.bf16(&mut k, "shared_gate", &["tokens", "1"], "in");
+    let y = s.bf16(&mut k, "y", &["tokens", "2048"], "out");
+    s.tokens(&mut k);
+    let t = k.ctaid_x();
+    let tid = k.tid_x();
+    let mut sum = [(); 8].map(|_| k.const_f32(0.));
+    for rank in 0..8 {
+        let rank = k.const_u32(rank);
+        let slot = k.mad_lo_u32_imm(t, 8, rank);
+        let src = id_at(&mut k, ids, slot);
+        let wt = load(&mut k, weights, slot);
+        let p = k.global_addr_2d(sorted, src, 4096, tid, 16);
+        let values = load8(&mut k, p, 0);
+        for (acc, value) in sum.iter_mut().zip(values) {
+            *acc = k.fma_f32(wt, value, *acc);
+        }
+    }
+    let pre = load(&mut k, sg, t);
+    let gate = sigmoid(&mut k, pre);
+    let p = k.global_addr_2d(shared, t, 4096, tid, 16);
+    let values = load8(&mut k, p, 0);
+    let result = std::array::from_fn(|i| {
+        let total = round_bf16(&mut k, sum[i]);
+        k.fma_f32(gate, values[i], total)
+    });
+    let dst = k.global_addr_2d(y, t, 4096, tid, 16);
+    store8(&mut k, dst, 0, result);
+    s.math = vec![
+        gather("routed", "sorted", "destinations"),
+        pw("product", "mul", &["weights", "routed"]),
+        json!({"op":"reduce","kind":"sum","input":"product","out":"total","axis":1}),
+        pw("rounded", "cast_bf16", &["total"]),
+        pw("gate", "sigmoid", &["shared_gate"]),
+        pw("contribution", "mul", &["gate", "shared"]),
+        pw("sum", "add", &["rounded", "contribution"]),
+        pw("y", "cast_bf16", &["sum"]),
+    ];
+    s.finish(k, "stage", ["tokens", "1", "1"], 256)
 }
 
 #[cfg(test)]
@@ -578,7 +605,7 @@ mod tests {
     fn check_permutation(experts: &[usize]) {
         let tokens = experts.len() / 8;
         let chunks = tokens.div_ceil(16);
-        let capacity = 4 * chunks + 256;
+        let capacity = experts.len().min((experts.len() + 31 * 256).div_ceil(32));
         let mut padded = experts.to_vec();
         padded.resize(128 * chunks, PAD_EXPERT as usize);
         let (groups, tail) = padded.as_chunks::<128>();
@@ -605,8 +632,10 @@ mod tests {
         });
         assert!(used <= capacity && capacity <= MAX_TILES as usize);
         let tiles: Vec<_> = (0..capacity)
-            .map(|tile| ends.partition_point(|&end| end <= tile).min(255))
+            .map(|tile| ends.partition_point(|&end| end <= tile))
             .collect();
+        assert!(tiles[..used].iter().all(|&id| id < 256));
+        assert!(tiles[used..].iter().all(|&id| id == 256));
         let mut destinations = Vec::new();
         for (c, chunk) in groups.iter().enumerate() {
             for (j, &expert) in chunk.iter().enumerate() {
@@ -640,6 +669,33 @@ mod tests {
             let direct = (experts[slot] << 15) | (slot / 8);
             let expected = std::array::from_fn(|col| bf16_bits(digit(direct, col)));
             assert_eq!(down[dst], expected, "T={tokens}, slot={slot}");
+        }
+        // One 128-bit output vector per token. The descending rank weights
+        // and shared gate sigmoid(0) = 1/2 are exactly representable.
+        for (token, ranks) in real.as_chunks::<8>().0.iter().enumerate() {
+            let mut vector = [0.0f32; 8];
+            for (rank, &dst) in ranks.iter().enumerate() {
+                let weight = (8 - rank) as f32 / 64.;
+                for (sum, bits) in vector.iter_mut().zip(down[dst]) {
+                    let value = f32::from_bits(u32::from(bits) << 16);
+                    *sum = weight.mul_add(value, *sum);
+                }
+            }
+            for (col, sum) in vector.into_iter().enumerate() {
+                let direct: f32 = (0..8)
+                    .map(|rank| {
+                        let id = (experts[token * 8 + rank] << 15) | token;
+                        digit(id, col) * (8 - rank) as f32
+                    })
+                    .sum();
+                let round = |v: f32| {
+                    f32::from_bits((v.to_bits() + 0x7fff + ((v.to_bits() >> 16) & 1)) & 0xffff_0000)
+                };
+                let shared = col as f32 - 4.;
+                let merged = round(0.5_f32.mul_add(shared, round(sum)));
+                let expected = round(round(direct / 64.) + shared / 2.);
+                assert_eq!(merged, expected, "T={tokens}, token={token}, col={col}");
+            }
         }
         let mut expected: Vec<_> = (0..experts.len()).collect();
         expected.sort_by_key(|&i| experts[i]);
@@ -681,7 +737,7 @@ mod tests {
 
     #[test]
     fn moe_group_sort_is_stable_for_empty_skewed_and_partial_tiles() {
-        for tokens in [16, 1024, 4096] {
+        for tokens in [16, 31, 32, 33, 1024, 4096] {
             let ids: Vec<_> = (0..tokens * 8)
                 .map(|i| (i / 8 * 31 + i % 8 * 17 + i / 127) % 256)
                 .collect();
@@ -699,8 +755,9 @@ mod tests {
         assert_eq!(p.spec.params[0]["dtype"], "e4m3");
         assert_eq!(p.spec.params[3]["dtype"], "e4m3");
         assert_eq!(clear().spec.params[3]["dtype"], "e4m3");
-        assert_eq!(p.ptx.matches("cvt.rn.f16x2.e4m3x2").count(), 4);
-        assert_eq!(p.ptx.matches("cvt.rn.satfinite.e4m3x2.f32").count(), 4);
+        assert_eq!(p.ptx.matches("ld.global.v4.b32").count(), 1);
+        assert_eq!(p.ptx.matches("cvt.rn.f16x2.e4m3x2").count(), 8);
+        assert_eq!(p.ptx.matches("cvt.rn.satfinite.e4m3x2.f32").count(), 8);
         let q = crate::moe_stages::kernels()
             .into_iter()
             .find(|k| k.spec.op_name == "moe_fp8_quant_act_e4m3")
@@ -708,6 +765,30 @@ mod tests {
         assert_eq!(q.spec.params[1]["dtype"], "e4m3");
         assert_eq!(q.ptx.matches("st.global.b16").count(), 2);
         assert_eq!(q.ptx.matches("shfl.sync.bfly.b32").count(), 5);
-        assert_eq!(q.spec.dims["tokens"]["max"], crate::moe_mma::MAX_ROWS / 4);
+        assert_eq!(q.spec.dims["tokens"]["max"], MAX_BATCH_TOKENS);
+        assert_eq!(q.launch.block[0], 128);
+    }
+
+    #[test]
+    fn moe_group_swiglu_rounds_before_scaling_and_merge_gathers_whole_vectors() {
+        let op = crate::moe_stages::kernels()
+            .into_iter()
+            .find(|k| k.spec.op_name == "moe_group_swiglu")
+            .unwrap();
+        assert_eq!(op.spec.math[2], pw("x", "cast_bf16", &["product"]));
+        let (swiglu, quant) = op.ptx.split_once("abs.f32").unwrap();
+        assert_eq!(swiglu.matches("cvt.rn.bf16x2.f32").count(), 4);
+        assert_eq!(quant.matches("cvt.rn.satfinite.e4m3x2.f32").count(), 2);
+        let unpack = unpack();
+        assert!(!unpack.ptx.contains("cvt."));
+        let merge = merge();
+        assert_eq!(
+            merge.spec.math[0],
+            gather("routed", "sorted", "destinations")
+        );
+        for (op, loads) in [(unpack, 1), (merge, 9)] {
+            assert_eq!(op.ptx.matches("ld.global.v4.b32").count(), loads);
+            assert_eq!(op.ptx.matches("st.global.v4.b32").count(), 1);
+        }
     }
 }

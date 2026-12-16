@@ -1,0 +1,170 @@
+{
+  "op_name": "moe_group_merge",
+  "dims": {
+    "tokens": {
+      "max": 32768,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "sorted",
+      "shape": [
+        "40960",
+        "2048"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "destinations",
+      "shape": [
+        "tokens",
+        "8"
+      ],
+      "value_range": {
+        "max": 40959.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "weights",
+      "shape": [
+        "tokens",
+        "8",
+        "1"
+      ],
+      "value_range": {
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "shared",
+      "shape": [
+        "tokens",
+        "2048"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "shared_gate",
+      "shape": [
+        "tokens",
+        "1"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "y",
+      "shape": [
+        "tokens",
+        "2048"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "indices": "destinations",
+      "op": "gather",
+      "out": "routed",
+      "table": "sorted"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "weights",
+        "routed"
+      ],
+      "op": "pointwise",
+      "out": "product"
+    },
+    {
+      "axis": 1,
+      "input": "product",
+      "kind": "sum",
+      "op": "reduce",
+      "out": "total"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "total"
+      ],
+      "op": "pointwise",
+      "out": "rounded"
+    },
+    {
+      "func": "sigmoid",
+      "inputs": [
+        "shared_gate"
+      ],
+      "op": "pointwise",
+      "out": "gate"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "gate",
+        "shared"
+      ],
+      "op": "pointwise",
+      "out": "contribution"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "rounded",
+        "contribution"
+      ],
+      "op": "pointwise",
+      "out": "sum"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "sum"
+      ],
+      "op": "pointwise",
+      "out": "y"
+    }
+  ]
+}

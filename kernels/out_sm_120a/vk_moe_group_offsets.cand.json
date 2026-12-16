@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_moe_group_offsets",
-      "sha256": "783e78fbda8fc216e1ecddb50e9bb24f20fceeb66f69ada09cc54ed439e61b0f",
+      "sha256": "bae18ed3ce967c1a0a036618510d98240f7ad89b7c1ba89ce54e913e9d20e1ed",
       "source": "vk_moe_group_offsets.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -23,7 +23,7 @@
           "entry": "vk_moe_group_offsets",
           "grid": [
             {
-              "Const": 1
+              "Const": 256
             },
             {
               "Const": 1

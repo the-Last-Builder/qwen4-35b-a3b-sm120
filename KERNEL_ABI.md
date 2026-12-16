@@ -1,6 +1,6 @@
 # Qwen4 text kernel ABI · sm_120a
 
-The package requires **98 custom entries** and cuBLASLt. Each entry uses its own module. Only a complete, validated `kernels/out_sm_120a/manifest.json` enables the CLI. The canonical manifest includes only graph-reachable symbols, including separate decode and prefill FP8 expert projections and four BF16 boundary variants.
+The package requires **99 custom entries** and cuBLASLt. Each entry uses its own module. Only a complete, validated `kernels/out_sm_120a/manifest.json` enables the CLI. The canonical manifest includes only graph-reachable symbols, including direct and grouped FP8 expert projections and four BF16 boundary variants.
 
 ## Artifact contract
 
@@ -23,14 +23,14 @@ The native certificate has `format_version=1`, `solver="dual"`, `target_sm="sm_1
 - The four fixed-width `qsa_topk_select` launches require `max_groups` equal to their suffix. Other strides use the variable-width kernel. For `n<=512` return the identity prefix and zero-fill; otherwise sort scores descending with lower IDs first on ties. The router uses the same bitonic ordering on 256 probabilities and renormalizes the first eight in rank order before rounding to BF16. Its warp sum and approximate base-two exponential can round differently from the serial router.
 - All BF16 dense projections select GEMV for `m=1` and cuBLASLt `X Wᵀ` when `m>=2`. The LM head uses `m=seqs`, not packed tokens. The graph selects the GEMV using the static weight shape `[n,k]`, leaving the launch guard for `m`. For `n<=1024` or `k` in `{4096,8192}`, each `_1r` CTA computes one output using `k/8` threads and at most 32 shared FP32 warp sums. For wider outputs with `k=2048`, four warps per CTA stream the activation row and four weight rows with no shared memory. The vocabulary head uses 62,080 CTAs at `m=1`. For `k=256` or `k=512` with wide outputs, eight warps share a staged activation row and compute up to eight columns. Different FP32 reduction orders can change BF16 rounding.
 - `WeightBind::concat(0, ...)` packs independent BF16 weight rows. Each `projected` argument points to the **start** of the matching row-major output matrix, not to a column offset. Within each row the GDN boundaries are `[0,8192,12288,12320,12352]` for QKV/Z/A/B, QSA `[0,8192,8704,9216,9856]` for Q-with-gate/K/V/index QK, shared MoE `[0,512,1024,1280]` for gate/up/router, and HC `[0,256,260]` for down/inject. The shared scalar router and final read-only mixer stay independent. In prefill run `gdn_log_gates` before history loading: it writes the contiguous raw QKV prefix for the indexed four-tap convolution. Decode reads QKV directly from the packed row.
-- FP8 expert scales are per 128×128 weight block and dynamic per 1×128 activation block. Direct projections use 16 output rows per CTA and quantize packed inputs and post-SwiGLU activations with E4M3 rounding widened to BF16. For each contraction multiply each FP32 block partial by both scales. Eight 512-wide ranks flatten into two 2048-wide rows per token: quantize in two contiguous halves, each with `tokens` rows. The shared expert uses BF16 projections. Decode and ungrouped prefill assign eight lanes to each expert output row and sum them by XOR distances 4, 2 and 1. Reassociation can change FP32 rounding.
+- FP8 expert scales are per 128×128 weight block and dynamic per 1×128 activation block. Direct projections use 16 output rows per CTA and quantize packed inputs and post-SwiGLU activations with E4M3 rounding widened to BF16. For each contraction multiply each FP32 block partial by both scales. Eight 512-wide ranks flatten into two 2048-wide rows per token: quantize in two contiguous halves, each with `tokens` rows. The shared expert uses BF16 projections. Direct decode and ungrouped prefill assign eight lanes to each expert output row and sum them by XOR distances 4, 2 and 1. Reassociation can change FP32 rounding.
 - The logits kernel widens eight BF16 scores per vector, then scans the same input in 512 strided partitions for the lowest-ID maximum.
 
 For QSA, [prefill attention](kernels/QSA_PREFILL_OPT_REPORT.md) runs one four-warp block per (KV head, token). Each warp computes scores for all eight query heads and writes its own 64-channel stripe. A 16-token tile uses 16,896 bytes of shared memory. BF16 Tensor Core products accumulate in FP32. The online softmax uses FP32 maxima and denominators; only the numerator contracts probabilities rounded to BF16 with V. This and the tiled reduction order can change rounding relative to decode. The separate BF16 gate accepts FP32 results in `[-131072,131072]` to allow for probability rounding. Split decode retains one query head per warp and a four-token tile in 4,096 bytes of shared memory.
 
 The index scorer stages one token's four query heads in 2 KiB of shared memory for eight group warps. Warps beyond `max_groups` exit after the barrier. For a valid group, 16 lanes each load one 128-bit key vector and all 32 lanes participate in the reduction. Masked groups store `-1` without reading the key.
 
-`decode` assigns virtual group rank `r` to split `r % 16`, local group `r / 16`. `split_indices[seqs,16,33]` contains the corresponding ranks into `selected`. `split_kv_lens[seqs,16]` counts keys, including only the live part of the last group. Each empty split uses a one-key dummy from rank zero and `split_active[seqs,16]=0`; nonempty splits use `1`. `pack` physically replicates the query for each split and gathers its page table. `split` produces normalized FP32 partial vectors and natural-log partition sums. `reduce_gate` masks the inactive splits, weights each vector by `exp(lse - max_active_lse)`, divides by the weight sum, rounds to BF16, multiplies by the sigmoid gate, and rounds to BF16 again. Decode binds `tokens=seqs` and `splits=16`. This is algebraically equivalent to the unsplit attention and gate, but regrouping the FP32 sum can move a value across a BF16 midpoint.
+Both `decode` and `decode_grouped` assign virtual group rank `r` to split `r % 16`, local group `r / 16`. `split_indices[seqs,16,33]` contains the corresponding ranks into `selected`. `split_kv_lens[seqs,16]` counts keys, including only the live part of the last group. Each empty split uses a one-key dummy from rank zero and `split_active[seqs,16]=0`; nonempty splits use `1`. `pack` physically replicates the query for each split and gathers its page table. `split` produces normalized FP32 partial vectors and natural-log partition sums. `reduce_gate` masks the inactive splits, weights each vector by `exp(lse - max_active_lse)`, divides by the weight sum, rounds to BF16, multiplies by the sigmoid gate, and rounds to BF16 again. Decode binds `tokens=seqs` and `splits=16`. This is algebraically equivalent to the unsplit attention and gate, but regrouping the FP32 sum can move a value across a BF16 midpoint.
 
 BF16 materialization boundaries are explicit: PLE rounds elementwise key/query products, their sum, the scaled dot, magnitude and sigmoid before gating. Its convolution epilogue rounds the convolution, SiLU and residual delta before accumulation. GDN rounds the attention result *before* RMS normalization (not the normalized result), and QSA before its sigmoid output gate. These interfaces still accept FP32 accumulators. The deployment variants coexist with their original inventory entries.
 
@@ -228,15 +228,17 @@ For decode, fuse convolution SiLU with Q/K normalization, attention residual add
 * **`vk_logits_argmax_parallel` · `vk_logits_argmax_parallel.cubin` · grid `[seqs,1,1]` · 512 threads**
   `raw:bf16[seqs,248320], out logits:f32[seqs,248320], out sampled:u32[seqs,1], seqs:u32`
 
-### Grouped prefill experts
+### Grouped experts
 
-For all non-decode batches with `16 <= T <= 4096`, use `chunks=ceil(T/16)`, `tiles=4*chunks+256` and `R=32*tiles`. Pad the real `[T,8]` expert IDs to `[chunks,128]` with ID 256. Histogram and sort consume this padded buffer; only the first `8*T` sorted destinations reach pack and unpack. Follow the [padded routing recipe](kernels/PREFILL_PAD16_REPORT.md): immutable ID arguments use prefixes of `moe_ids`, and `ceil_tiles[n]=ceil(n/32)`. Clear `R` rows of codes and scales before scatter, run separate gate and up projections, apply SwiGLU and quantize `8*tiles` rows of width 2048 before down projection. Unpack only the original routing destinations. Bind `padded_rows=40960` for both physical indexed views; no computation reads their inactive suffixes.
+For `16 <= T <= 4096`, use `chunks=ceil(T/16)`, `tiles=min(8*T, 248+ceil(T/4))` and `R=32*tiles`. For single-query batches, `plan_step` selects the captured `decode` program through 15 tokens and `decode_grouped` from 16. The former omits the grouped tables. Both grouped prefill and decode bind immutable iota prefixes from `moe_ids` and `ceil_tiles[n]=ceil(n/32)`.
 
-* **`vk_moe_fp8_quant_act_e4m3` · `vk_moe_fp8_quant_act_e4m3.cubin` · grid `[tokens,16,1]` · 32 threads**
+Pad `[T,8]` to `[chunks,128]` with expert 256. Histogram and sort consume the padded IDs. Empty experts own zero tiles. Surplus tile IDs are 256, so both projections bypass the K loop and write zero rows. Clear `R` rows of codes and scales before scatter, then run separate gate/up projections. SwiGLU rounds to BF16 before quantizing four 512-wide rows per 2048-wide quantizer row. Only the first `8*T` destinations reach pack, decode unpack or the [grouped prefill merge](kernels/MOE_TURBO_REPORT.md). Each destination must be distinct and below `R`. Bind `padded_rows=40960` on pack and allocate the same fixed number of rows for the BF16 down view. No computation reads the inactive suffix.
+
+* **`vk_moe_fp8_quant_act_e4m3` · `vk_moe_fp8_quant_act_e4m3.cubin` · grid `[tokens,4,1]` · 128 threads**
   `x:bf16[tokens,16,128], out x_q:e4m3[tokens,16,128], out x_scale:f32[tokens,16,1], tokens:u32`
 * **`vk_moe_pad_experts_16` · `vk_moe_pad_experts_16.cubin` · grid `[chunks,1,1]` · 128 threads**
   `experts:u32[tokens,8], out experts_pad:u32[chunks,128], tokens:u32, chunks:u32`
-* **`vk_moe_group_histogram` · `vk_moe_group_histogram.cubin` · grid `[chunks,1,1]` · 256 threads**
+* **`vk_moe_group_histogram` · `vk_moe_group_histogram.cubin` · grid `[chunks,256,1]` · 128 threads**
   `experts:u32[chunks,128], expert_ids:u32[256], out hist:f32[chunks,256], chunks:u32`
 * **`vk_moe_group_prefix` · `vk_moe_group_prefix.cubin` · grid `[chunks,1,1]` · 256 threads**
   `hist:f32[chunks,256], chunk_ids:u32[chunks], out prefix:f32[chunks,256], chunks:u32`
@@ -244,21 +246,23 @@ For all non-decode batches with `16 <= T <= 4096`, use `chunks=ceil(T/16)`, `til
   `hist:f32[chunks,256], out counts:u32[256], chunks:u32`
 * **`vk_moe_group_sizes` · `vk_moe_group_sizes.cubin` · grid `[1,1,1]` · 256 threads**
   `counts:u32[256], ceil_tiles:f32[32769], out sizes:f32[256]`
-* **`vk_moe_group_offsets` · `vk_moe_group_offsets.cubin` · grid `[1,1,1]` · 256 threads**
+* **`vk_moe_group_offsets` · `vk_moe_group_offsets.cubin` · grid `[256,1,1]` · 256 threads**
   `sizes:f32[256], expert_ids:u32[256], out offsets:f32[256], out ends:f32[256]`
-* **`vk_moe_group_sort` · `vk_moe_group_sort.cubin` · grid `[chunks,1,1]` · 128 threads**
+* **`vk_moe_group_sort` · `vk_moe_group_sort.cubin` · grid `[chunks,128,1]` · 128 threads**
   `experts:u32[chunks,128], prefix:f32[chunks,256], offsets:f32[256], slot_ids:u32[128], out destinations:u32[chunks,128], chunks:u32`
 * **`vk_moe_group_tiles` · `vk_moe_group_tiles.cubin` · grid `[tiles,1,1]` · 256 threads**
   `ends:f32[256], tile_ids:u32[tiles], out tile_expert_ids:u32[tiles], tiles:u32`
 * **`vk_moe_group_clear` · `vk_moe_group_clear.cubin` · grid `[tiles,32,1]` · 256 threads**
   `tile_ids:u32[tiles,1,1], row_ids:u32[1,32,1], column_ids:u32[1,1,2048], out sorted:e4m3[tiles,32,2048], out scales:f32[32*tiles,16], tiles:u32`
-* **`vk_moe_pack_e4m3` · `vk_moe_pack_e4m3.cubin` · grid `[tokens,8,1]` · 256 threads**
+* **`vk_moe_pack_e4m3` · `vk_moe_pack_e4m3.cubin` · grid `[tokens,8,1]` · 128 threads**
   `x:e4m3[tokens,1,2048], scale:f32[tokens,1,16], destinations:u32[tokens,8], io sorted:e4m3[padded_rows,2048], io scales:f32[padded_rows,16], tokens:u32, padded_rows:u32`
-* **`vk_moe_fp8_grouped_gate_up_mma` · `vk_moe_fp8_grouped_gate_up_mma.cubin` · grid `[8,tiles,1]` · 128 threads**
+* **`vk_moe_fp8_grouped_gate_up_mma` · `vk_moe_fp8_grouped_gate_up_mma.cubin` · grid `[4,tiles,1]` · 128 threads**
   `x:e4m3[tiles*32,2048], tile_expert_ids:u32[tiles], x_scale:f32[tiles*32,16], w:e4m3[131072,2048], w_scale:f32[256,4,16], out y:bf16[tiles*32,512], tiles:u32`
-* **`vk_moe_group_swiglu` · `vk_moe_group_swiglu.cubin` · grid `[64*tiles,1,1]` · 256 threads**
-  `gate:bf16[64*tiles,256], up:bf16[64*tiles,256], out act:bf16[64*tiles,256], tiles:u32`
-* **`vk_moe_fp8_grouped_down_mma` · `vk_moe_fp8_grouped_down_mma.cubin` · grid `[32,tiles,1]` · 128 threads**
+* **`vk_moe_group_swiglu` · `vk_moe_group_swiglu.cubin` · grid `[8*tiles,4,1]` · 128 threads**
+  `gate:bf16[8*tiles,16,128], up:bf16[8*tiles,16,128], out x_q:e4m3[8*tiles,16,128], out x_scale:f32[8*tiles,16,1], tiles:u32`
+* **`vk_moe_fp8_grouped_down_mma` · `vk_moe_fp8_grouped_down_mma.cubin` · grid `[16,tiles,1]` · 128 threads**
   `x:e4m3[tiles*32,512], tile_expert_ids:u32[tiles], x_scale:f32[tiles*32,4], w:e4m3[524288,512], w_scale:f32[256,16,4], out y:bf16[tiles*32,2048], tiles:u32`
 * **`vk_moe_unpack_bf16` · `vk_moe_unpack_bf16.cubin` · grid `[tokens,8,1]` · 256 threads**
-  `sorted:bf16[padded_rows,2048], destinations:u32[tokens,8], out routed:bf16[tokens,8,2048], tokens:u32, padded_rows:u32`
+  `sorted:bf16[40960,2048], destinations:u32[tokens,8], out routed:bf16[tokens,8,2048], tokens:u32`
+* **`vk_moe_group_merge` · `vk_moe_group_merge.cubin` · grid `[tokens,1,1]` · 256 threads**
+  `sorted:bf16[40960,2048], destinations:u32[tokens,8], weights:bf16[tokens,8,1], shared:bf16[tokens,2048], shared_gate:bf16[tokens,1], out y:bf16[tokens,2048], tokens:u32`

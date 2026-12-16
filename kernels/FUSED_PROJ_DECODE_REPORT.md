@@ -1,6 +1,8 @@
 # Packed BF16 projections and direct decode on `sm_120a`
 
-**280 fewer dense calls per program, with no standalone split calls.** The baseline is `7d83e39`. The [deployment manifest](out_sm_120a/manifest.json) SHA-256 is `15795e15aa68a3dd576f5cb390ca628c9fdb24ea386e4d3312e4d0562a138946`. The numbers below are graph counts, planner sizes, static instructions and CPU proof times. **No GPU was allocated.** They do not establish GPU latency, memory bandwidth or a speedup.
+This report describes `87560e8` before grouped decode. See the [package README](../README.md) for integrated call counts and workspace.
+
+**280 fewer dense calls per program, with no standalone split calls.** The baseline is `7d83e39`. The deployment manifest SHA-256 at that revision was `15795e15aa68a3dd576f5cb390ca628c9fdb24ea386e4d3312e4d0562a138946`. The numbers below are graph counts, planner sizes, static instructions and CPU proof times. **No GPU was allocated.** They do not establish GPU latency, memory bandwidth or a speedup.
 
 ## Graph and weight layout
 

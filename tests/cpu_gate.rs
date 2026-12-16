@@ -98,7 +98,7 @@ fn graph_roles_profiles_and_layer_counts() {
         caps.tool_parser_hint,
     )
     .unwrap();
-    assert_eq!(roles.step_programs.len(), 3);
+    assert_eq!(roles.step_programs.len(), 4);
     assert!(roles.outputs.contains_key(&OutputRole::Logits));
     assert!(roles.outputs.contains_key(&OutputRole::SampledTokens));
     pkg.weight_bindings()
@@ -154,12 +154,13 @@ fn graph_roles_profiles_and_layer_counts() {
             let op = graph.op_id(name).unwrap();
             program.calls.iter().filter(|call| call.op == op).count()
         };
-        let prefill = program.name != "decode";
-        let grouped = program.name == "prefill_grouped";
+        let prefill = matches!(program.name.as_str(), "prefill" | "prefill_grouped");
+        let grouped = matches!(program.name.as_str(), "decode_grouped" | "prefill_grouped");
         let calls = match program.name.as_str() {
             "prefill" => 5655,
-            "prefill_grouped" => 6135,
+            "prefill_grouped" => 6055,
             "decode" => 1221,
+            "decode_grouped" => 1661,
             name => panic!("unexpected program {name}"),
         };
         assert_eq!(program.calls.len(), calls);
@@ -248,10 +249,12 @@ fn graph_roles_profiles_and_layer_counts() {
             count("moe_fp8_quant_act_bf16"),
             if grouped { 0 } else { 120 }
         );
-        for op in ["moe_fp8_quant_act_e4m3", "moe_fp8_grouped_gate_up_mma"] {
-            assert_eq!(count(op), if grouped { 80 } else { 0 }, "{op}");
-        }
+        assert_eq!(
+            count("moe_fp8_grouped_gate_up_mma"),
+            if grouped { 80 } else { 0 }
+        );
         for op in [
+            "moe_fp8_quant_act_e4m3",
             "moe_pad_experts_16",
             "moe_group_histogram",
             "moe_group_prefix",
@@ -264,14 +267,21 @@ fn graph_roles_profiles_and_layer_counts() {
             "moe_pack_e4m3",
             "moe_group_swiglu",
             "moe_fp8_grouped_down_mma",
-            "moe_unpack_bf16",
         ] {
             assert_eq!(count(op), if grouped { 40 } else { 0 }, "{op}");
         }
         for op in ["fused_hc_add_norm", "fused_moe_merge_hc_add"] {
             assert_eq!(count(op), if prefill { 0 } else { 40 }, "{op}");
         }
-        assert_eq!(count("moe_merge"), if prefill { 40 } else { 0 });
+        assert_eq!(
+            count("moe_unpack_bf16"),
+            if !prefill && grouped { 40 } else { 0 }
+        );
+        assert_eq!(
+            count("moe_group_merge"),
+            if prefill && grouped { 40 } else { 0 }
+        );
+        assert_eq!(count("moe_merge"), if prefill && !grouped { 40 } else { 0 });
         assert_eq!(count("hc_add"), if prefill { 80 } else { 0 });
         assert_eq!(count("hc_norm"), if prefill { 84 } else { 0 });
         assert_eq!(count("hc_norm_v4"), if prefill { 0 } else { 44 });
@@ -452,7 +462,7 @@ fn audit_verikernel_certificates() {
             }
         }
     }
-    assert_eq!(kernels.len(), 98);
+    assert_eq!(kernels.len(), 99);
     assert_eq!(graph.modules.len(), kernels.len());
     if strict {
         let deployed: serde_json::Value =
@@ -465,7 +475,6 @@ fn audit_verikernel_certificates() {
 fn decode_addresses_the_physical_gdn_planes_with_the_correct_row_offsets() {
     let graph = package(Qwen4Config::default()).reference_graph();
     let view = inspect(&graph);
-    let decode = view.programs.iter().find(|p| p.name == "decode").unwrap();
     assert_eq!(graph.per_seq_frame_bytes().unwrap(), Some(64_552_960));
     let dests = &view.buffers[graph.buf_id("gdn_direct_dests").unwrap().index()];
     assert_eq!(
@@ -490,25 +499,28 @@ fn decode_addresses_the_physical_gdn_planes_with_the_correct_row_offsets() {
             0,
         ),
     ] {
-        let calls = decode
-            .calls
-            .iter()
-            .filter(|c| view.ops[c.op.index()].name == name);
-        for (layer, call) in calls.enumerate() {
-            assert_eq!(
-                call.args[arg],
-                CallArg::Buffer {
-                    buf: graph.buf_id(codes).unwrap(),
-                    byte_offset: (prefix * 4).into(),
-                }
-            );
-            assert_eq!(
-                call.args[arg + 2],
-                CallArg::State {
-                    state: graph.state_id(state::SEQUENCE).unwrap(),
-                    byte_offset: (offset + layer as u64 * chunks * 8192).into(),
-                }
-            );
+        for program in ["decode", "decode_grouped"] {
+            let decode = view.programs.iter().find(|p| p.name == program).unwrap();
+            let calls = decode
+                .calls
+                .iter()
+                .filter(|c| view.ops[c.op.index()].name == name);
+            for (layer, call) in calls.enumerate() {
+                assert_eq!(
+                    call.args[arg],
+                    CallArg::Buffer {
+                        buf: graph.buf_id(codes).unwrap(),
+                        byte_offset: (prefix * 4).into(),
+                    }
+                );
+                assert_eq!(
+                    call.args[arg + 2],
+                    CallArg::State {
+                        state: graph.state_id(state::SEQUENCE).unwrap(),
+                        byte_offset: (offset + layer as u64 * chunks * 8192).into(),
+                    }
+                );
+            }
         }
     }
 }
@@ -522,8 +534,9 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
     let view = inspect(graph);
     for (name, calls) in [
         ("prefill", 5655),
-        ("prefill_grouped", 6135),
+        ("prefill_grouped", 6055),
         ("decode", 1221),
+        ("decode_grouped", 1661),
     ] {
         assert_eq!(
             view.programs
@@ -1362,7 +1375,14 @@ fn wy_full_batch_uses_exactly_sixty_four_depths() {
             );
             count += 1;
         }
-        assert_eq!(count, if program.name == "decode" { 0 } else { 30 * 64 });
+        assert_eq!(
+            count,
+            if program.name.starts_with("decode") {
+                0
+            } else {
+                30 * 64
+            }
+        );
     }
 }
 
@@ -1372,7 +1392,11 @@ fn padded_decode_and_all_pad_graph_warmup_isolate_mutable_state() {
     let mut out = StepInputs::default();
     let stride = default_page_stride();
     for (per_seq_slots, slots) in [
+        (defaults.per_seq_slots, vec![1]),
         (defaults.per_seq_slots, vec![1, 0, 0, 0]),
+        (defaults.per_seq_slots, (1..=8).collect()),
+        (defaults.per_seq_slots, (1..=15).collect()),
+        (defaults.per_seq_slots, (1..=16).collect()),
         (defaults.per_seq_slots, vec![0; 16]),
         (defaults.per_seq_slots, (1..=31).collect()),
         (32, (1..=31).collect()),
@@ -1396,7 +1420,9 @@ fn padded_decode_and_all_pad_graph_warmup_isolate_mutable_state() {
             slot_ids: BTreeMap::from([(state::SEQUENCE.into(), slots.clone())]),
             ..Default::default()
         };
-        assert_eq!(pkg.plan_step(&batch, &mut out).program_name, "decode");
+        let grouped = seqs >= 16;
+        let expected = if grouped { "decode_grouped" } else { "decode" };
+        assert_eq!(pkg.plan_step(&batch, &mut out).program_name, expected);
         assert_eq!(out.vars["tokens"], seqs as u64);
         assert_eq!(out.vars["seqs"], seqs as u64);
         assert_eq!(out.vars["completed_groups"], 0);
@@ -1404,7 +1430,13 @@ fn padded_decode_and_all_pad_graph_warmup_isolate_mutable_state() {
             out.buffers["group_rows"].len(),
             per_seq_slots as usize * 512 * 4
         );
-        assert_eq!(out.buffers.len(), 29);
+        assert_eq!(out.buffers.len(), if grouped { 31 } else { 29 });
+        for (name, words) in [("moe_ids", 2048), ("ceil_tiles", 32769)] {
+            assert_eq!(
+                out.buffers.get(name).map(Vec::len),
+                grouped.then_some(words * 4)
+            );
+        }
         assert!(!out.vars.contains_key("gdn_chunks"));
         for name in [
             "index_rows",
@@ -1417,8 +1449,6 @@ fn padded_decode_and_all_pad_graph_warmup_isolate_mutable_state() {
             "matrix_sources",
             "matrix_destinations",
             "compact_slots",
-            "moe_ids",
-            "ceil_tiles",
             "tail_indices",
         ] {
             assert!(!out.buffers.contains_key(name), "{name}");
@@ -1454,7 +1484,7 @@ fn padded_decode_and_all_pad_graph_warmup_isolate_mutable_state() {
                 }
             }
         }
-        if slots[0] != 0 {
+        if seqs > 1 && slots[0] != 0 {
             batch.page_tables.get_mut(state::KV).unwrap()[stride] = 5;
             assert_eq!(
                 pkg.plan_step(&batch, &mut out).program_name,
@@ -1516,18 +1546,70 @@ fn prefix_tail_tokens_hydrate_ple_after_a_vericache_block() {
 }
 
 #[test]
-fn grouped_prefill_pads_routing_but_packs_only_real_destinations() {
+fn packed_shared_projection_feeds_routing_and_merge_in_every_program() {
     let graph = package(Qwen4Config::default()).reference_graph();
     let view = inspect(&graph);
-    let grouped = view
-        .programs
-        .iter()
-        .find(|p| p.name == "prefill_grouped")
-        .unwrap();
+    let buffer = |name: &str| CallArg::Buffer {
+        buf: graph.buf_id(name).unwrap(),
+        byte_offset: 0u64.into(),
+    };
+    for program in &view.programs {
+        let (merge, weights) = match program.name.as_str() {
+            "decode" | "decode_grouped" => ("fused_moe_merge_hc_add", 1),
+            "prefill" => ("moe_merge", 1),
+            "prefill_grouped" => ("moe_group_merge", 2),
+            name => panic!("unexpected program {name}"),
+        };
+        let mut layer = 0;
+        for (i, call) in program.calls.iter().enumerate() {
+            let weight = |name: &str| {
+                buffer(&format!(
+                    "model.language_model.layers.{layer}.mlp.{name}.weight"
+                ))
+            };
+            match view.ops[call.op.index()].name.as_str() {
+                "moe_route" => {
+                    let projection = &program.calls[i - 1];
+                    assert_eq!(projection.args[1], weight("shared_input"));
+                    assert_eq!(projection.args[2], buffer("shared_input"));
+                    assert_eq!(call.args[0], projection.args[2]);
+                    assert_eq!(call.args[1], buffer("selected_experts"));
+                    assert_eq!(call.args[2], buffer("routing_weights"));
+                }
+                "swiglu" => {
+                    assert_eq!(call.args[0], buffer("shared_input"));
+                    assert_eq!(call.args[1], buffer("shared_act"));
+                    let [down, gate, combine] = program.calls[i + 1..].first_chunk().unwrap();
+                    assert_eq!(down.args[0], call.args[1]);
+                    assert_eq!(down.args[1], weight("shared_expert.down_proj"));
+                    assert_eq!(down.args[2], buffer("shared_out"));
+                    assert_eq!(gate.args[0], buffer("mixed"));
+                    assert_eq!(gate.args[1], weight("shared_expert_gate"));
+                    assert_eq!(gate.args[2], buffer("shared_router"));
+                    assert_eq!(view.ops[combine.op.index()].name, merge);
+                    assert_eq!(combine.args[weights], buffer("routing_weights"));
+                    assert_eq!(combine.args[weights + 1], down.args[2]);
+                    assert_eq!(combine.args[weights + 2], gate.args[2]);
+                    if merge != "moe_group_merge" {
+                        assert_eq!(combine.args[0], buffer(&format!("expert_out_{layer}")));
+                    }
+                    layer += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(layer, 40, "{}", program.name);
+    }
+}
+
+#[test]
+fn grouped_experts_pad_routing_but_gather_only_real_destinations() {
+    let graph = package(Qwen4Config::default()).reference_graph();
+    let view = inspect(&graph);
     let tokens = DimExpr::var(graph.var_id("tokens").unwrap());
     let chunks = tokens.clone().ceil_div(16);
-    let tiles = chunks.clone() * 4 + 256;
-    let buffer = |name| CallArg::Buffer {
+    let tiles = tokens.clone().clamp(0, 32) * 8 + tokens.clone().clamp(32, 4096 - 32).ceil_div(4);
+    let buffer = |name: &str| CallArg::Buffer {
         buf: graph.buf_id(name).unwrap(),
         byte_offset: 0u64.into(),
     };
@@ -1538,33 +1620,49 @@ fn grouped_prefill_pads_routing_but_packs_only_real_destinations() {
         let id = graph.buf_id(name).unwrap();
         assert_eq!(view.buffers[id.index()].shape, [chunks.clone(), 128.into()]);
     }
-    for call in &grouped.calls {
-        let args = &call.args;
-        let dim = match view.ops[call.op.index()].name.as_str() {
-            "moe_pad_experts_16" => {
-                assert_eq!(args[0], buffer("selected_experts"));
-                assert_eq!(args[1], padded);
-                assert_eq!(args[2], CallArg::Dim(tokens.clone()));
-                &chunks
-            }
-            "moe_group_histogram" | "moe_group_sort" => {
-                assert_eq!(args[0], padded);
-                &chunks
-            }
-            "moe_pack_e4m3" => {
-                assert_eq!(args[2], destinations);
-                assert_eq!(args[5], CallArg::Dim(tokens.clone()));
-                &padded_rows
-            }
-            "moe_unpack_bf16" => {
-                assert_eq!(args[1], destinations);
-                assert_eq!(args[3], CallArg::Dim(tokens.clone()));
-                &padded_rows
-            }
-            "moe_fp8_grouped_gate_up_mma" | "moe_fp8_grouped_down_mma" => &tiles,
-            _ => continue,
-        };
-        assert_eq!(args.last(), Some(&CallArg::Dim(dim.clone())));
+    for program in ["decode_grouped", "prefill_grouped"] {
+        let grouped = view.programs.iter().find(|p| p.name == program).unwrap();
+        let mut layer = 0;
+        for call in &grouped.calls {
+            let op = &view.ops[call.op.index()];
+            let args = &call.args;
+            let dim = match op.name.as_str() {
+                "moe_pad_experts_16" => {
+                    assert_eq!(args[0], buffer("selected_experts"));
+                    assert_eq!(args[1], padded);
+                    assert_eq!(args[2], CallArg::Dim(tokens.clone()));
+                    &chunks
+                }
+                "moe_group_histogram" | "moe_group_sort" => {
+                    assert_eq!(args[0], padded);
+                    &chunks
+                }
+                "moe_pack_e4m3" => {
+                    assert_eq!(args[2], destinations);
+                    assert_eq!(args[5], CallArg::Dim(tokens.clone()));
+                    &padded_rows
+                }
+                "moe_group_merge" | "moe_unpack_bf16" => {
+                    assert_eq!(args[0], buffer(&format!("moe_down_{layer}")));
+                    assert_eq!(args[1], destinations);
+                    if program == "decode_grouped" {
+                        assert_eq!(args[2], buffer(&format!("expert_out_{layer}")));
+                    } else {
+                        assert_eq!(args[2], buffer("routing_weights"));
+                    }
+                    layer += 1;
+                    &tokens
+                }
+                "moe_fp8_grouped_gate_up_mma" | "moe_fp8_grouped_down_mma" => {
+                    assert_eq!(args[1], buffer("moe_tile_experts"));
+                    &tiles
+                }
+                "moe_group_clear" | "moe_group_tiles" | "moe_group_swiglu" => &tiles,
+                _ => continue,
+            };
+            assert_eq!(args.last(), Some(&CallArg::Dim(dim.clone())));
+        }
+        assert_eq!(layer, 40);
     }
 }
 

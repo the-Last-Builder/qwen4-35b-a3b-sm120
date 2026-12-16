@@ -2,7 +2,7 @@
   "entry": "vk_moe_fp8_grouped_down_mma",
   "target_sm": "sm_120a",
   "grid": [
-    "32",
+    "16",
     "tiles",
     "1"
   ],
@@ -11,5 +11,5 @@
     1,
     1
   ],
-  "static_smem_bytes": 12288
+  "static_smem_bytes": 20480
 }
