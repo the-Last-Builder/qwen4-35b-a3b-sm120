@@ -15,8 +15,8 @@ pub const WIDTH: u64 = HIDDEN * STREAMS;
 pub const LAYERS: usize = 40;
 pub const PLE_LAYER: usize = 1;
 pub const EXPERTS: u64 = 256;
-pub(crate) const MAX_BATCH_TOKENS: u64 = 4096;
-pub(crate) const MAX_BATCH_SEQS: usize = 31;
+pub(crate) const MAX_BATCH_TOKENS: u64 = 8192;
+pub(crate) const MAX_BATCH_SEQS: usize = 96;
 pub(crate) const MAX_SEQ_SLOTS: u32 = 256;
 pub(crate) const MAX_KV_PAGES: u32 = 262_144;
 pub const CONTEXT: usize = 1_048_576;
@@ -206,7 +206,7 @@ impl Default for RuntimeOptions {
             ple_on_host: false,
             max_model_len: 16_384,
             max_batch_tokens: MAX_BATCH_TOKENS as usize,
-            max_batch_seqs: MAX_BATCH_SEQS,
+            max_batch_seqs: 64,
             kv_pool_pages: 0,
             per_seq_slots: 128,
             dram_frames: None,
@@ -286,8 +286,8 @@ mod tests {
     #[test]
     fn batch_limit_respects_certified_indexed_views() {
         let mut cfg = Qwen4Config::default();
-        cfg.runtime.max_batch_tokens = 4096;
-        cfg.runtime.max_batch_seqs = 31;
+        cfg.runtime.max_batch_tokens = 8192;
+        cfg.runtime.max_batch_seqs = 96;
         cfg.validate().unwrap();
         cfg.runtime.max_batch_tokens += 1;
         assert!(cfg.validate().is_err());
@@ -300,12 +300,15 @@ mod tests {
         assert_eq!((r.kv_pool_pages, r.per_seq_slots), (0, 128));
         assert_eq!(
             (r.max_batch_tokens, r.max_batch_seqs, r.max_model_len),
-            (4096, 31, 16_384)
+            (8192, 64, 16_384)
         );
         cfg.validate().unwrap();
-        cfg.runtime.per_seq_slots = 32;
-        cfg.validate().unwrap();
-        for (pages, slots, seqs) in [(262_145, 32, 31), (0, 1, 1), (0, 257, 31), (0, 256, 32)] {
+        for (seqs, slots) in [(31, 32), (96, 97), (96, 160), (96, 256)] {
+            cfg.runtime.max_batch_seqs = seqs;
+            cfg.runtime.per_seq_slots = slots;
+            cfg.validate().unwrap();
+        }
+        for (pages, slots, seqs) in [(262_145, 32, 31), (0, 1, 1), (0, 257, 31), (0, 256, 97)] {
             cfg.runtime.kv_pool_pages = pages;
             cfg.runtime.per_seq_slots = slots;
             cfg.runtime.max_batch_seqs = seqs;

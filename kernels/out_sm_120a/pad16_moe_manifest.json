@@ -8,7 +8,7 @@
       "cubin": "vk_moe_fp8_grouped_down_mma.cubin",
       "cubin_sha256": "7cc4cb93b3404ad8217e3f91eeac275f392e58292b25ea0f1773b172065990d3",
       "vkcert": "vk_moe_fp8_grouped_down_mma.cubin.vkcert.json",
-      "vkcert_sha256": "41c23d1e2946837ae1a9a21bd87840e863328293f38896f97c0ba36f1a586eff",
+      "vkcert_sha256": "965096f6f7475f4892fbd9c387acee9900a2082dcfc102410db4e2add16ace8c",
       "candidate": "vk_moe_fp8_grouped_down_mma.candidate.json",
       "params": [
         "x",
@@ -39,7 +39,7 @@
       "cubin": "vk_moe_fp8_grouped_gate_up_mma.cubin",
       "cubin_sha256": "4622e8a8599637fa6625f66f30e83519734cead4c6b27719dae3865a0f4a5c0f",
       "vkcert": "vk_moe_fp8_grouped_gate_up_mma.cubin.vkcert.json",
-      "vkcert_sha256": "a9778c17e151e675949cf4758f78b435fbc5b003f1886b8159de63400dbf8041",
+      "vkcert_sha256": "417b73b10685880df4d43e8a4483c0906cc3f490385fd67dcb9735364b85e785",
       "candidate": "vk_moe_fp8_grouped_gate_up_mma.candidate.json",
       "params": [
         "x",
@@ -70,7 +70,7 @@
       "cubin": "vk_moe_fp8_quant_act_e4m3.cubin",
       "cubin_sha256": "8877a9980a6f3b549f2af2f584c38a2245e03b8749bee9dd1875b89ba7c7cf22",
       "vkcert": "vk_moe_fp8_quant_act_e4m3.cubin.vkcert.json",
-      "vkcert_sha256": "f375e05b22fe7f8ebdbdb9f634a8c12fe635bdc28a1fbb4cf59a3aa429a1c408",
+      "vkcert_sha256": "a86a4d5c4512b2d05acf3118f17424931168f7c65906e4b8cfd5487a365e99d0",
       "candidate": "vk_moe_fp8_quant_act_e4m3.candidate.json",
       "params": [
         "x",
@@ -98,7 +98,7 @@
       "cubin": "vk_moe_group_clear.cubin",
       "cubin_sha256": "9b2f5448275221b533357e38b06b305be631495467f06ae57b88d566bd8396bd",
       "vkcert": "vk_moe_group_clear.cubin.vkcert.json",
-      "vkcert_sha256": "db33ac20dfbae823efd4bb988b5e0e4bd068f1fdef9fb319abd15afa86a9c10f",
+      "vkcert_sha256": "606d8c2490977aa616f8b0c6e263f01a9129963bd0625f2e5f0f3f7a65b2e418",
       "candidate": "vk_moe_group_clear.candidate.json",
       "params": [
         "tile_ids",
@@ -128,7 +128,7 @@
       "cubin": "vk_moe_group_counts.cubin",
       "cubin_sha256": "796edd7876fcd214d0c64126aed69b8e183b707c65e74f857b563f531191f554",
       "vkcert": "vk_moe_group_counts.cubin.vkcert.json",
-      "vkcert_sha256": "c776f2e5c2af4329d4fbcce7ae03b72d7f1e7872a189b7130c0b4828c4f140bb",
+      "vkcert_sha256": "87157ead69de3433a61aea838b77fdbde14e6284b66afe6149f5cffd9af367f9",
       "candidate": "vk_moe_group_counts.candidate.json",
       "params": [
         "hist",
@@ -155,7 +155,7 @@
       "cubin": "vk_moe_group_histogram.cubin",
       "cubin_sha256": "535e303c1f8fffdf895ecc0d8da2e12ad8c28daa5985e4c345958a39f2974152",
       "vkcert": "vk_moe_group_histogram.cubin.vkcert.json",
-      "vkcert_sha256": "80f52ad51c7193d918599f6ca9ac35d77235215aa8a217e3b3c7e864a03a502c",
+      "vkcert_sha256": "653caebf127e7ea68e2274076e8b72e4966f3503439cf475fbf8cff10aaa1222",
       "candidate": "vk_moe_group_histogram.candidate.json",
       "params": [
         "experts",
@@ -183,7 +183,7 @@
       "cubin": "vk_moe_group_merge.cubin",
       "cubin_sha256": "86035f1258e69fbc7278a3fe0274d93dc46478c411ee45fa1db5745fd9b751e7",
       "vkcert": "vk_moe_group_merge.cubin.vkcert.json",
-      "vkcert_sha256": "f258e20674071acd37eff296bf98c8330724248f69847bca8c48be37185c1b93",
+      "vkcert_sha256": "370a71c90a12a4f6dca0f6a96090263b339eb0532f9218fef19b6de3ddbb63a7",
       "candidate": "vk_moe_group_merge.candidate.json",
       "params": [
         "sorted",
@@ -242,7 +242,7 @@
       "cubin": "vk_moe_group_prefix.cubin",
       "cubin_sha256": "9a60664124fd70e817ccbe0c585b0497872cf28c5f4277a6d316f5ac7ff196e7",
       "vkcert": "vk_moe_group_prefix.cubin.vkcert.json",
-      "vkcert_sha256": "cc9c978503cd19fcd143e94b1068a6457400d2bb37f657852a68db2f41071964",
+      "vkcert_sha256": "a1f4ca09435cbad4840b15ba6a81d1f5ed58d5638343a2aec5160d01599786dc",
       "candidate": "vk_moe_group_prefix.candidate.json",
       "params": [
         "hist",
@@ -270,7 +270,7 @@
       "cubin": "vk_moe_group_sizes.cubin",
       "cubin_sha256": "8593b609117a7ad0ed1a03bd908050937165bea527a62c9d8db0cedf7c488c36",
       "vkcert": "vk_moe_group_sizes.cubin.vkcert.json",
-      "vkcert_sha256": "b53d513767b945dac71d4e20cbf8848326148e8abfbfeb0ef4474b0073f77cdf",
+      "vkcert_sha256": "a8208f3b8c9c2a804370245f207bf7540589b6c8a205449103efefbd58079375",
       "candidate": "vk_moe_group_sizes.candidate.json",
       "params": [
         "counts",
@@ -297,7 +297,7 @@
       "cubin": "vk_moe_group_sort.cubin",
       "cubin_sha256": "8f7db1d581d54f8414c1537b7cd8cffc0f3d900c86a7ee87e8b6d02b42974722",
       "vkcert": "vk_moe_group_sort.cubin.vkcert.json",
-      "vkcert_sha256": "8e9514a7b7cf23adfd76ec59f5dfdd7e0290befa4d2ae6cee259ca8b4f8f872f",
+      "vkcert_sha256": "bb8bb953a0b5637bd7f07e9dddde090023a2bb975e8f475304d9ae2b7f8d5238",
       "candidate": "vk_moe_group_sort.candidate.json",
       "params": [
         "experts",
@@ -327,7 +327,7 @@
       "cubin": "vk_moe_group_swiglu.cubin",
       "cubin_sha256": "af3ded5addab248efd3e2e03823da6cafedb54bcc1b571bd8b75cd6726f52c52",
       "vkcert": "vk_moe_group_swiglu.cubin.vkcert.json",
-      "vkcert_sha256": "a209feb4b27c29a1e297c6106941f9465a32fec532adb55e76ffd94d2c27413b",
+      "vkcert_sha256": "2dac05fcc4a400d23f2b78afc509c4b2933aa79d644776f8ae58191ce664cb81",
       "candidate": "vk_moe_group_swiglu.candidate.json",
       "params": [
         "gate",
@@ -356,7 +356,7 @@
       "cubin": "vk_moe_group_tiles.cubin",
       "cubin_sha256": "e6a0d736f8b55c6273067c70ad3768f96845f5ee2ffb2cb0dfa2e33edde6396d",
       "vkcert": "vk_moe_group_tiles.cubin.vkcert.json",
-      "vkcert_sha256": "c449c31a488c7346a852c00901084df299df1054151a431fb67b19621b3f93ae",
+      "vkcert_sha256": "0bee8118c421ce032ba3db3c7c45899a09388187504f807b1a6aadfe2718fd46",
       "candidate": "vk_moe_group_tiles.candidate.json",
       "params": [
         "ends",
@@ -384,7 +384,7 @@
       "cubin": "vk_moe_pack_e4m3.cubin",
       "cubin_sha256": "6e8fcccb9e70d2d4ec863f17b27e7984b1bc89e1c7e3fd25850cd4d258aab224",
       "vkcert": "vk_moe_pack_e4m3.cubin.vkcert.json",
-      "vkcert_sha256": "e7d5d6b2e0be0f0c8743c293fb6d264db53f43966180f90e85d0449c4b03e642",
+      "vkcert_sha256": "f8b1582e929007d40dc2c4762d1253105fc39414e062f0bf5deae7572b370c10",
       "candidate": "vk_moe_pack_e4m3.candidate.json",
       "params": [
         "x",
@@ -415,7 +415,7 @@
       "cubin": "vk_moe_pad_experts_16.cubin",
       "cubin_sha256": "ac670475c79b291a6b3cfb83ad67ed91384433a856fe2d7d2c8c38476d3d08b9",
       "vkcert": "vk_moe_pad_experts_16.cubin.vkcert.json",
-      "vkcert_sha256": "f7cfa946fa04d44db0be1918c22fde86738903c27fc74ea72027aa8b8c10e73e",
+      "vkcert_sha256": "20c6195a313816b80dfe15b8423f23f5a271913439e6e36906daaee2d92256f0",
       "candidate": "vk_moe_pad_experts_16.candidate.json",
       "params": [
         "experts",
@@ -443,7 +443,7 @@
       "cubin": "vk_moe_unpack_bf16.cubin",
       "cubin_sha256": "508670f1f7a27694540333888d60c3fa896ae530043e6ddf6edd52fa85202e77",
       "vkcert": "vk_moe_unpack_bf16.cubin.vkcert.json",
-      "vkcert_sha256": "cf4a20b9c6718b0a9dbd987a7dc8f6d83b703c49f4f01104388aed47fb6c2149",
+      "vkcert_sha256": "40a9c0f37835bdcea78b3f49db13dc7807dcdf31c0997a92b1d9daf0f8c52b70",
       "candidate": "vk_moe_unpack_bf16.candidate.json",
       "params": [
         "sorted",

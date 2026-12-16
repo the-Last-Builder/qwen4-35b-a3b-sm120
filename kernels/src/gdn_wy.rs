@@ -2,9 +2,8 @@ mod mma;
 use crate::{common::*, gdn};
 use serde_json::{Value, json};
 
-const C: u32 = 64;
-const COMPACT_SLOTS: u32 = 32;
-const CHUNKS: u32 = MAX_BATCH_TOKENS / C + COMPACT_SLOTS;
+pub(super) const C: u32 = 64;
+pub(super) const CHUNKS: u32 = MAX_BATCH_TOKENS.div_ceil(C) + MAX_BATCH_SEQS;
 const MAX_CHUNKS: u32 = MAX_TOKENS / C + MAX_SEQ_SLOTS;
 const HALVES: [u32; 6] = [1, 2, 4, 8, 16, 32];
 const FUSED_HALF: u32 = 8;
@@ -992,7 +991,7 @@ fn matrix_transfer(commit: bool) -> Kernel {
         let mirror = s.bf16(&mut k, "matrix_bf16", &compact, "out");
         (state, ids, matrix, Some(mirror))
     };
-    s.dim(&mut k, "heads", 1, 32 * COMPACT_SLOTS);
+    s.dim(&mut k, "heads", 1, 32 * (MAX_BATCH_SEQS + 1));
     let bound = chunks.bind(&mut s, &mut k);
     let h = k.ctaid_x();
     let tile = k.ctaid_y();
@@ -1590,9 +1589,9 @@ mod tests {
     #[test]
     fn gdn_wy_pack_chunk_fast_transposes_padded_rows() {
         let fast = super::pack(true);
-        assert_eq!(fast.spec.dims["chunks"]["max"], 96);
-        assert_eq!(fast.spec.params[0]["shape"][0], "4097");
-        assert_eq!(fast.spec.params[1]["shape"][0], "4097");
+        assert_eq!(fast.spec.dims["chunks"]["max"], 224);
+        assert_eq!(fast.spec.params[0]["shape"][0], "8193");
+        assert_eq!(fast.spec.params[1]["shape"][0], "8193");
         assert_eq!(fast.launch.grid, ["chunks", "16", "8"]);
         assert_eq!(fast.launch.block, [256, 1, 1]);
         for p in &fast.spec.params[5..10] {

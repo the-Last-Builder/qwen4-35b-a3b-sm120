@@ -2,7 +2,7 @@
   "op_name": "moe_pack_e4m3",
   "dims": {
     "padded_rows": {
-      "max": 40960,
+      "max": 73728,
       "min": 1
     },
     "tokens": {
@@ -50,7 +50,7 @@
         "8"
       ],
       "value_range": {
-        "max": 40959.0,
+        "max": 73727.0,
         "min": 0.0
       }
     },

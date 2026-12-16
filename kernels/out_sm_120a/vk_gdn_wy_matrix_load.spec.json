@@ -2,7 +2,7 @@
   "op_name": "gdn_wy_matrix_load",
   "dims": {
     "heads": {
-      "max": 1024,
+      "max": 3104,
       "min": 1
     },
     "seq_slots_m1": {

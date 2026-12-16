@@ -2,7 +2,7 @@
   "op_name": "gdn_wy_update_mma",
   "dims": {
     "seqs": {
-      "max": 32,
+      "max": 96,
       "min": 1
     }
   },
