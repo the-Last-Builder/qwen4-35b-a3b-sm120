@@ -1,0 +1,318 @@
+{
+  "op_name": "fused_hc_up_mix_prefill",
+  "dims": {
+    "tokens": {
+      "max": 8192,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "low_rank",
+      "shape": [
+        "tokens",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "w_up",
+      "shape": [
+        "8192",
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "norm",
+      "shape": [
+        "tokens",
+        "4",
+        "2048"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "x",
+      "shape": [
+        "tokens",
+        "2048"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "axis": 0,
+      "end": "2048",
+      "input": "w_up",
+      "op": "slice",
+      "out": "w0",
+      "start": "0"
+    },
+    {
+      "lhs": "low_rank",
+      "op": "contract",
+      "out": "up0",
+      "rhs": "w0",
+      "transpose_rhs": true
+    },
+    {
+      "func": "sigmoid",
+      "inputs": [
+        "up0"
+      ],
+      "op": "pointwise",
+      "out": "gate0"
+    },
+    {
+      "axis": 1,
+      "end": "1",
+      "input": "norm",
+      "op": "slice",
+      "out": "stream0",
+      "start": "0"
+    },
+    {
+      "input": "stream0",
+      "op": "reshape",
+      "out": "n0",
+      "shape": [
+        "tokens",
+        "2048"
+      ]
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "gate0",
+        "n0"
+      ],
+      "op": "pointwise",
+      "out": "product0"
+    },
+    {
+      "axis": 0,
+      "end": "4096",
+      "input": "w_up",
+      "op": "slice",
+      "out": "w1",
+      "start": "2048"
+    },
+    {
+      "lhs": "low_rank",
+      "op": "contract",
+      "out": "up1",
+      "rhs": "w1",
+      "transpose_rhs": true
+    },
+    {
+      "func": "sigmoid",
+      "inputs": [
+        "up1"
+      ],
+      "op": "pointwise",
+      "out": "gate1"
+    },
+    {
+      "axis": 1,
+      "end": "2",
+      "input": "norm",
+      "op": "slice",
+      "out": "stream1",
+      "start": "1"
+    },
+    {
+      "input": "stream1",
+      "op": "reshape",
+      "out": "n1",
+      "shape": [
+        "tokens",
+        "2048"
+      ]
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "gate1",
+        "n1"
+      ],
+      "op": "pointwise",
+      "out": "product1"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "product0",
+        "product1"
+      ],
+      "op": "pointwise",
+      "out": "sum1"
+    },
+    {
+      "axis": 0,
+      "end": "6144",
+      "input": "w_up",
+      "op": "slice",
+      "out": "w2",
+      "start": "4096"
+    },
+    {
+      "lhs": "low_rank",
+      "op": "contract",
+      "out": "up2",
+      "rhs": "w2",
+      "transpose_rhs": true
+    },
+    {
+      "func": "sigmoid",
+      "inputs": [
+        "up2"
+      ],
+      "op": "pointwise",
+      "out": "gate2"
+    },
+    {
+      "axis": 1,
+      "end": "3",
+      "input": "norm",
+      "op": "slice",
+      "out": "stream2",
+      "start": "2"
+    },
+    {
+      "input": "stream2",
+      "op": "reshape",
+      "out": "n2",
+      "shape": [
+        "tokens",
+        "2048"
+      ]
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "gate2",
+        "n2"
+      ],
+      "op": "pointwise",
+      "out": "product2"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sum1",
+        "product2"
+      ],
+      "op": "pointwise",
+      "out": "sum2"
+    },
+    {
+      "axis": 0,
+      "end": "8192",
+      "input": "w_up",
+      "op": "slice",
+      "out": "w3",
+      "start": "6144"
+    },
+    {
+      "lhs": "low_rank",
+      "op": "contract",
+      "out": "up3",
+      "rhs": "w3",
+      "transpose_rhs": true
+    },
+    {
+      "func": "sigmoid",
+      "inputs": [
+        "up3"
+      ],
+      "op": "pointwise",
+      "out": "gate3"
+    },
+    {
+      "axis": 1,
+      "end": "4",
+      "input": "norm",
+      "op": "slice",
+      "out": "stream3",
+      "start": "3"
+    },
+    {
+      "input": "stream3",
+      "op": "reshape",
+      "out": "n3",
+      "shape": [
+        "tokens",
+        "2048"
+      ]
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "gate3",
+        "n3"
+      ],
+      "op": "pointwise",
+      "out": "product3"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sum2",
+        "product3"
+      ],
+      "op": "pointwise",
+      "out": "sum3"
+    },
+    {
+      "const_f64": 0.25,
+      "func": "scale",
+      "inputs": [
+        "sum3"
+      ],
+      "op": "pointwise",
+      "out": "scaled"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "scaled"
+      ],
+      "op": "pointwise",
+      "out": "x"
+    }
+  ]
+}

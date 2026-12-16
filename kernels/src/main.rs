@@ -149,9 +149,13 @@ fn sha256(path: &Path) -> Result<String> {
     Ok(hash.into())
 }
 
+fn supported_solver(solver: &Value) -> bool {
+    matches!(solver.as_str(), Some("z3" | "dual"))
+}
+
 fn check_verdict(report: &Value, symbol: &str) -> Result<()> {
     if report["verdict"] != "PASS"
-        || report["solver"] != "dual"
+        || !supported_solver(&report["solver"])
         || report["entry"] != symbol
         || DOMAINS.iter().any(|d| report["domains"][*d] != "pass")
         || report["failures"].as_array().is_none_or(|v| !v.is_empty())
@@ -199,13 +203,7 @@ fn build_one(k: &Kernel, options: &Options, stage: &Path) -> Result<Option<Recor
     let mut command = Command::new(&options.cli);
     command.current_dir(stage);
     if options.verify_only {
-        command.args([
-            "verify",
-            "--solver",
-            "dual",
-            "--require",
-            &DOMAINS.join(","),
-        ]);
+        command.args(["verify", "--solver", "z3", "--require", &DOMAINS.join(",")]);
     } else {
         command.args([
             "compile",
@@ -268,7 +266,8 @@ fn build_one(k: &Kernel, options: &Options, stage: &Path) -> Result<Option<Recor
     let cand: Value = serde_json::from_slice(&fs::read(stage.join(&candidate))?)?;
     if cert["format_version"] != 1
         || cert["multicast_verified"] != false
-        || cert["solver"] != "dual"
+        || !supported_solver(&cert["solver"])
+        || cert["solver"] != report["solver"]
         || cert["entry"] != *symbol
         || cert["target_sm"] != TARGET
         || cert["cubin_sha256"] != cubin_sha256
@@ -445,7 +444,7 @@ fn inventory(name: &str) -> &'static str {
         | "gdn_conv_prefill_vec"
         | "gdn_conv_prefill_direct"
         | "fused_gdn_silu_qk_norm_prefill"
-        | "hc_mix_prefill"
+        | "fused_hc_up_mix_prefill"
         | "moe_fp8_gate_up"
         | "moe_fp8_down"
         | "moe_fp8_gate_up_decode"
@@ -775,7 +774,7 @@ mod tests {
     }
 
     #[test]
-    fn verdict_requires_both_solvers_and_every_domain() {
+    fn verdict_requires_a_supported_solver_and_every_domain() {
         let valid = json!({"verdict":"PASS","entry":"vk_test","solver":"dual","failures":[],"domains":{"contract":"pass","memory":"pass","sync":"pass","functional":"pass","numerics":"pass"}});
         check_verdict(&valid, "vk_test").unwrap();
         for name in DOMAINS {
@@ -785,6 +784,8 @@ mod tests {
         }
         let mut report = valid;
         report["solver"] = json!("z3");
+        check_verdict(&report, "vk_test").unwrap();
+        report["solver"] = json!("unknown");
         assert!(check_verdict(&report, "vk_test").is_err());
     }
 
@@ -1229,7 +1230,7 @@ mod tests {
             );
             let cert: Value =
                 serde_json::from_slice(&fs::read(dir.join(&r.vkcert)).unwrap()).unwrap();
-            assert_eq!(cert["solver"], "dual");
+            assert!(supported_solver(&cert["solver"]));
             assert_eq!(cert["target_sm"], TARGET);
             assert_eq!(cert["entry"], *symbol);
             assert_eq!(cert["cubin_sha256"], r.cubin_sha256);

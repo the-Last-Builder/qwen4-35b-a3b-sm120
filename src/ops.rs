@@ -80,6 +80,9 @@ fn kernel(
         if expr == "cdiv(max_groups, 8)" {
             return Ok(DimExpr::param(ParamIdx(8)).ceil_div(8));
         }
+        if expr == "cdiv(tokens, 64)" {
+            return Ok(DimExpr::param(ParamIdx(4)).ceil_div(64));
+        }
         let (scale, dim) = expr.split_once('*').unwrap_or(("1", expr));
         let invalid = || {
             Diagnostic::verify(
@@ -273,13 +276,13 @@ macro_rules! declare_ops {
 
 declare_ops! {
     embed ["4*tokens", "1", "1"; 256] (ids: Read(U32), weight: Read(BF16), h: Write(BF16), tokens: Dim);
-    fused_hc_add_norm_prefill ["4", "tokens", "1"; 256] (h: Update(BF16), y: Read(BF16), beta: Read(F32), weight: Read(BF16), norm: Write(BF16), tokens: Dim);
+    fused_hc_add_norm_prefill ["tokens", "1", "1"; 256] (h: Update(BF16), y: Read(BF16), beta: Read(F32), weight: Read(BF16), norm: Write(BF16), tokens: Dim);
     hc_norm_v4 ["4*tokens", "1", "1"; 256] (x: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
     fused_hc_add_norm ["4*tokens", "1", "1"; 256] (h: Update(BF16), y: Read(BF16), inject: Read(BF16), weight: Read(BF16), norm: Write(BF16), tokens: Dim);
     hc_silu ["tokens", "1", "1"; 256] (x: Update(BF16), tokens: Dim);
     hc_silu_inject ["tokens", "1", "1"; 256] (projected: Read(BF16), low: Write(BF16), inject: Write(BF16), tokens: Dim);
     hc_mix ["tokens", "16", "1"; 128] (norm: Read(BF16), up: Read(BF16), x: Write(BF16), tokens: Dim);
-    hc_mix_prefill ["tokens", "1", "1"; 256] (norm: Read(BF16), up: Read(BF16), x: Write(BF16), tokens: Dim);
+    fused_hc_up_mix_prefill ["32", "cdiv(tokens, 64)", "1"; 256] (low_rank: Read(BF16), w_up: Read(BF16), norm: Read(BF16), x: Write(BF16), tokens: Dim);
     // Reuse prefill-only slots to keep captured decode operation IDs stable.
     hc_silu_inject_prefill ["tokens", "1", "1"; 256] (projected: Read(BF16), low: Write(BF16), beta: Write(F32), tokens: Dim);
 
@@ -315,7 +318,7 @@ declare_ops! {
     gdn_wy_matrix_load ["heads", "8", "1"; 512] (state: State(F32), sources: Read(U32), matrix: Write(F32), matrix_bf16: Write(BF16), heads: Dim, seq_slots_m1: Dim);
     gdn_wy_project_mma ["128*seqs", "2", "1"; 128] (w: Read(BF16), q_chunk: Read(BF16), u: Read(BF16), prefix: Read(F32), matrix_bf16: Read(BF16), v_new: Write(BF16), prior: Write(BF16), seqs: Dim);
     gdn_wy_update_mma ["128*seqs", "2", "1"; 128] (v_new: Read(BF16), prior: Read(BF16), a_qk: Read(BF16), k_scaled_t: Read(BF16), chunk_decay: Read(F32), matrix: Update(F32), matrix_bf16: Write(BF16), o_chunk: Write(BF16), seqs: Dim);
-    gdn_wy_gather_out ["32", "tokens", "1"; 128] (o_chunk: Read(BF16), source_rows: Read(U32), projected: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
+    gdn_wy_gather_out ["4", "tokens", "1"; 128] (o_chunk: Read(BF16), source_rows: Read(U32), projected: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
     gdn_wy_matrix_commit ["heads", "8", "1"; 512] (matrix: Read(F32), destinations: Read(U32), state: MutState(F32), heads: Dim, seq_slots_m1: Dim);
     gdn_output_bf16 ["32", "tokens", "1"; 128] (o: Read(F32), projected: Read(BF16), weight: Read(BF16), y: Write(BF16), tokens: Dim);
 

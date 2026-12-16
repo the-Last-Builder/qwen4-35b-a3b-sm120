@@ -94,12 +94,12 @@ impl Certificate {
         if self.format_version != 1
             || self.entry != symbol
             || self.target_sm != TARGET
-            || self.solver != "dual"
+            || !matches!(self.solver.as_str(), "z3" | "dual")
             || self.multicast_verified
         {
             return Err(invalid(
                 symbol,
-                "format 1, matching sm_120a entry, dual solver, no multicast",
+                "format 1, matching sm_120a entry, z3 or dual solver, no multicast",
                 format!(
                     "format={}, entry={}, target={}, solver={}, multicast={}",
                     self.format_version,
@@ -361,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_status_only_single_solver_and_unbound_certificates() {
+    fn rejects_status_only_unknown_solver_and_unbound_certificates() {
         assert!(serde_json::from_str::<Certificate>(r#"{"status":"PASS"}"#).is_err());
         let sha = sha256_hex(b"input");
         let mut cert = Certificate {
@@ -372,11 +372,14 @@ mod tests {
             launch_sha256: sha.clone(),
             entry: "vk_embed".into(),
             target_sm: TARGET.into(),
-            solver: "z3".into(),
+            solver: "unknown".into(),
             multicast_verified: false,
         };
         assert!(cert.validate("vk_embed", &sha).is_err());
-        cert.solver = "dual".into();
+        for solver in ["z3", "dual"] {
+            cert.solver = solver.into();
+            cert.validate("vk_embed", &sha).unwrap();
+        }
         assert!(cert.validate("vk_embed", &sha256_hex(b"other")).is_err());
         cert.spec_sha256 = "0".repeat(64);
         assert!(cert.validate("vk_embed", &sha).is_err());

@@ -6,9 +6,9 @@
       "variant": "prefill",
       "symbol": "vk_gdn_wy_gather_out",
       "cubin": "vk_gdn_wy_gather_out.cubin",
-      "cubin_sha256": "ef0f75331be40b71848c25bb02e2599416102cc346c9025e58378b3669745e88",
+      "cubin_sha256": "0a7dada7e7065c099bcbded8ed1fdcca297cf89740994272a7bdb531b09d191e",
       "vkcert": "vk_gdn_wy_gather_out.cubin.vkcert.json",
-      "vkcert_sha256": "4b25c1b46b9dddcecaa6034201f3f3e2b666fbfd606680b6745f808ee8e12b96",
+      "vkcert_sha256": "2dbd6e0097cbeb5f7d9309117b021d11d74fdad97f9599b5a59e02d7584e5115",
       "candidate": "vk_gdn_wy_gather_out.candidate.json",
       "params": [
         "o_chunk",
@@ -19,7 +19,7 @@
         "tokens"
       ],
       "grid": [
-        "32",
+        "4",
         "tokens",
         "1"
       ],
@@ -28,7 +28,7 @@
         1,
         1
       ],
-      "regs": 22,
+      "regs": 39,
       "spills": 0
     },
     {
