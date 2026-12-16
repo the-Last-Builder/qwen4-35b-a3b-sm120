@@ -1470,6 +1470,37 @@
       "spills": 0
     },
     {
+      "op_name": "moe_fp8_grouped_down_mma_m16",
+      "variant": "stage",
+      "symbol": "vk_moe_fp8_grouped_down_mma_m16",
+      "cubin": "vk_moe_fp8_grouped_down_mma_m16.cubin",
+      "cubin_sha256": "41c0425b3a37052e5e9784891ce9198d3e737bb1a5f9f247ea9d0a65cd1be966",
+      "vkcert": "vk_moe_fp8_grouped_down_mma_m16.cubin.vkcert.json",
+      "vkcert_sha256": "2bd6c915e45ba0c78cffba884bc0f4b158638e810d1afcafe5799e92be3ebdbc",
+      "candidate": "vk_moe_fp8_grouped_down_mma_m16.candidate.json",
+      "params": [
+        "x",
+        "tile_expert_ids",
+        "x_scale",
+        "w",
+        "w_scale",
+        "y",
+        "tiles"
+      ],
+      "grid": [
+        "16",
+        "tiles",
+        "1"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 80,
+      "spills": 0
+    },
+    {
       "op_name": "moe_fp8_grouped_gate_up_mma",
       "variant": "stage",
       "symbol": "vk_moe_fp8_grouped_gate_up_mma",
@@ -1498,6 +1529,37 @@
         1
       ],
       "regs": 128,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_fp8_grouped_gate_up_mma_m16",
+      "variant": "stage",
+      "symbol": "vk_moe_fp8_grouped_gate_up_mma_m16",
+      "cubin": "vk_moe_fp8_grouped_gate_up_mma_m16.cubin",
+      "cubin_sha256": "5942fc4b492716a06beb6b0f849d78db5a65561fc89f675092d4533c8061709e",
+      "vkcert": "vk_moe_fp8_grouped_gate_up_mma_m16.cubin.vkcert.json",
+      "vkcert_sha256": "cd5e6f83908d8e6d4f8ccc91e7a6a781a181b54b4e2d1eb81d2b1dfb105b0bcc",
+      "candidate": "vk_moe_fp8_grouped_gate_up_mma_m16.candidate.json",
+      "params": [
+        "x",
+        "tile_expert_ids",
+        "x_scale",
+        "w",
+        "w_scale",
+        "y",
+        "tiles"
+      ],
+      "grid": [
+        "4",
+        "tiles",
+        "1"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 80,
       "spills": 0
     },
     {
@@ -1575,6 +1637,35 @@
       "grid": [
         "256",
         "32",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 16,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_group_clear_m16",
+      "variant": "stage",
+      "symbol": "vk_moe_group_clear_m16",
+      "cubin": "vk_moe_group_clear_m16.cubin",
+      "cubin_sha256": "04b39e29de0545b9cf894cda05759ff6910958ddf8de0156acffc64e6b27a9ea",
+      "vkcert": "vk_moe_group_clear_m16.cubin.vkcert.json",
+      "vkcert_sha256": "f13e4b18073fc82cacfc33fe846c7a117fb5263487e77f1673bedec86626601a",
+      "candidate": "vk_moe_group_clear_m16.candidate.json",
+      "params": [
+        "pad_rows",
+        "column_ids",
+        "sorted",
+        "scales",
+        "padded_rows"
+      ],
+      "grid": [
+        "256",
+        "16",
         "1"
       ],
       "block": [
@@ -1672,6 +1763,36 @@
       "spills": 0
     },
     {
+      "op_name": "moe_group_init_m16",
+      "variant": "stage",
+      "symbol": "vk_moe_group_init_m16",
+      "cubin": "vk_moe_group_init_m16.cubin",
+      "cubin_sha256": "135e41c3607c04b797e89ad114d6e92868db6bcc73c947762d14c7ce3335b8eb",
+      "vkcert": "vk_moe_group_init_m16.cubin.vkcert.json",
+      "vkcert_sha256": "ac90457f15514a9e273b966a0cfdeb41cd0b5b0abc24eaf79d99a39fdab51f83",
+      "candidate": "vk_moe_group_init_m16.candidate.json",
+      "params": [
+        "tile_ids",
+        "row_ids",
+        "column_ids",
+        "sorted",
+        "scales",
+        "tiles"
+      ],
+      "grid": [
+        "tiles",
+        "16",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 16,
+      "spills": 0
+    },
+    {
       "op_name": "moe_group_merge",
       "variant": "stage",
       "symbol": "vk_moe_group_merge",
@@ -1731,6 +1852,37 @@
         1
       ],
       "regs": 22,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_group_offsets_m16",
+      "variant": "stage",
+      "symbol": "vk_moe_group_offsets_m16",
+      "cubin": "vk_moe_group_offsets_m16.cubin",
+      "cubin_sha256": "0dabec78cadc6587c9076ef6b1f4fe982c91e0dd5f07eefb3d8e3cbe9e9b4334",
+      "vkcert": "vk_moe_group_offsets_m16.cubin.vkcert.json",
+      "vkcert_sha256": "69b3938d4e1aeabb30b3e65b4dac4baaa5a0859d185ffc68062c8f7150fc3d6e",
+      "candidate": "vk_moe_group_offsets_m16.candidate.json",
+      "params": [
+        "sizes",
+        "expert_ids",
+        "counts",
+        "row_ids",
+        "pad_rows",
+        "offsets",
+        "ends"
+      ],
+      "grid": [
+        "256",
+        "1",
+        "1"
+      ],
+      "block": [
+        256,
+        1,
+        1
+      ],
+      "regs": 20,
       "spills": 0
     },
     {
@@ -1798,6 +1950,37 @@
       "vkcert": "vk_moe_group_sort.cubin.vkcert.json",
       "vkcert_sha256": "03725db6b19848d0842c83e6e61caeb30c543cf710b389f29ab07562d9ac9a9e",
       "candidate": "vk_moe_group_sort.candidate.json",
+      "params": [
+        "experts",
+        "prefix",
+        "bases",
+        "offsets",
+        "slot_ids",
+        "destinations",
+        "chunks"
+      ],
+      "grid": [
+        "chunks",
+        "8",
+        "1"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 40,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_group_sort_m16",
+      "variant": "stage",
+      "symbol": "vk_moe_group_sort_m16",
+      "cubin": "vk_moe_group_sort_m16.cubin",
+      "cubin_sha256": "d320f0b73e8ffba2394ae74acc32783e01a5c2fa702ab172a06336b4cbf4863e",
+      "vkcert": "vk_moe_group_sort_m16.cubin.vkcert.json",
+      "vkcert_sha256": "23c490684c60e082a89ae038fc5e35a2e64a425794f10d0aa7c570f99f714363",
+      "candidate": "vk_moe_group_sort_m16.candidate.json",
       "params": [
         "experts",
         "prefix",

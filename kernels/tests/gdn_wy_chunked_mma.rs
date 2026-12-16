@@ -1,71 +1,18 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::disallowed_types, clippy::disallowed_methods)]
 
-use serde_json::Value;
-use std::{collections::BTreeMap, fs};
-use verikernel::hw_numerics::f32_to_bf16_rn;
-use verikernel::ptx::parse_ptx;
-use verikernel::sim::{SimConfig, simulate_grid};
+mod common;
+use common::{Buffers, words};
+use verikernel_sim::hw_numerics::f32_to_bf16_rn;
 
 const C: usize = 64;
 const D: usize = 128;
 const HEADS: usize = 32;
 const STRIDE: usize = 7880;
 const MATRIX_BYTES: usize = HEADS * D * D * 4;
-type Buffers = BTreeMap<String, Vec<u8>>;
 
-// Resolve the deployed launch and output extents rather than duplicating grids
-// or substituting a CPU implementation for any intermediate kernel.
 fn run(op: &str, dims: &[(&str, usize)], data: &mut Buffers) {
-    let symbol = format!("vk_gdn_{op}");
-    let read = |ext: &str| fs::read_to_string(format!("out_sm_120a/{symbol}.{ext}")).unwrap();
-    let binding: Value = serde_json::from_str(&read("launch.json")).unwrap();
-    let spec: Value = serde_json::from_str(&read("spec.json")).unwrap();
-    let dim = |name: &str| dims.iter().find(|&&(n, _)| n == name).unwrap().1;
-    let extent = |expr: &Value| {
-        expr.as_str()
-            .unwrap()
-            .split('*')
-            .map(|s| s.parse().unwrap_or_else(|_| dim(s)))
-            .product::<usize>()
-    };
-    let mut config = SimConfig {
-        grid: std::array::from_fn(|i| extent(&binding["grid"][i]) as u32),
-        block: serde_json::from_value(binding["block"].clone()).unwrap(),
-        smem_bytes: binding["static_smem_bytes"].as_u64().unwrap() as usize,
-        ..Default::default()
-    };
-    for param in spec["params"].as_array().unwrap() {
-        let name = param["name"].as_str().unwrap();
-        if param["kind"] == "scalar" {
-            config.scalars.insert(name.into(), dim(name) as u64);
-            continue;
-        }
-        let bytes = if param["access"] == "out" {
-            let n: usize = param["shape"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(extent)
-                .product();
-            let width = if param["dtype"] == "bf16" { 2 } else { 4 };
-            vec![0xff; n * width]
-        } else {
-            data.remove(name)
-                .unwrap_or_else(|| panic!("{symbol}: missing {name}"))
-        };
-        config.buffers.insert(name.into(), bytes);
-    }
-    let result = simulate_grid(&parse_ptx(&read("ptx")).unwrap(), &symbol, &config)
-        .unwrap_or_else(|err| panic!("{symbol}: {err:?}"));
-    data.extend(result.buffers);
-}
-
-fn words(values: impl IntoIterator<Item = usize>) -> Vec<u8> {
-    values
-        .into_iter()
-        .flat_map(|v| (v as u32).to_le_bytes())
-        .collect()
+    common::run(&format!("gdn_{op}"), dims, data);
 }
 
 fn bf16(bytes: &[u8], i: usize) -> f32 {
