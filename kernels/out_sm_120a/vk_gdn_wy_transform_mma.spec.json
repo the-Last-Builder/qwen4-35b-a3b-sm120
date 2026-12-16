@@ -1,0 +1,157 @@
+{
+  "op_name": "gdn_wy_transform_mma",
+  "dims": {
+    "chunks": {
+      "max": 96,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "inverse",
+      "shape": [
+        "2048*chunks",
+        "64"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "w_raw",
+      "shape": [
+        "4096*chunks",
+        "64"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "u_raw",
+      "shape": [
+        "4096*chunks",
+        "64"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "w",
+      "shape": [
+        "2048*chunks",
+        "128"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "u",
+      "shape": [
+        "2048*chunks",
+        "128"
+      ]
+    },
+    {
+      "binds_dim": "chunks",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "chunks",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "input": "inverse",
+      "op": "reshape",
+      "out": "inv",
+      "shape": [
+        "32*chunks",
+        "64",
+        "64"
+      ]
+    },
+    {
+      "input": "w_raw",
+      "op": "reshape",
+      "out": "wr",
+      "shape": [
+        "32*chunks",
+        "128",
+        "64"
+      ]
+    },
+    {
+      "input": "u_raw",
+      "op": "reshape",
+      "out": "ur",
+      "shape": [
+        "32*chunks",
+        "128",
+        "64"
+      ]
+    },
+    {
+      "lhs": "inv",
+      "op": "contract",
+      "out": "weights",
+      "rhs": "wr",
+      "transpose_rhs": true
+    },
+    {
+      "lhs": "inv",
+      "op": "contract",
+      "out": "values",
+      "rhs": "ur",
+      "transpose_rhs": true
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "weights"
+      ],
+      "op": "pointwise",
+      "out": "rounded"
+    },
+    {
+      "input": "rounded",
+      "op": "reshape",
+      "out": "w",
+      "shape": [
+        "2048*chunks",
+        "128"
+      ]
+    },
+    {
+      "input": "values",
+      "op": "reshape",
+      "out": "u",
+      "shape": [
+        "2048*chunks",
+        "128"
+      ]
+    }
+  ]
+}

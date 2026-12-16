@@ -1,0 +1,241 @@
+{
+  "op_name": "gdn_wy_project_mma",
+  "dims": {
+    "seqs": {
+      "max": 32,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "w",
+      "shape": [
+        "2048*seqs",
+        "128"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "q_chunk",
+      "shape": [
+        "2048*seqs",
+        "128"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "u",
+      "shape": [
+        "2048*seqs",
+        "128"
+      ],
+      "value_range": {
+        "max": 100000000.0,
+        "min": -100000000.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "prefix",
+      "shape": [
+        "32*seqs",
+        "64"
+      ],
+      "value_range": {
+        "max": 0.0,
+        "min": -200000000000000.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "matrix_bf16",
+      "shape": [
+        "4096*seqs",
+        "128"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "v_new",
+      "shape": [
+        "4096*seqs",
+        "64"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "prior",
+      "shape": [
+        "4096*seqs",
+        "64"
+      ]
+    },
+    {
+      "binds_dim": "seqs",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "seqs",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "input": "w",
+      "op": "reshape",
+      "out": "weights",
+      "shape": [
+        "32*seqs",
+        "64",
+        "128"
+      ]
+    },
+    {
+      "input": "q_chunk",
+      "op": "reshape",
+      "out": "query",
+      "shape": [
+        "32*seqs",
+        "64",
+        "128"
+      ]
+    },
+    {
+      "input": "u",
+      "op": "reshape",
+      "out": "ut",
+      "shape": [
+        "32*seqs",
+        "64",
+        "128"
+      ]
+    },
+    {
+      "input": "ut",
+      "op": "transpose",
+      "out": "values",
+      "perm": [
+        0,
+        2,
+        1
+      ]
+    },
+    {
+      "input": "matrix_bf16",
+      "op": "reshape",
+      "out": "state",
+      "shape": [
+        "32*seqs",
+        "128",
+        "128"
+      ]
+    },
+    {
+      "func": "exp",
+      "inputs": [
+        "prefix"
+      ],
+      "op": "pointwise",
+      "out": "q_decay"
+    },
+    {
+      "input": "q_decay",
+      "op": "reshape",
+      "out": "d",
+      "shape": [
+        "32*seqs",
+        "1",
+        "64"
+      ]
+    },
+    {
+      "lhs": "state",
+      "op": "contract",
+      "out": "ws",
+      "rhs": "weights",
+      "transpose_rhs": true
+    },
+    {
+      "lhs": "state",
+      "op": "contract",
+      "out": "qs",
+      "rhs": "query",
+      "transpose_rhs": true
+    },
+    {
+      "func": "sub",
+      "inputs": [
+        "values",
+        "ws"
+      ],
+      "op": "pointwise",
+      "out": "residual"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "d",
+        "qs"
+      ],
+      "op": "pointwise",
+      "out": "scaled"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "residual"
+      ],
+      "op": "pointwise",
+      "out": "rounded"
+    },
+    {
+      "input": "rounded",
+      "op": "reshape",
+      "out": "v_new",
+      "shape": [
+        "4096*seqs",
+        "64"
+      ]
+    },
+    {
+      "input": "scaled",
+      "op": "reshape",
+      "out": "prior",
+      "shape": [
+        "4096*seqs",
+        "64"
+      ]
+    }
+  ]
+}

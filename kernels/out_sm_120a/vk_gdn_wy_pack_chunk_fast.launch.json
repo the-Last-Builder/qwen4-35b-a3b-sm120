@@ -4,12 +4,12 @@
   "grid": [
     "chunks",
     "32",
-    "8"
+    "4"
   ],
   "block": [
     256,
     1,
     1
   ],
-  "static_smem_bytes": 0
+  "static_smem_bytes": 24576
 }

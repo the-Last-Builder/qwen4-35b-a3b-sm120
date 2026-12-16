@@ -45,8 +45,19 @@
       "name": "matrix",
       "shape": [
         "heads",
-        "8",
-        "2048"
+        "128",
+        "128"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "matrix_bf16",
+      "shape": [
+        "heads",
+        "128",
+        "128"
       ]
     },
     {
@@ -128,30 +139,26 @@
       "shape": [
         "heads",
         "128",
-        "8",
-        "16"
+        "128"
       ]
     },
     {
       "input": "rows",
       "op": "transpose",
-      "out": "columns",
+      "out": "matrix",
       "perm": [
         0,
         2,
-        1,
-        3
+        1
       ]
     },
     {
-      "input": "columns",
-      "op": "reshape",
-      "out": "matrix",
-      "shape": [
-        "heads",
-        "8",
-        "2048"
-      ]
+      "func": "cast_bf16",
+      "inputs": [
+        "matrix"
+      ],
+      "op": "pointwise",
+      "out": "matrix_bf16"
     }
   ]
 }

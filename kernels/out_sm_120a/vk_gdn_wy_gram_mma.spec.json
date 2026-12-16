@@ -1,0 +1,304 @@
+{
+  "op_name": "gdn_wy_gram_mma",
+  "dims": {
+    "chunks": {
+      "max": 96,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "q_chunk",
+      "shape": [
+        "2048*chunks",
+        "128"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "k_chunk",
+      "shape": [
+        "2048*chunks",
+        "128"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "prefix",
+      "shape": [
+        "32*chunks",
+        "64"
+      ],
+      "value_range": {
+        "max": 0.0,
+        "min": -200000000000000.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "beta_chunk",
+      "shape": [
+        "32*chunks",
+        "64"
+      ],
+      "value_range": {
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "ranks",
+      "shape": [
+        "64"
+      ],
+      "value_range": {
+        "max": 63.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "a_kk",
+      "shape": [
+        "2048*chunks",
+        "64"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "a_qk",
+      "shape": [
+        "2048*chunks",
+        "64"
+      ]
+    },
+    {
+      "binds_dim": "chunks",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "chunks",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "input": "q_chunk",
+      "op": "reshape",
+      "out": "q",
+      "shape": [
+        "32*chunks",
+        "64",
+        "128"
+      ]
+    },
+    {
+      "input": "k_chunk",
+      "op": "reshape",
+      "out": "k",
+      "shape": [
+        "32*chunks",
+        "64",
+        "128"
+      ]
+    },
+    {
+      "lhs": "k",
+      "op": "contract",
+      "out": "kk",
+      "rhs": "k",
+      "transpose_rhs": true
+    },
+    {
+      "lhs": "q",
+      "op": "contract",
+      "out": "qk",
+      "rhs": "k",
+      "transpose_rhs": true
+    },
+    {
+      "input": "ranks",
+      "op": "reshape",
+      "out": "row",
+      "shape": [
+        "64",
+        "1"
+      ]
+    },
+    {
+      "func": "cmp_lt",
+      "inputs": [
+        "ranks",
+        "row"
+      ],
+      "op": "pointwise",
+      "out": "strict"
+    },
+    {
+      "func": "cmp_le",
+      "inputs": [
+        "ranks",
+        "row"
+      ],
+      "op": "pointwise",
+      "out": "causal"
+    },
+    {
+      "input": "prefix",
+      "op": "reshape",
+      "out": "gt",
+      "shape": [
+        "32*chunks",
+        "64",
+        "1"
+      ]
+    },
+    {
+      "input": "prefix",
+      "op": "reshape",
+      "out": "gs",
+      "shape": [
+        "32*chunks",
+        "1",
+        "64"
+      ]
+    },
+    {
+      "func": "sub",
+      "inputs": [
+        "gt",
+        "gs"
+      ],
+      "op": "pointwise",
+      "out": "diff"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "min",
+      "inputs": [
+        "diff"
+      ],
+      "op": "pointwise",
+      "out": "safe"
+    },
+    {
+      "func": "exp",
+      "inputs": [
+        "safe"
+      ],
+      "op": "pointwise",
+      "out": "d"
+    },
+    {
+      "input": "beta_chunk",
+      "op": "reshape",
+      "out": "b",
+      "shape": [
+        "32*chunks",
+        "64",
+        "1"
+      ]
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "b",
+        "d"
+      ],
+      "op": "pointwise",
+      "out": "bd"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "bd",
+        "kk"
+      ],
+      "op": "pointwise",
+      "out": "x"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "d",
+        "qk"
+      ],
+      "op": "pointwise",
+      "out": "y"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "where",
+      "inputs": [
+        "strict",
+        "x"
+      ],
+      "op": "pointwise",
+      "out": "strict_kk"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "where",
+      "inputs": [
+        "causal",
+        "y"
+      ],
+      "op": "pointwise",
+      "out": "causal_qk"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "causal_qk"
+      ],
+      "op": "pointwise",
+      "out": "rounded"
+    },
+    {
+      "input": "strict_kk",
+      "op": "reshape",
+      "out": "a_kk",
+      "shape": [
+        "2048*chunks",
+        "64"
+      ]
+    },
+    {
+      "input": "rounded",
+      "op": "reshape",
+      "out": "a_qk",
+      "shape": [
+        "2048*chunks",
+        "64"
+      ]
+    }
+  ]
+}

@@ -1,13 +1,13 @@
 {
-  "entry": "vk_gdn_wy_chunk_step",
+  "entry": "vk_gdn_wy_transform_mma",
   "target_sm": "sm_120a",
   "grid": [
-    "seqs",
-    "32",
-    "8"
+    "64*chunks",
+    "4",
+    "1"
   ],
   "block": [
-    256,
+    128,
     1,
     1
   ],

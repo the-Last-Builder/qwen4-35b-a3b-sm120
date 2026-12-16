@@ -1,0 +1,152 @@
+{
+  "op_name": "gdn_wy_inverse",
+  "dims": {
+    "chunks": {
+      "max": 96,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "mid",
+      "shape": [
+        "32*chunks",
+        "32",
+        "32"
+      ],
+      "value_range": {
+        "max": 128.0,
+        "min": -128.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "left_rows",
+      "shape": [
+        "32*chunks",
+        "32",
+        "32"
+      ],
+      "value_range": {
+        "max": 2.0,
+        "min": -2.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "right_rows",
+      "shape": [
+        "32*chunks",
+        "32",
+        "32"
+      ],
+      "value_range": {
+        "max": 2.0,
+        "min": -2.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "inverse",
+      "shape": [
+        "32*chunks",
+        "2",
+        "32",
+        "64"
+      ]
+    },
+    {
+      "binds_dim": "chunks",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "chunks",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "lhs": "right_rows",
+      "op": "contract",
+      "out": "delta",
+      "rhs": "mid",
+      "transpose_rhs": false
+    },
+    {
+      "func": "neg",
+      "inputs": [
+        "delta"
+      ],
+      "op": "pointwise",
+      "out": "lower"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "left_rows"
+      ],
+      "op": "pointwise",
+      "out": "zero"
+    },
+    {
+      "axis": 2,
+      "inputs": [
+        "left_rows",
+        "zero"
+      ],
+      "op": "concat",
+      "out": "top"
+    },
+    {
+      "axis": 2,
+      "inputs": [
+        "lower",
+        "right_rows"
+      ],
+      "op": "concat",
+      "out": "bottom"
+    },
+    {
+      "axis": 1,
+      "inputs": [
+        "top",
+        "bottom"
+      ],
+      "op": "concat",
+      "out": "full"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "full"
+      ],
+      "op": "pointwise",
+      "out": "rounded"
+    },
+    {
+      "input": "rounded",
+      "op": "reshape",
+      "out": "inverse",
+      "shape": [
+        "32*chunks",
+        "2",
+        "32",
+        "64"
+      ]
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+mod mma;
 use crate::{common::*, gdn};
 use serde_json::{Value, json};
 
@@ -14,6 +15,13 @@ pub fn kernels() -> Vec<Kernel> {
         prefix(),
         pack(false),
         gram(),
+        mma::gram(),
+        mma::project(),
+        mma::update(),
+        mma::transform(),
+        mma::inverse_product(),
+        mma::inverse(),
+        gather_output(),
         scale_tril(),
     ];
     for n in HALVES {
@@ -355,14 +363,24 @@ pub(super) fn pack(fast: bool) -> Kernel {
     );
     let logs = s.buffer(&mut k, "prefix", "f32", &GATES, "in", Some((-2e14, 0.)));
     let beta = s.buffer(&mut k, "beta_chunk", "f32", &GATES, "in", Some((0., 1.)));
-    let outs =
-        ["q_chunk", "k_chunk", "w_raw", "u_raw"].map(|name| output(&mut s, &mut k, name, &VECTORS));
-    // Keep the two per-token factors instead of materializing another two
-    // 128-wide copies of the Q/K vectors consumed by the depth kernel.
+    let outs = ["q_chunk", "k_chunk", "w_raw", "u_raw"].map(|name| {
+        if fast {
+            let shape = if matches!(name, "q_chunk" | "k_chunk") {
+                VECTORS
+            } else {
+                ["chunks", "32", "16", "512"]
+            };
+            s.bf16(&mut k, name, &shape, "out")
+        } else {
+            output(&mut s, &mut k, name, &VECTORS)
+        }
+    });
     let scales = if fast {
-        ["q_decay", "k_decay"].map(|name| output(&mut s, &mut k, name, &GATES))
+        vec![s.bf16(&mut k, "k_scaled_t", &["chunks", "32", "16", "512"], "out")]
     } else {
-        ["q_scaled", "k_scaled"].map(|name| output(&mut s, &mut k, name, &VECTORS))
+        ["q_scaled", "k_scaled"]
+            .map(|name| output(&mut s, &mut k, name, &VECTORS))
+            .to_vec()
     };
     let decay = output(&mut s, &mut k, "chunk_decay", &["chunks", "32"]);
     let sentinel = s.ids(&mut k, "sentinel", &["1"], MAX_BATCH_TOKENS + 1);
@@ -373,11 +391,12 @@ pub(super) fn pack(fast: bool) -> Kernel {
     let h = k.ctaid_y();
     let tile = k.ctaid_z();
     let tid = k.tid_x();
-    // A warp covers one complete row with contiguous four-float stores.
+    // Each half warp owns one row of eight-element vectors.
     let (t, j) = if fast {
-        let r = k.shr_u32_imm(tid, 5);
-        let lane = k.and_b32_imm(tid, 31);
-        (k.mad_lo_u32_imm(tile, 8, r), k.mul_lo_u32_imm(lane, 4))
+        let scalar = k.mul_lo_u32_imm(tid, 8);
+        let r = k.shr_u32_imm(scalar, 7);
+        let lane = k.and_b32_imm(scalar, 127);
+        (k.mad_lo_u32_imm(tile, 16, r), lane)
     } else {
         (tile, tid)
     };
@@ -394,16 +413,11 @@ pub(super) fn pack(fast: bool) -> Kernel {
     let vp = k.global_addr_2d(qkv, row, 16384, vcol, 2);
     let vp = k.add_u64_imm(vp, 8192);
     let inputs = if fast {
-        let xs = k.ld_global_v4_f32(qp, 0);
-        let ys = k.ld_global_v4_f32(kp, 0);
-        let values = [0, 4].map(|off| {
-            let p = k.add_u64_imm(vp, off);
-            let pair = k.ld_global_u32(p);
-            let (lo, hi) = k.unpack_bf16x2_to_f32(pair);
-            [lo, hi]
-        });
-        (0..4)
-            .map(|i| (xs[i], ys[i], values[i / 2][i % 2]))
+        let xs = [0, 16].map(|off| k.ld_global_v4_f32(qp, off));
+        let ys = [0, 16].map(|off| k.ld_global_v4_f32(kp, off));
+        let values = load8(&mut k, vp, 0);
+        (0..8)
+            .map(|i| (xs[i / 4][i % 4], ys[i / 4][i % 4], values[i]))
             .collect()
     } else {
         vec![(
@@ -439,37 +453,59 @@ pub(super) fn pack(fast: bool) -> Kernel {
             let w = k.mul_f32(bd, key);
             let u = k.mul_f32(b, v);
             let (qs, ks) = if fast {
-                (d, suffix)
+                (d, k.mul_f32(suffix, key))
             } else {
                 (k.mul_f32(d, q), k.mul_f32(suffix, key))
             };
             [q, key, w, u, qs, ks]
         })
         .collect();
-    let dst = k.mad_lo_u32_imm(i, 128, j);
-    for (n, out) in outs.into_iter().enumerate() {
-        if fast {
-            let ptr = k.global_addr_1d(out, dst, 4);
-            k.st_global_v4_f32(ptr, 0, std::array::from_fn(|i| packed[i][n]));
-        } else {
+    if fast {
+        // Expose the lane and vector factors separately for dense store coverage.
+        let r = k.shr_u32_imm(tid, 4);
+        let t = k.mad_lo_u32_imm(tile, 16, r);
+        let i = k.mad_lo_u32_imm(bh, 64, t);
+        let lane = k.and_b32_imm(tid, 15);
+        let j = k.mul_lo_u32_imm(lane, 8);
+        let dst = k.mad_lo_u32_imm(i, 128, j);
+        for (n, out) in outs[..2].iter().enumerate() {
+            let ptr = k.global_addr_1d(*out, dst, 2);
+            store8(&mut k, ptr, 0, std::array::from_fn(|i| packed[i][n]));
+        }
+        // Exchange the token and feature axes once, before the two MMA stages.
+        let panels = [(2, outs[2]), (3, outs[3]), (5, scales[0])].map(|(n, out)| {
+            let planes = std::array::from_fn::<_, 8, _>(|i| {
+                let sm = k.declare_shared(format!("v{n}_{i}"), SmemAlign::B16, "f32", 4, THREADS);
+                let base = k.smem_base(&sm);
+                let p = k.mad_lo_u32_imm(tid, 4, base);
+                k.st_shared_f32(p, packed[i][n]);
+                base
+            });
+            (planes, out)
+        });
+        k.bar_sync();
+        let col = k.shr_u32_imm(tid, 4);
+        let row = k.and_b32_imm(tid, 15);
+        let writer = k.mad_lo_u32_imm(row, 16, col);
+        let row = k.mad_lo_u32_imm(tile, 16, row);
+        let col = k.mad_lo_u32_imm(bh, 16, col);
+        for (planes, out) in panels {
+            let p = k.global_addr_2d(out, col, 1024, row, 2);
+            for (i, base) in planes.into_iter().enumerate() {
+                let src = k.mad_lo_u32_imm(writer, 4, base);
+                let x = k.ld_shared_f32(src);
+                let dst = k.add_u64_imm(p, i as u64 * 128);
+                k.st_global_f32_as_bf16(dst, x);
+            }
+        }
+    } else {
+        let dst = k.mad_lo_u32_imm(i, 128, j);
+        for (n, out) in outs.into_iter().chain(scales).enumerate() {
             store_f32(&mut k, out, dst, packed[0][n]);
         }
     }
-    if fast {
-        let lane = k.laneid();
-        let first = k.setp_eq_u32_imm(lane, 0);
-        k.if_then(first, |k| {
-            store_f32(k, scales[0], i, packed[0][4]);
-            store_f32(k, scales[1], i, packed[0][5]);
-        });
-    } else {
-        store_f32(&mut k, scales[0], dst, packed[0][4]);
-        store_f32(&mut k, scales[1], dst, packed[0][5]);
-    }
-    // Thread zero of the last tile owns the head decay. In a multi-row
-    // tile it handles row 56, so use the last prefix rather than its own.
     let leader = k.setp_eq_u32_imm(tid, 0);
-    let tail = k.setp_eq_u32_imm(tile, if fast { 7 } else { 63 });
+    let tail = k.setp_eq_u32_imm(tile, if fast { 3 } else { 63 });
     let write = k.and_pred(leader, tail);
     k.if_then(write, |k| {
         let value = if fast { gdn::exp(k, total) } else { d };
@@ -516,7 +552,10 @@ pub(super) fn pack(fast: bool) -> Kernel {
         ("q_scaled", "d", "q_chunk"),
         ("k_scaled", "post", "k_chunk"),
     ];
-    for (name, a, x) in products.into_iter().take(if fast { 2 } else { 4 }) {
+    for (name, a, x) in products {
+        if fast && name == "q_scaled" {
+            continue;
+        }
         let coeff = format!("{name}_coeff");
         s.math.extend([
             reshape(&coeff, a, &["chunks", "32", "64", "1"]),
@@ -524,15 +563,46 @@ pub(super) fn pack(fast: bool) -> Kernel {
         ]);
     }
     if fast {
-        s.math.extend([
-            reshape("q_decay", "d", &GATES),
-            reshape("k_decay", "post", &GATES),
-        ]);
+        for (name, out) in [
+            ("q_chunk", "q_chunk"),
+            ("k_chunk", "k_chunk"),
+            ("w_raw", "w_raw"),
+            ("u_raw", "u_raw"),
+            ("k_scaled", "k_scaled_t"),
+        ] {
+            let src = format!("{name}_fp32");
+            for op in &mut s.math {
+                if op["out"] == name {
+                    op["out"] = json!(src);
+                }
+                if let Some(inputs) = op["inputs"].as_array_mut() {
+                    for x in inputs {
+                        if *x == name {
+                            *x = json!(src);
+                        }
+                    }
+                }
+            }
+            if name.ends_with("_chunk") {
+                s.math.push(pw(out, "cast_bf16", &[&src]));
+            } else {
+                let trans = format!("{name}_transposed");
+                s.math.extend([
+                    json!({"op":"transpose","input":src,"out":trans,"perm":[0,1,3,2]}),
+                    reshape(
+                        &format!("{name}_flat"),
+                        &trans,
+                        &["chunks", "32", "16", "512"],
+                    ),
+                    pw(out, "cast_bf16", &[&format!("{name}_flat")]),
+                ]);
+            }
+        }
     }
     s.finish(
         k,
         "prefill",
-        ["chunks", "32", if fast { "8" } else { "64" }],
+        ["chunks", "32", if fast { "4" } else { "64" }],
         if fast { THREADS } else { 128 },
     )
 }
@@ -891,9 +961,8 @@ impl Projection {
     }
 }
 
-// Physical state is row-major in 8 KiB transfer chunks. Permute the two
-// inner tile axes once on entry/exit so a depth CTA can load and store its
-// entire 128 x 16 slice with contiguous four-float accesses.
+// Physical transfers remain 8 KiB row-major chunks. In scratch, transpose
+// once on entry and exit so every recurrent MMA sees a contiguous K axis.
 fn matrix_transfer(commit: bool) -> Kernel {
     let (mut s, mut k) = OpSpec::new(if commit {
         "gdn_wy_matrix_commit"
@@ -903,292 +972,115 @@ fn matrix_transfer(commit: bool) -> Kernel {
     let chunks = gdn::MATRIX_CHUNKS;
     let stride = chunks.shape();
     let physical = [stride.as_str(), "2048"];
-    let tiles = ["heads", "8", "2048"];
-    let (state, ids, matrix) = if commit {
-        let matrix = input(&mut s, &mut k, "matrix", &tiles, 65536.);
+    let compact = ["heads", "128", "128"];
+    let (state, ids, matrix, mirror) = if commit {
+        let matrix = input(&mut s, &mut k, "matrix", &compact, 65536.);
         let ids = s.destinations(&mut k, "destinations", &["8*heads"], chunks.max(), true);
         let state = s.state(&mut k, "state", "f32", &physical, 65536.);
-        (state, ids, matrix)
+        (state, ids, matrix, None)
     } else {
         let state = input(&mut s, &mut k, "state", &physical, 65536.);
         let ids = s.ids(&mut k, "sources", &["8*heads"], chunks.max());
-        let matrix = output(&mut s, &mut k, "matrix", &tiles);
-        (state, ids, matrix)
+        let matrix = output(&mut s, &mut k, "matrix", &compact);
+        let mirror = s.bf16(&mut k, "matrix_bf16", &compact, "out");
+        (state, ids, matrix, Some(mirror))
     };
     s.dim(&mut k, "heads", 1, 32 * COMPACT_SLOTS);
     let bound = chunks.bind(&mut s, &mut k);
     let h = k.ctaid_x();
     let tile = k.ctaid_y();
     let tid = k.tid_x();
-    let group = if commit { tile } else { k.shr_u32_imm(tid, 6) };
-    let index = k.mad_lo_u32_imm(h, 8, group);
+    let index = k.mad_lo_u32_imm(h, 8, tile);
     let id = id_at(&mut k, ids, index);
     let active = k.setp_ne_u32_imm(id, 0);
     let fits = k.setp_lt_u32(id, bound);
     let valid = k.and_pred(active, fits);
-    if commit {
+    if let Some(mirror) = mirror {
+        let row = k.shr_u32_imm(tid, 2);
+        let lane = k.and_b32_imm(tid, 3);
+        let col = k.mad_lo_u32_imm(tile, 4, lane);
+        let data = [(); 4].map(|_| k.const_f32(0.));
         k.if_then(valid, |k| {
-            let row = k.shr_u32_imm(tid, 5);
-            let row = k.mad_lo_u32_imm(tile, 16, row);
-            let z = k.shr_u32_imm(tid, 2);
-            let z = k.and_b32_imm(z, 7);
-            let lane = k.and_b32_imm(tid, 3);
-            let vec = k.mad_lo_u32_imm(row, 4, lane);
-            let slice = k.mad_lo_u32_imm(h, 8, z);
-            let src = k.global_addr_2d(matrix, slice, 8192, vec, 16);
-            let dst = k.global_addr_2d(state, id, 8192, tid, 16);
-            let data = k.ld_global_v4_f32(src, 0);
-            k.st_global_v4_f32(dst, 0, data);
-        });
-        s.math.extend([
-            reshape("columns", "matrix", &["heads", "8", "128", "16"]),
-            json!({"op":"transpose", "input":"columns", "out":"rows", "perm":[0,2,1,3]}),
-            reshape("updates", "rows", &["8*heads", "2048"]),
-            scatter("state", "destinations", "updates", true),
-        ]);
-    } else {
-        let data = std::array::from_fn(|_| k.const_f32(0.));
-        k.if_then(valid, |k| {
-            let row = k.shr_u32_imm(tid, 2);
-            let row = k.and_b32_imm(row, 15);
-            let lane = k.and_b32_imm(tid, 3);
-            let col = k.mad_lo_u32_imm(tile, 4, lane);
-            let vec = k.mad_lo_u32_imm(row, 32, col);
-            let src = k.global_addr_2d(state, id, 8192, vec, 16);
-            for (dst, x) in data.into_iter().zip(k.ld_global_v4_f32(src, 0)) {
+            let off = k.mad_lo_u32_imm(lane, 512, row);
+            let src = k.global_addr_2d(state, id, 8192, off, 4);
+            for (i, dst) in data.into_iter().enumerate() {
+                let p = k.add_u64_imm(src, i as u64 * 512);
+                let x = k.ld_global_f32(p);
                 k.assign_f32(dst, x);
             }
         });
-        let dense = k.mad_lo_u32_imm(h, 8, tile);
-        let dst = k.global_addr_2d(matrix, dense, 8192, tid, 16);
+        let r = k.mad_lo_u32_imm(h, 128, row);
+        let dst = k.global_addr_2d(matrix, r, 512, col, 16);
         k.st_global_v4_f32(dst, 0, data);
+        let dst = k.global_addr_2d(mirror, r, 256, col, 8);
+        for i in 0..2 {
+            let pair = k.cvt_rn_bf16x2_f32(data[2 * i + 1], data[2 * i]);
+            let p = k.add_u64_imm(dst, 4 * i as u64);
+            k.st_global_b32(p, pair);
+        }
         s.math.extend(padded_table("padded", "state"));
         s.math.extend([
             gather("prev", "padded", "sources"),
             reshape("valid", "sources", &["8*heads", "1"]),
             masked("chunks", "valid", "prev"),
-            reshape("rows", "chunks", &["heads", "128", "8", "16"]),
-            json!({"op":"transpose", "input":"rows", "out":"columns", "perm":[0,2,1,3]}),
-            reshape("matrix", "columns", &tiles),
+            reshape("rows", "chunks", &compact),
+            json!({"op":"transpose","input":"rows","out":"matrix","perm":[0,2,1]}),
+            pw("matrix_bf16", "cast_bf16", &["matrix"]),
+        ]);
+    } else {
+        k.if_then(valid, |k| {
+            let row = k.shr_u32_imm(tid, 5);
+            let row = k.mad_lo_u32_imm(tile, 16, row);
+            let lane = k.and_b32_imm(tid, 31);
+            let r = k.mad_lo_u32_imm(h, 32, lane);
+            let src = k.global_addr_2d(matrix, r, 2048, row, 4);
+            let data = std::array::from_fn(|i| {
+                let p = k.add_u64_imm(src, 512 * i as u64);
+                k.ld_global_f32(p)
+            });
+            let dst = k.global_addr_2d(state, id, 8192, tid, 16);
+            k.st_global_v4_f32(dst, 0, data);
+        });
+        s.math.extend([
+            json!({"op":"transpose","input":"matrix","out":"rows","perm":[0,2,1]}),
+            reshape("updates", "rows", &["8*heads", "2048"]),
+            scatter("state", "destinations", "updates", true),
         ]);
     }
     s.finish(k, "strided", ["heads", "8", "1"], 512)
 }
 
-// A separate region per component lets the functional proof recover the
-// unique producing tid for every dynamic read in a 64-term reduction.
-fn planes(k: &mut KernelBuilder, name: &str) -> [Reg32; 4] {
-    std::array::from_fn(|i| {
-        let r = k.declare_shared(format!("{name}_{i}"), SmemAlign::B16, "f32", 4, THREADS);
-        k.smem_base(&r)
-    })
-}
-
-fn read_planes(k: &mut KernelBuilder, writer: Reg32, planes: [Reg32; 4]) -> Fragment {
-    planes.map(|p| {
-        let ptr = k.mad_lo_u32_imm(writer, 4, p);
-        k.ld_shared_f32(ptr)
-    })
-}
-
-fn write_planes(k: &mut KernelBuilder, tid: Reg32, planes: [Reg32; 4], x: Fragment) {
-    for (p, v) in planes.into_iter().zip(x) {
-        let ptr = k.mad_lo_u32_imm(tid, 4, p);
-        k.st_shared_f32(ptr, v);
-    }
-}
-
-// One CTA owns 16 value columns through the entire chunk. Each thread
-// updates the same two four-float state vectors that it loaded; projections
-// read the shared copy, never another thread's mutable global addresses.
-pub(super) fn chunk_step() -> Kernel {
-    let (mut s, mut k) = OpSpec::new("gdn_wy_chunk_step");
-    let capacity = CHUNKS.to_string();
-    let vectors = [capacity.as_str(), "32", "64", "128"];
-    let gram = [capacity.as_str(), "32", "64", "64"];
-    let factors = [capacity.as_str(), "32", "64"];
-    let w = input(&mut s, &mut k, "w", &vectors, 256.);
-    let u = input(&mut s, &mut k, "u", &vectors, 1e8);
-    let q = input(&mut s, &mut k, "q_chunk", &vectors, 1.01);
-    let key = input(&mut s, &mut k, "k_chunk", &vectors, 1.01);
-    let a = input(&mut s, &mut k, "a_qk", &gram, 2.);
-    let q_decay = input(&mut s, &mut k, "q_decay", &factors, 1.01);
-    let k_decay = input(&mut s, &mut k, "k_decay", &factors, 1.01);
-    let decay = input(&mut s, &mut k, "chunk_decay", &[&capacity, "32"], 2.);
-    let chunks = s.ids(&mut k, "chunk_ids", &["seqs"], CHUNKS);
-    let slots = s.destinations(&mut k, "slot_ids", &["seqs"], COMPACT_SLOTS, true);
-    let reset = s.ids(&mut k, "reset_mask", &["seqs"], 2);
-    let matrix = s.state(
-        &mut k,
-        "matrix",
-        "f32",
-        &["seq_slots", "32", "8", "2048"],
-        65536.,
-    );
-    let out = output(&mut s, &mut k, "o_chunk", &["seqs", "32", "8192"]);
-    s.dim(&mut k, "seqs", 1, COMPACT_SLOTS);
-    let seq_slots = s.dim(&mut k, "seq_slots", 2, COMPACT_SLOTS);
-    let seq = k.ctaid_x();
+// The planner maps each packed token to a single (chunk, row) after sorting
+// the WY working set. A single gather replaces the old per-depth scatter.
+fn gather_output() -> Kernel {
+    let (mut s, mut k) = OpSpec::new("gdn_wy_gather_out");
+    let o = input(&mut s, &mut k, "o_chunk", &["96", "128", "64", "32"], 1e14);
+    let rows = s.ids(&mut k, "source_rows", &["tokens"], CHUNKS * C);
+    let out = output(&mut s, &mut k, "o", &["tokens", "32", "128"]);
+    s.dim(&mut k, "tokens", 1, MAX_BATCH_TOKENS);
+    let token = k.ctaid_x();
     let h = k.ctaid_y();
-    let z = k.ctaid_z();
-    let cid = id_at(&mut k, chunks, seq);
-    let slot = id_at(&mut k, slots, seq);
-    let clear = id_at(&mut k, reset, seq);
-    let bh = k.mad_lo_u32_imm(cid, 32, h);
-    let sh = k.mad_lo_u32_imm(seq, 32, h);
-    let active = k.setp_ne_u32_imm(slot, 0);
-    let fits = k.setp_lt_u32(slot, seq_slots);
-    let valid = k.and_pred(active, fits);
-    let tid = k.tid_x();
-    // Keep row and lane in the tid.x basis for shared-writer substitution.
-    let scalar = k.mul_lo_u32_imm(tid, 4);
-    let row = k.shr_u32_imm(scalar, 4);
-    let lane = k.and_b32_imm(scalar, 15);
-    let lane = k.shr_u32_imm(lane, 2);
-    let col = k.mad_lo_u32_imm(z, 4, lane);
-    let zero = |k: &mut KernelBuilder| std::array::from_fn::<_, 4, _>(|_| k.const_f32(0.));
-    let result = zero(&mut k);
-    k.if_then(valid, |k| {
-        let carry = k.setp_eq_u32_imm(clear, 0);
-        let state = k.global_addr_2d(matrix, slot, 2097152, h, 65536);
-        let entry = k.global_addr_2d(state, z, 8192, tid, 16);
-        let r = k.mad_lo_u32_imm(bh, 64, row);
-        let projected = zero(k);
-        let prior = zero(k);
-        let state_planes = ["low", "high"].map(|name| planes(k, name));
-        let memory = [zero(k), zero(k)];
-        k.if_then(carry, |k| {
-            for (half, row) in memory.into_iter().enumerate() {
-                let m = k.ld_global_v4_f32(entry, half as i32 * 4096);
-                for (dst, x) in row.into_iter().zip(m) {
-                    k.assign_f32(dst, x);
-                }
-            }
-        });
-        for (tile, data) in state_planes.into_iter().zip(memory) {
-            write_planes(k, tid, tile, data);
-        }
-        k.bar_sync();
-        k.if_then(carry, |k| {
-            let qd = load_f32(k, q_decay, r);
-            let wp = k.global_addr_1d(w, r, 512);
-            let qp = k.global_addr_1d(q, r, 512);
-            for (half, tile) in state_planes.into_iter().enumerate() {
-                let start = k.const_u32(0);
-                let end = k.const_u32(64);
-                k.while_lt_u32_step(start, end, 1, |k, i| {
-                    let j = k.add_u32_imm(i, half as u32 * 64);
-                    let x = load_f32(k, wp, j);
-                    let y = load_f32(k, qp, j);
-                    let y = k.mul_f32(qd, y);
-                    let writer = k.mad_lo_u32_imm(i, 4, lane);
-                    let m = read_planes(k, writer, tile);
-                    for (j, v) in m.into_iter().enumerate() {
-                        k.fma_f32_into(projected[j], x, v, projected[j]);
-                        k.fma_f32_into(prior[j], y, v, prior[j]);
-                    }
-                });
-            }
-        });
-        let up = k.global_addr_2d(u, r, 512, col, 16);
-        let u = k.ld_global_v4_f32(up, 0);
-        let residual = planes(k, "residual");
-        let values = std::array::from_fn(|j| k.sub_f32(u[j], projected[j]));
-        write_planes(k, tid, residual, values);
-        k.bar_sync();
-        // One residual vector feeds three ordered sums: attention for row r
-        // and the two state rows r and r + 64 of K^T @ V_new.
-        let aqk = k.global_addr_1d(a, r, 256);
-        let kp = k.global_addr_2d(key, bh, 32768, row, 4);
-        let kd = k.global_addr_1d(k_decay, bh, 256);
-        let delta = zero(k);
-        let update = [zero(k), zero(k)];
-        let start = k.const_u32(0);
-        let end = k.const_u32(64);
-        k.while_lt_u32_step(start, end, 1, |k, i| {
-            let coeff = load_f32(k, aqk, i);
-            let d = load_f32(k, kd, i);
-            let key = k.global_addr_1d(kp, i, 512);
-            let keys = [0, 256].map(|off| {
-                let src = k.add_u64_imm(key, off);
-                let v = k.ld_global_f32(src);
-                k.mul_f32(d, v)
-            });
-            let writer = k.mad_lo_u32_imm(i, 4, lane);
-            let values = read_planes(k, writer, residual);
-            for (j, v) in values.into_iter().enumerate() {
-                k.fma_f32_into(delta[j], coeff, v, delta[j]);
-                for (acc, x) in update.into_iter().zip(keys) {
-                    k.fma_f32_into(acc[j], x, v, acc[j]);
-                }
-            }
-        });
-        for i in 0..4 {
-            k.add_f32_into(result[i], prior[i], delta[i]);
-        }
-        // Reload the old entries from shared after the contractions, not
-        // from global, to avoid carrying eight registers through both loops.
-        let d = load_f32(k, decay, bh);
-        for half in 0..2 {
-            let old = read_planes(k, tid, state_planes[half]);
-            let next = std::array::from_fn(|j| {
-                let x = k.mul_f32(d, old[j]);
-                k.add_f32(x, update[half][j])
-            });
-            k.st_global_v4_f32(entry, half as i32 * 4096, next);
-        }
-    });
-    let row = k.shr_u32_imm(tid, 2);
-    let row = k.mad_lo_u32_imm(sh, 64, row);
-    let dst = k.global_addr_2d(out, row, 512, col, 16);
-    k.st_global_v4_f32(dst, 0, result);
+    let j = k.tid_x();
+    let idx = id_at(&mut k, rows, token);
+    let chunk = k.shr_u32_imm(idx, 6);
+    let t = k.and_b32_imm(idx, 63);
+    let head = k.mad_lo_u32_imm(chunk, 32, h);
+    let part = k.shr_u32_imm(j, 3);
+    let lane = k.and_b32_imm(j, 7);
+    let r = k.mad_lo_u32_imm(head, 4, part);
+    let r = k.mad_lo_u32_imm(r, 64, t);
+    let p = k.global_addr_2d(o, r, 128, lane, 16);
+    let x = k.ld_global_v4_f32(p, 0);
+    let row = k.mad_lo_u32_imm(token, 32, h);
+    let p = k.global_addr_2d(out, row, 512, j, 16);
+    k.st_global_v4_f32(p, 0, x);
     s.math = vec![
-        gather("weights", "w", "chunk_ids"),
-        gather("u_chunk", "u", "chunk_ids"),
-        gather("q", "q_chunk", "chunk_ids"),
-        gather("k", "k_chunk", "chunk_ids"),
-        gather("attention", "a_qk", "chunk_ids"),
-        gather("qd", "q_decay", "chunk_ids"),
-        gather("kd", "k_decay", "chunk_ids"),
-        gather("d", "chunk_decay", "chunk_ids"),
-        reshape("q_scale", "qd", &["seqs", "32", "64", "1"]),
-        reshape("k_scale", "kd", &["seqs", "32", "64", "1"]),
-        pw("query", "mul", &["q_scale", "q"]),
-        pw("keys", "mul", &["k_scale", "k"]),
-        gather("matrix_tiles", "matrix", "slot_ids"),
-        reshape("columns", "matrix_tiles", &["seqs", "32", "8", "128", "16"]),
-        json!({"op":"transpose","input":"columns","out":"rows","perm":[0,1,3,2,4]}),
-        reshape("prev", "rows", &["seqs", "32", "128", "128"]),
-        reshape("valid", "slot_ids", &["seqs", "1", "1"]),
-        reshape("reset", "reset_mask", &["seqs", "1", "1", "1"]),
-        constant("carry", "cmp_eq", "reset", 0.),
+        json!({"op":"transpose","input":"o_chunk","out":"tokens_first","perm":[0,2,1,3]}),
+        reshape("table", "tokens_first", &["6144", "128", "32"]),
+        gather("flat", "table", "source_rows"),
+        reshape("o", "flat", &["tokens", "32", "128"]),
     ];
-    tiled_contract(&mut s, "wm", "weights", "prev", 128, 64, false);
-    tiled_contract(&mut s, "qm", "query", "prev", 128, 64, false);
-    s.math.extend([
-        masked("projected", "carry", "wm"),
-        masked("prior", "carry", "qm"),
-        pw("err", "sub", &["u_chunk", "projected"]),
-        contract("delta", "attention", "err"),
-        pw("sum", "add", &["prior", "delta"]),
-        reshape("decay", "d", &["seqs", "32", "1", "1"]),
-        masked("old", "carry", "prev"),
-        pw("decayed", "mul", &["decay", "old"]),
-        json!({"op":"transpose","input":"keys","out":"kt","perm":[0,1,3,2]}),
-        contract("update", "kt", "err"),
-        pw("next_matrix", "add", &["decayed", "update"]),
-        reshape("new_rows", "next_matrix", &["seqs", "32", "128", "8", "16"]),
-        json!({"op":"transpose","input":"new_rows","out":"new_columns","perm":[0,1,3,2,4]}),
-        reshape("next", "new_columns", &["seqs", "32", "8", "2048"]),
-    ]);
-    checked_result(
-        &mut s, "checked", "sum", "matrix", "slot_ids", "seqs", "8192",
-    );
-    s.math.extend([
-        masked("o_chunk", "valid", "checked"),
-        scatter("matrix", "slot_ids", "next", true),
-    ]);
-    s.finish(k, "fused", ["seqs", "32", "8"], THREADS)
+    s.finish(k, "prefill", ["tokens", "32", "1"], 32)
 }
 
 // State update maps a 32 x 128 strip in four coalesced eight-row bands.
@@ -1614,7 +1506,13 @@ mod tests {
         packed
     }
 
-    fn wy_chunk(valid: &[Token], state: &mut [Row], reset: bool) -> Vec<Row> {
+    fn bf16(x: f32) -> f32 {
+        let bits = x.to_bits();
+        f32::from_bits((bits + 0x7fff + ((bits >> 16) & 1)) & 0xffff_0000)
+    }
+
+    fn wy_chunk(valid: &[Token], state: &mut [Row], reset: bool, mma: bool) -> Vec<Row> {
+        let cast = |x| if mma { bf16(x) } else { x };
         let mut padded = valid.to_vec();
         padded.resize(
             C,
@@ -1639,42 +1537,46 @@ mod tests {
         let mut aqk = akk.clone();
         let mut wr = Vec::new();
         let mut ur = Vec::new();
-        let mut qs = Vec::new();
+        let q: Vec<_> = padded.iter().map(|x| x.q.map(cast)).collect();
+        let keys: Vec<_> = padded.iter().map(|x| x.k.map(cast)).collect();
         let mut ks = Vec::new();
         for (t, x) in padded.iter().enumerate() {
-            for (j, y) in padded.iter().enumerate().take(t + 1) {
+            for j in 0..=t {
                 let d = exp(prefix[t] - prefix[j]);
                 if t > j {
-                    akk[t][j] = x.beta * d * dot(&x.k, &y.k);
+                    akk[t][j] = x.beta * d * dot(&keys[t], &keys[j]);
                 }
-                aqk[t][j] = d * dot(&x.q, &y.k);
+                aqk[t][j] = cast(d * dot(&q[t], &keys[j]));
             }
             let d = exp(prefix[t]);
             let tail = exp(prefix[C - 1] - prefix[t]);
-            wr.push(x.k.map(|v| x.beta * d * v));
-            ur.push(x.v.map(|v| x.beta * v));
-            qs.push(x.q.map(|v| d * v));
-            ks.push(x.k.map(|v| tail * v));
+            wr.push(x.k.map(|v| cast(x.beta * d * v)));
+            ur.push(x.v.map(|v| cast(x.beta * v)));
+            ks.push(x.k.map(|v| cast(tail * v)));
         }
         let inv = inverse(&akk);
+        let mirror: Vec<_> = state.iter().map(|row| row.map(cast)).collect();
         let mut v_new = vec![[0.; D]; C];
         let mut out = vec![[0.; D]; C];
         for t in 0..C {
             let mut w = [0.; D];
             let mut u = [0.; D];
             for j in 0..C {
-                let coeff = entry(&inv, C / 2, 0, t, j);
+                let coeff = cast(entry(&inv, C / 2, 0, t, j));
                 axpy(&mut w, coeff, &wr[j]);
                 axpy(&mut u, coeff, &ur[j]);
             }
             let mut projected = [0.; D];
             if !reset {
-                for (i, row) in state.iter().enumerate() {
-                    axpy(&mut projected, w[i], row);
-                    axpy(&mut out[t], qs[t][i], row);
+                for (i, row) in mirror.iter().enumerate() {
+                    axpy(&mut projected, cast(w[i]), row);
+                    axpy(&mut out[t], q[t][i], row);
+                }
+                for x in &mut out[t] {
+                    *x *= exp(prefix[t]);
                 }
             }
-            v_new[t] = std::array::from_fn(|j| u[j] - projected[j]);
+            v_new[t] = std::array::from_fn(|j| cast(u[j] - projected[j]));
         }
         for (o, coeffs) in out.iter_mut().zip(&aqk) {
             let mut delta = [0.; D];
@@ -1692,7 +1594,7 @@ mod tests {
                 axpy(&mut delta, k[i], v);
             }
             for (m, d) in row.iter_mut().zip(delta) {
-                *m = *m * decay + d;
+                *m = m.mul_add(decay, d);
             }
         }
         assert!(out[valid.len()..].iter().flatten().all(|&v| v == 0.));
@@ -1714,227 +1616,121 @@ mod tests {
     }
 
     #[test]
-    fn gdn_wy_pack_chunk_fast_matches_scalar_packing_with_padding() {
+    fn gdn_wy_pack_chunk_fast_transposes_padded_rows() {
         let fast = super::pack(true);
-        let baseline = super::pack(false);
-        assert_eq!(fast.spec.params[..9], baseline.spec.params[..9]);
-        assert_eq!(fast.spec.params[11..], baseline.spec.params[11..]);
-        for (param, name) in fast.spec.params[9..11].iter().zip(["q_decay", "k_decay"]) {
-            assert_eq!(param["name"], name);
-            assert_eq!(param["shape"], serde_json::json!(super::GATES));
-        }
-        assert_eq!(fast.spec.dims, baseline.spec.dims);
         assert_eq!(fast.spec.dims["chunks"]["max"], 96);
         assert_eq!(fast.spec.params[0]["shape"][0], "4097");
         assert_eq!(fast.spec.params[1]["shape"][0], "4097");
-        assert_eq!(fast.launch.grid, ["chunks", "32", "8"]);
+        assert_eq!(fast.launch.grid, ["chunks", "32", "4"]);
         assert_eq!(fast.launch.block, [256, 1, 1]);
-        assert_eq!(fast.ptx.matches("ld.global.v4.f32").count(), 2);
-        assert_eq!(fast.ptx.matches("st.global.v4.f32").count(), 4);
-
-        let sample = |i: usize| ((i * 23 % 251) as f32 - 125.) / 128.;
-        let exp = |x: f32| (x * std::f32::consts::LOG2_E).exp2();
-        let mut error = 0f32;
+        for p in &fast.spec.params[5..10] {
+            assert_eq!(p["dtype"], "bf16");
+        }
+        assert_eq!(fast.ptx.matches("st.global.v4.b32").count(), 2);
         for valid in [1, 13, 63, 64] {
-            let prefix = |t: usize| -(valid.min(t + 1) as f32) / 32.;
-            let total = prefix(C - 1);
-            for head in [0, 1, 14, 31] {
-                let mut packed = vec![[f32::NAN; 4]; C * D];
-                let mut factors = [[f32::NAN; 2]; C];
-                for z in 0..8 {
-                    for tid in 0..256 {
-                        let t = z * 8 + tid / 32;
-                        let row = t.min(valid);
-                        let start = (tid % 32) * 4;
-                        let q0 = row * 4096 + head / 2 * D + start;
-                        let v0 = row * 8192 + 4096 + head * D + start;
-                        let mask = |v| if row < valid { v } else { 0. };
-                        let d = exp(prefix(t));
-                        let suffix = exp((total - prefix(t)).min(0.));
-                        let beta = (t + 1) as f32 / 64.;
-                        if start == 0 {
-                            factors[t] = [d, suffix];
-                        }
-                        for j in 0..4 {
-                            let q = mask(sample(q0 + j)) * (1. / 128_f64.sqrt()) as f32;
-                            let k = mask(sample(q0 + 2048 + j));
-                            let v = mask(sample(v0 + j));
-                            packed[t * D + start + j] = [q, k, beta * d * k, beta * v];
-                        }
+            let mut output = vec![f32::NAN; C * D];
+            let value = |r: usize, d: usize| {
+                if r < valid {
+                    bf16((r * D + d) as f32 / 1023.)
+                } else {
+                    0.
+                }
+            };
+            for tile in 0..4 {
+                let mut planes = [[0.; 256]; 8];
+                for tid in 0..256 {
+                    for (i, p) in planes.iter_mut().enumerate() {
+                        p[tid] = value(tile * 16 + tid / 16, (tid % 16) * 8 + i);
                     }
                 }
-                for (i, data) in packed.iter().enumerate() {
-                    let (t, j) = (i / D, i % D);
-                    let expected = if t < valid {
-                        let q = sample((32 * t + head / 2) * D + j) * 128_f32.sqrt().recip();
-                        let k = sample((32 * t + 16 + head / 2) * D + j);
-                        let v = sample((64 * t + 32 + head) * D + j);
-                        let beta = (t + 1) as f32 / 64.;
-                        let d = prefix(t).exp();
-                        [
-                            q,
-                            k,
-                            beta * d * k,
-                            beta * v,
-                            d * q,
-                            (total - prefix(t)).exp() * k,
-                        ]
-                    } else {
-                        [0.; 6]
-                    };
-                    let [q, k, w, u] = *data;
-                    let [d, suffix] = factors[t];
-                    let actual = [q, k, w, u, d * q, suffix * k];
-                    for (x, y) in actual.into_iter().zip(expected) {
-                        assert!(x.is_finite());
-                        error = error.max((x - y).abs());
+                for tid in 0..256 {
+                    let writer = tid % 16 * 16 + tid / 16;
+                    for (i, p) in planes.iter().enumerate() {
+                        let dst = tid / 16 * 512 + tile * 16 + tid % 16 + i * 64;
+                        assert!(output[dst].is_nan());
+                        output[dst] = p[writer];
                     }
                 }
-                error = error.max((exp(total) - total.exp()).abs());
+            }
+            for (i, x) in output.into_iter().enumerate() {
+                assert_eq!(x, value(i % C, i / C));
             }
         }
-        assert!(error < 1e-6);
-        println!("WY pack parity: max_abs={error:.9e}");
     }
 
     #[test]
-    fn gdn_wy_chunk_step_matches_separate_projections_and_state_update() {
-        let kernel = super::chunk_step();
-        assert_eq!(kernel.launch.grid, ["seqs", "32", "8"]);
-        assert_eq!(kernel.launch.block, [256, 1, 1]);
-        assert_eq!(
-            kernel.spec.dims["seq_slots"],
-            serde_json::json!({"min":2,"max":32})
-        );
-        assert_eq!(kernel.spec.params[8]["value_range"]["max"], 95.);
-        assert_eq!(kernel.spec.params[9]["value_range"]["max"], 31.);
-        assert_eq!(kernel.spec.params[11]["null_slot_protected"], true);
-        assert_eq!(
-            kernel.spec.params[11]["shape"],
-            serde_json::json!(["seq_slots", "32", "8", "2048"])
-        );
-        assert_eq!(kernel.ptx.matches("ld.global.v4.f32").count(), 3);
-        assert_eq!(kernel.ptx.matches("st.global.v4.f32").count(), 3);
-        assert_eq!(kernel.ptx.matches("bar.sync").count(), 2);
-
-        let mut seed = 0x9b56de9eu32;
-        let mut row = || -> Row {
-            std::array::from_fn(|_| {
-                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-                ((seed >> 8) as f32 / 8388608. - 1.) * 0.125
-            })
-        };
-        let state: Vec<_> = (0..D).map(|_| row()).collect();
-        let [w, u, q, k, a] = std::array::from_fn(|_| (0..C).map(|_| row()).collect::<Vec<_>>());
-        let qd = |i: usize| 1. - i as f32 / 96.;
-        let kd = |i: usize| (i + 1) as f32 / 64.;
-        let decay = qd(C - 1);
-        let mut error = 0f32;
-        for (active, reset) in [(false, false), (false, true), (true, false), (true, true)] {
-            // The separate projections materialize the residual before computing the output.
-            let mut v = vec![[0.; D]; C];
-            let mut o = v.clone();
-            let mut next = state.clone();
-            let mut got_o = v.clone();
-            if active {
-                for t in 0..C {
-                    let mut proj = [0.; D];
-                    if !reset {
-                        for (i, m) in state.iter().enumerate() {
-                            axpy(&mut proj, w[t][i], m);
-                        }
-                    }
-                    v[t] = std::array::from_fn(|j| u[t][j] - proj[j]);
-                }
-                for t in 0..C {
-                    if !reset {
-                        for (i, m) in state.iter().enumerate() {
-                            axpy(&mut o[t], qd(t) * q[t][i], m);
-                        }
-                    }
-                    let mut delta = [0.; D];
-                    for (&coeff, x) in a[t].iter().zip(&v) {
-                        axpy(&mut delta, coeff, x);
-                    }
-                    for (p, d) in o[t].iter_mut().zip(delta) {
-                        *p += d;
-                    }
-                }
-                for (r, dst) in next.iter_mut().enumerate() {
-                    let mut update = [0.; D];
-                    for (i, values) in v.iter().enumerate() {
-                        axpy(&mut update, kd(i) * k[i][r], values);
-                    }
-                    for (x, delta) in dst.iter_mut().zip(update) {
-                        *x = if reset { delta } else { decay * *x + delta };
-                    }
-                }
-            }
-            // Apply the transfer kernels' distinct producer and consumer maps.
-            let mut compact = vec![[f32::NAN; 4]; 8 * 512];
-            for z in 0..8 {
-                for tid in 0..512 {
-                    let r = (tid / 64) * 16 + (tid / 4) % 16;
-                    let col = z * 16 + 4 * (tid % 4);
-                    compact[z * 512 + tid].copy_from_slice(&state[r][col..col + 4]);
-                }
-            }
-            if active {
-                for (z, slice) in compact.as_chunks_mut::<512>().0.iter_mut().enumerate() {
-                    let mut residual = [[0.; 4]; 256];
-                    for (tid, values) in residual.iter_mut().enumerate() {
-                        let t = tid / 4;
-                        for (j, value) in values.iter_mut().enumerate() {
-                            let col = z * 16 + 4 * (tid % 4) + j;
-                            let (mut wm, mut qm) = (0., 0.);
-                            if !reset {
-                                for i in 0..D {
-                                    let m = slice[i * 4 + tid % 4][j];
-                                    wm = w[t][i].mul_add(m, wm);
-                                    qm = (qd(t) * q[t][i]).mul_add(m, qm);
-                                }
-                            }
-                            *value = u[t][col] - wm;
-                            got_o[t][col] = qm;
-                        }
-                    }
-                    for tid in 0..256 {
-                        let t = tid / 4;
-                        for j in 0..4 {
-                            let mut delta = 0.;
-                            let mut updates = [0.; 2];
-                            for i in 0..C {
-                                let v = residual[4 * i + tid % 4][j];
-                                delta = a[t][i].mul_add(v, delta);
-                                for (half, update) in updates.iter_mut().enumerate() {
-                                    *update = (kd(i) * k[i][t + half * C]).mul_add(v, *update);
-                                }
-                            }
-                            got_o[t][z * 16 + 4 * (tid % 4) + j] += delta;
-                            for (half, update) in updates.into_iter().enumerate() {
-                                let x = &mut slice[tid + half * 256][j];
-                                let old = if reset { 0. } else { *x };
-                                *x = decay * old + update;
-                            }
-                        }
-                    }
-                }
-            }
-            let mut committed = vec![[f32::NAN; D]; D];
-            for group in 0..8 {
-                for tid in 0..512 {
-                    let r = group * 16 + tid / 32;
-                    let col = 4 * (tid % 32);
-                    let src = (tid / 4 % 8) * 512 + 4 * r + tid % 4;
-                    committed[r][col..col + 4].copy_from_slice(&compact[src]);
-                }
-            }
-            error = error
-                .max(max_error(&got_o, &o))
-                .max(max_error(&committed, &next));
+    fn gdn_wy_mma_keeps_fp32_state_and_refreshes_the_projection_mirror() {
+        use super::mma;
+        for (kernel, grid, count) in [
+            (mma::gram(), ["64*chunks", "2", "1"], 32),
+            (mma::transform(), ["64*chunks", "4", "1"], 16),
+            (mma::project(), ["128*seqs", "2", "1"], 32),
+            (mma::update(), ["128*seqs", "2", "1"], 24),
+        ] {
+            assert_eq!(kernel.launch.grid, grid);
+            assert_eq!(kernel.launch.block, [128, 1, 1]);
+            assert_eq!(
+                kernel
+                    .ptx
+                    .matches("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32")
+                    .count(),
+                count
+            );
+            assert!(kernel.ptx.contains("ldmatrix.sync.aligned.m8n8.x4"));
+            assert!(kernel.ptx.contains("cp.async.cg.shared.global"));
         }
-        assert_eq!(error, 0.);
-        println!("WY fused parity: max_abs={error:.9e}");
+        let update = mma::update();
+        assert_eq!(update.spec.params[5]["access"], "in_out");
+        assert_eq!(update.spec.params[5]["dtype"], "f32");
+        assert_eq!(update.spec.params[6]["dtype"], "bf16");
+        assert!(
+            update
+                .spec
+                .math
+                .contains(&super::pw("rounded", "cast_bf16", &["next"]))
+        );
+    }
+
+    #[test]
+    fn gdn_wy_update_mma_covers_state_and_gather_strips() {
+        let gather = super::gather_output();
+        assert_eq!(gather.launch.block, [32, 1, 1]);
+        assert!(gather.ptx.contains("ld.global.v4.f32"));
+        let mut seen = vec![false; D * D];
+        let mut strips = vec![usize::MAX; C * D];
+        for m in 0..4 {
+            for n in 0..2 {
+                for tid in 0..128 {
+                    let lane = tid % 32;
+                    let warp = tid / 32;
+                    for part in 0..2 {
+                        for reg in 0..4 {
+                            let row = 16 * (warp / 2) + lane / 4 + 8 * (reg / 2);
+                            let col = 16 * (warp % 2) + 2 * (lane % 4) + part * 8 + reg % 2;
+                            for c in [col, col + 32] {
+                                assert!(!std::mem::replace(
+                                    &mut seen[(32 * m + row) * D + 64 * n + c],
+                                    true
+                                ));
+                            }
+                            // Attention swaps the axes of the matrix product, so each
+                            // head contains four adjacent [token, 32] strips.
+                            let token = 32 * n + row;
+                            strips[(m * C + token) * 32 + col] = token * D + 32 * m + col;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen.into_iter().all(|x| x));
+        for token in 0..C {
+            for lane in 0..32 {
+                let src = ((lane / 8) * C + token) * 32 + (lane % 8) * 4;
+                for i in 0..4 {
+                    assert_eq!(strips[src + i], token * D + lane * 4 + i);
+                }
+            }
+        }
     }
 
     #[test]
@@ -1943,7 +1739,6 @@ mod tests {
         for (kernel, grid) in [
             (gram(), ["32*chunks", "1", "1"]),
             (transform(), ["32*chunks", "2", "1"]),
-            (super::chunk_step(), ["seqs", "32", "8"]),
             (state_step(StateStage::VNew), ["seqs", "32", "2"]),
             (state_step(StateStage::Output), ["seqs", "32", "2"]),
             (state_step(StateStage::Update), ["seqs", "32", "4"]),
@@ -1971,6 +1766,15 @@ mod tests {
 
     #[test]
     fn chunked_wy_matches_sequential_outputs_and_carry() {
+        compare_chunks(false);
+    }
+
+    #[test]
+    fn gdn_wy_mma_four_chunks_match_fp32_reference() {
+        compare_chunks(true);
+    }
+
+    fn compare_chunks(mma: bool) {
         let mut seed = 0x41de1234u32;
         let mut sample = || {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -1980,14 +1784,14 @@ mod tests {
             let inv = 1. / (dot(&x, &x) + 1e-6).sqrt();
             x.map(|v| v * inv * scale)
         };
-        let tokens: Vec<_> = (0..2 * C + 13)
+        let tokens: Vec<_> = (0..4 * C)
             .map(|t| {
                 let q = norm(std::array::from_fn(|_| sample()), 1. / (D as f32).sqrt());
                 let k = norm(
                     std::array::from_fn(|i| sample() + if i == t % 5 { 3. } else { 0. }),
                     1.,
                 );
-                let v = std::array::from_fn(|_| sample());
+                let v = std::array::from_fn(|_| bf16(sample()));
                 let a = sample() * 3. - 3.;
                 let g = -(0.4f32).exp() * a.exp().ln_1p();
                 let beta = 1. / (1. + (-sample() * 4.).exp());
@@ -1999,23 +1803,26 @@ mod tests {
             .collect();
         let mut output_error = 0f32;
         let mut state_error = 0f32;
-        for len in [1, 7, 19, C - 1, C, 2 * C + 13] {
+        for len in [1, 7, 19, C - 1, C, 2 * C + 13, 4 * C] {
             for fresh in [false, true] {
                 let mut actual = initial.clone();
                 let mut expected = initial.clone();
                 for (c, chunk) in tokens[..len].chunks(C).enumerate() {
                     let reset = fresh && c == 0;
                     let seq = sequential(chunk, &mut expected, reset);
-                    let wy = wy_chunk(chunk, &mut actual, reset);
+                    let wy = wy_chunk(chunk, &mut actual, reset, mma);
                     output_error = output_error.max(max_error(&wy, &seq));
                     state_error = state_error.max(max_error(&actual, &expected));
+                    let limit = if mma { 5e-3 } else { 1e-6 };
                     assert!(
-                        output_error < 1e-6 && state_error < 1e-6,
+                        output_error <= limit && state_error <= limit,
                         "length={len} fresh={fresh} chunk={c} output={output_error} state={state_error}"
                     );
                 }
             }
         }
-        println!("WY parity: max_abs_output={output_error:.9e} max_abs_state={state_error:.9e}");
+        println!(
+            "WY parity mma={mma}: max_abs_output={output_error:.9e} max_abs_state={state_error:.9e}"
+        );
     }
 }

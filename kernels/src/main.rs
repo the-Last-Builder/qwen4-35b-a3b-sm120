@@ -332,7 +332,7 @@ fn kernels() -> Vec<Kernel> {
     kernels.extend(qsa::kernels());
     kernels.extend(topk::kernels());
     kernels.extend(topk::longctx_kernels());
-    kernels.extend([topk::score(true), gdn_wy::pack(true), gdn_wy::chunk_step()]);
+    kernels.extend([topk::score(true), gdn_wy::pack(true)]);
     kernels
 }
 
@@ -421,7 +421,13 @@ fn inventory(name: &str) -> &'static str {
         "moe_pad_experts_16" => PAD16,
         "qsa_index_score_fast"
         | "gdn_wy_pack_chunk_fast"
-        | "gdn_wy_chunk_step"
+        | "gdn_wy_project_mma"
+        | "gdn_wy_update_mma"
+        | "gdn_wy_gram_mma"
+        | "gdn_wy_transform_mma"
+        | "gdn_wy_inverse_product"
+        | "gdn_wy_inverse"
+        | "gdn_wy_gather_out"
         | "gdn_wy_matrix_load"
         | "gdn_wy_matrix_commit" => QSA_SCORE_WY,
         op if op.starts_with("decode_gemv_bf16_") && op.ends_with("_1r") => SMALL_N,
@@ -500,6 +506,12 @@ fn included(name: &str, op: &str) -> bool {
                 | "gdn_output_prefill"
                 | "gdn_recurrent_prefill"
                 | "gdn_wy_pack_chunk"
+                | "gdn_wy_gram"
+                | "gdn_wy_transform"
+                | "gdn_wy_scale_tril"
+                | "gdn_wy_tril_inv64_product"
+                | "gdn_wy_tril_inv64"
+                | "gdn_wy_unpack_out"
                 | "gdn_wy_vnew"
                 | "gdn_wy_out"
                 | "gdn_matrix_commit"
