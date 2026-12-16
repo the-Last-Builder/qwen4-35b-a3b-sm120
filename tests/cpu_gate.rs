@@ -156,8 +156,8 @@ fn graph_roles_profiles_and_layer_counts() {
         let prefill = matches!(program.name.as_str(), "prefill" | "prefill_grouped");
         let grouped = matches!(program.name.as_str(), "decode_grouped" | "prefill_grouped");
         let calls = match program.name.as_str() {
-            "prefill" => 9385,
-            "prefill_grouped" => 9785,
+            "prefill" => 9355,
+            "prefill_grouped" => 9755,
             "decode" => 1221,
             "decode_grouped" => 1661,
             name => panic!("unexpected program {name}"),
@@ -187,9 +187,8 @@ fn graph_roles_profiles_and_layer_counts() {
         assert_eq!(count("gdn_output_bf16"), if prefill { 0 } else { 30 });
         assert_eq!(count("gdn_matrix_load"), if prefill { 3 } else { 0 });
         for op in [
-            "gdn_conv_silu",
             "gdn_conv_commit",
-            "gdn_qk_norm",
+            "fused_gdn_silu_qk_norm_prefill",
             "gdn_wy_matrix_load",
             "gdn_wy_matrix_commit",
             "gdn_conv_load",
@@ -550,7 +549,7 @@ fn audit_verikernel_certificates() {
             }
         }
     }
-    assert_eq!(kernels.len(), 101);
+    assert_eq!(kernels.len(), 100);
     assert_eq!(graph.modules.len(), kernels.len());
     if strict {
         let deployed: serde_json::Value =
@@ -622,8 +621,8 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
     let view = inspect(graph);
     let depth_calls = opts.max_batch_tokens.div_ceil(64) * 30 * 2;
     for (name, calls) in [
-        ("prefill", 1705 + depth_calls),
-        ("prefill_grouped", 2105 + depth_calls),
+        ("prefill", 1675 + depth_calls),
+        ("prefill_grouped", 2075 + depth_calls),
         ("decode", 1221),
         ("decode_grouped", 1661),
     ] {
@@ -1428,11 +1427,38 @@ fn wy_full_batch_uses_all_depths() {
     let depths = graph.var_id("gdn_num_chunks").unwrap();
     let input = graph.op_id("gemm_bf16_k2048").unwrap();
     let log_gates = graph.op_id("gdn_log_gates").unwrap();
+    let fused = graph.op_id("fused_gdn_silu_qk_norm_prefill").unwrap();
     let gather = graph.op_id("gdn_wy_gather_out").unwrap();
     let commit = graph.op_id("gdn_wy_matrix_commit").unwrap();
     for program in &view.programs {
         let mut count = 0;
         let mut projected = None;
+        for [gates, _, conv, history, activation, _, prefix, pack] in program.calls.array_windows()
+        {
+            if activation.op != fused {
+                continue;
+            }
+            assert_eq!(gates.op, log_gates);
+            assert_eq!(conv.op, graph.op_id("gdn_conv_prefill_vec").unwrap());
+            assert_eq!(history.op, graph.op_id("gdn_conv_commit").unwrap());
+            assert_eq!(prefix.op, graph.op_id("gdn_wy_prefix").unwrap());
+            assert_eq!(pack.op, graph.op_id("gdn_wy_pack_chunk_fast").unwrap());
+            assert_eq!(gates.args[5], conv.args[0]);
+            assert_eq!(conv.args[0], history.args[0]);
+            assert_eq!(history.args[0], activation.args[2]);
+            assert_eq!(conv.args[3], activation.args[0]);
+            assert_eq!(
+                activation.args[1],
+                CallArg::Buffer {
+                    buf: graph.buf_id("active").unwrap(),
+                    byte_offset: 0u64.into(),
+                }
+            );
+            assert_eq!(activation.args[4], gates.args[6]);
+            assert_eq!(gates.args[3..5], prefix.args[..2]);
+            assert_eq!(activation.args[3], pack.args[0]);
+            assert_eq!(activation.args[2], pack.args[1]);
+        }
         for [first, second, after] in program.calls.array_windows() {
             if second.op == log_gates {
                 assert_eq!(first.op, input);

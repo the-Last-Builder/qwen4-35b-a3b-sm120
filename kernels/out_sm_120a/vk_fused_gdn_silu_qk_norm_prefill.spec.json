@@ -1,0 +1,295 @@
+{
+  "op_name": "fused_gdn_silu_qk_norm_prefill",
+  "dims": {
+    "tokens": {
+      "max": 8192,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "conv",
+      "shape": [
+        "tokens",
+        "64",
+        "128"
+      ],
+      "value_range": {
+        "max": 17179869184.0,
+        "min": -17179869184.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "active",
+      "shape": [
+        "tokens",
+        "1",
+        "1"
+      ],
+      "value_range": {
+        "max": 1.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "qkv",
+      "shape": [
+        "tokens",
+        "8192"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "qk",
+      "shape": [
+        "tokens",
+        "32",
+        "128"
+      ]
+    },
+    {
+      "binds_dim": "tokens",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "tokens",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "const_f64": -1.4426950216293335,
+      "func": "scale",
+      "inputs": [
+        "conv"
+      ],
+      "op": "pointwise",
+      "out": "hi"
+    },
+    {
+      "const_f64": -1.925963033500011e-8,
+      "func": "scale",
+      "inputs": [
+        "conv"
+      ],
+      "op": "pointwise",
+      "out": "lo"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "hi",
+        "lo"
+      ],
+      "op": "pointwise",
+      "out": "total"
+    },
+    {
+      "const_f64": 0.6931471805599453,
+      "func": "scale",
+      "inputs": [
+        "total"
+      ],
+      "op": "pointwise",
+      "out": "z"
+    },
+    {
+      "func": "exp",
+      "inputs": [
+        "z"
+      ],
+      "op": "pointwise",
+      "out": "e"
+    },
+    {
+      "const_f64": 1.0,
+      "func": "add",
+      "inputs": [
+        "e"
+      ],
+      "op": "pointwise",
+      "out": "den"
+    },
+    {
+      "func": "div",
+      "inputs": [
+        "conv",
+        "den"
+      ],
+      "op": "pointwise",
+      "out": "activated"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "activated",
+        "active"
+      ],
+      "op": "pointwise",
+      "out": "masked"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "masked"
+      ],
+      "op": "pointwise",
+      "out": "rounded"
+    },
+    {
+      "axis": 1,
+      "end": "32",
+      "input": "rounded",
+      "op": "slice",
+      "out": "x",
+      "start": "0"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "x",
+        "x"
+      ],
+      "op": "pointwise",
+      "out": "sq"
+    },
+    {
+      "input": "sq",
+      "op": "reshape",
+      "out": "vectors",
+      "shape": [
+        "tokens",
+        "32",
+        "32",
+        "4"
+      ]
+    },
+    {
+      "axis": 3,
+      "end": "1",
+      "input": "vectors",
+      "op": "slice",
+      "out": "sq0",
+      "start": "0"
+    },
+    {
+      "axis": 3,
+      "end": "2",
+      "input": "vectors",
+      "op": "slice",
+      "out": "sq1",
+      "start": "1"
+    },
+    {
+      "axis": 3,
+      "end": "3",
+      "input": "vectors",
+      "op": "slice",
+      "out": "sq2",
+      "start": "2"
+    },
+    {
+      "axis": 3,
+      "end": "4",
+      "input": "vectors",
+      "op": "slice",
+      "out": "sq3",
+      "start": "3"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sq0",
+        "sq1"
+      ],
+      "op": "pointwise",
+      "out": "left"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "sq2",
+        "sq3"
+      ],
+      "op": "pointwise",
+      "out": "right"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "left",
+        "right"
+      ],
+      "op": "pointwise",
+      "out": "partial"
+    },
+    {
+      "input": "partial",
+      "op": "reshape",
+      "out": "lanes",
+      "shape": [
+        "tokens",
+        "32",
+        "32"
+      ]
+    },
+    {
+      "axis": 2,
+      "input": "lanes",
+      "keepdims": true,
+      "kind": "sum",
+      "op": "reduce",
+      "out": "sum"
+    },
+    {
+      "const_f64": 9.999999974752427e-7,
+      "func": "add",
+      "inputs": [
+        "sum"
+      ],
+      "op": "pointwise",
+      "out": "var"
+    },
+    {
+      "func": "rsqrt",
+      "inputs": [
+        "var"
+      ],
+      "op": "pointwise",
+      "out": "inv"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "x",
+        "inv"
+      ],
+      "op": "pointwise",
+      "out": "qk"
+    },
+    {
+      "input": "rounded",
+      "op": "reshape",
+      "out": "qkv",
+      "shape": [
+        "tokens",
+        "8192"
+      ]
+    }
+  ]
+}

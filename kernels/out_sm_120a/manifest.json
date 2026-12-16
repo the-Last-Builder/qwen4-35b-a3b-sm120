@@ -233,6 +233,35 @@
       "spills": 0
     },
     {
+      "op_name": "fused_gdn_silu_qk_norm_prefill",
+      "variant": "prefill",
+      "symbol": "vk_fused_gdn_silu_qk_norm_prefill",
+      "cubin": "vk_fused_gdn_silu_qk_norm_prefill.cubin",
+      "cubin_sha256": "a06d6cbbdb5904596fe11bfd981f37d13fb724aa5c3c78edae7c996b1011d9c9",
+      "vkcert": "vk_fused_gdn_silu_qk_norm_prefill.cubin.vkcert.json",
+      "vkcert_sha256": "23e1c0c5e34a0ec43b245816fb2f8fa02c8088b7d54993333d49266309992212",
+      "candidate": "vk_fused_gdn_silu_qk_norm_prefill.candidate.json",
+      "params": [
+        "conv",
+        "active",
+        "qkv",
+        "qk",
+        "tokens"
+      ],
+      "grid": [
+        "8",
+        "tokens",
+        "2"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 21,
+      "spills": 0
+    },
+    {
       "op_name": "fused_hc_add_norm",
       "variant": "fused",
       "symbol": "vk_fused_hc_add_norm",
@@ -505,34 +534,6 @@
       "spills": 0
     },
     {
-      "op_name": "gdn_conv_silu",
-      "variant": "stage",
-      "symbol": "vk_gdn_conv_silu",
-      "cubin": "vk_gdn_conv_silu.cubin",
-      "cubin_sha256": "71432c5422ba9364cbb7b66ab7b7d6d485cd302773d8de2e8dff08682d2494de",
-      "vkcert": "vk_gdn_conv_silu.cubin.vkcert.json",
-      "vkcert_sha256": "ab07c742c586c8e95928b0914749b0b8bd1e90abf6cda128b44f00f16b0b7efd",
-      "candidate": "vk_gdn_conv_silu.candidate.json",
-      "params": [
-        "conv",
-        "active",
-        "qkv",
-        "tokens"
-      ],
-      "grid": [
-        "tokens",
-        "32",
-        "1"
-      ],
-      "block": [
-        256,
-        1,
-        1
-      ],
-      "regs": 16,
-      "spills": 0
-    },
-    {
       "op_name": "gdn_gates",
       "variant": "stage",
       "symbol": "vk_gdn_gates",
@@ -567,9 +568,9 @@
       "variant": "stage",
       "symbol": "vk_gdn_log_gates",
       "cubin": "vk_gdn_log_gates.cubin",
-      "cubin_sha256": "a80e73b8297698433962f4b9b5fd2cbe745a45d844ed8f9764ca5746dfc534e4",
+      "cubin_sha256": "53561934d8b0dc07460f1f503c9d3f891996dbd26f693ad777434918e4a82836",
       "vkcert": "vk_gdn_log_gates.cubin.vkcert.json",
-      "vkcert_sha256": "548223614bc196dd4944aa316fc6e345295b32c433c0543a1ab595c106b2fe0a",
+      "vkcert_sha256": "0cfcf19ae3770095a13b246fecb23d99344c525fe3e4e342ee00daf42c81dba4",
       "candidate": "vk_gdn_log_gates.candidate.json",
       "params": [
         "projected",
@@ -582,15 +583,15 @@
       ],
       "grid": [
         "tokens",
-        "8",
+        "1",
         "1"
       ],
       "block": [
-        128,
+        256,
         1,
         1
       ],
-      "regs": 20,
+      "regs": 26,
       "spills": 0
     },
     {
@@ -649,33 +650,6 @@
         1
       ],
       "regs": 20,
-      "spills": 0
-    },
-    {
-      "op_name": "gdn_qk_norm",
-      "variant": "stage",
-      "symbol": "vk_gdn_qk_norm",
-      "cubin": "vk_gdn_qk_norm.cubin",
-      "cubin_sha256": "db1be1e56dc261a1b33b30bddf1474926c758f1cd718154b36a3f4d8e4609d5c",
-      "vkcert": "vk_gdn_qk_norm.cubin.vkcert.json",
-      "vkcert_sha256": "6e7b9e181893064a2763d5ad2c5476a39627719d6f4a6f403ddd9b4c6088f348",
-      "candidate": "vk_gdn_qk_norm.candidate.json",
-      "params": [
-        "qkv",
-        "qk",
-        "tokens"
-      ],
-      "grid": [
-        "32",
-        "tokens",
-        "1"
-      ],
-      "block": [
-        128,
-        1,
-        1
-      ],
-      "regs": 18,
       "spills": 0
     },
     {
