@@ -1,5 +1,5 @@
 {
-  "entry": "vk_moe_fp8_grouped_gate_up_swiglu_mma",
+  "entry": "vk_moe_fp8_grouped_gate_up_mma",
   "target_sm": "sm_120a",
   "grid": [
     "4",
@@ -7,9 +7,9 @@
     "1"
   ],
   "block": [
-    256,
+    128,
     1,
     1
   ],
-  "static_smem_bytes": 36864
+  "static_smem_bytes": 20480
 }

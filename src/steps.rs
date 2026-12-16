@@ -164,7 +164,8 @@ struct GroupedWorkspace {
     x: BufId,
     sorted: [BufId; LAYERS],
     scales: BufId,
-    act: BufId,
+    gate: BufId,
+    up: BufId,
     quantized: BufId,
     act_scale: BufId,
     down: [BufId; LAYERS],
@@ -200,7 +201,8 @@ impl GroupedWorkspace {
             down: std::array::from_fn(|i| {
                 b.workspace(format!("moe_down_{i}"), BF16, [PADDED_ROWS, HIDDEN])
             }),
-            act: b.workspace("moe_act", BF16, intermediate.clone()),
+            gate: b.workspace("moe_gate", BF16, intermediate.clone()),
+            up: b.workspace("moe_up", BF16, intermediate.clone()),
             quantized: b.workspace("moe_quantized", FP8E4M3, intermediate),
             act_scale: b.workspace("moe_act_scale", F32, [rows, 4.into()]),
             chunks,
@@ -1107,25 +1109,24 @@ impl Step<'_> {
                 .dim(b.tokens)
                 .dim(PADDED_ROWS);
         });
+        for (projection, output) in [(&m.gate, g.gate), (&m.up, g.up)] {
+            self.rows(
+                ops.moe_fp8_grouped_gate_up_mma,
+                &[
+                    g.sorted[layer],
+                    g.tile_experts,
+                    g.scales,
+                    projection.weight,
+                    projection.scale,
+                    output,
+                ],
+                tiles.clone(),
+            );
+        }
         self.rows(
-            ops.moe_fp8_grouped_gate_up_swiglu_mma,
-            &[
-                g.sorted[layer],
-                g.tile_experts,
-                g.scales,
-                m.gate.weight,
-                m.gate.scale,
-                m.up.weight,
-                m.up.scale,
-                g.act,
-            ],
+            ops.moe_group_swiglu,
+            &[g.gate, g.up, g.quantized, g.act_scale],
             tiles.clone(),
-        );
-        // Four 512-wide rows fill a quantizer row; each scale still covers 128 columns.
-        self.rows(
-            ops.moe_fp8_quant_act_e4m3,
-            &[g.act, g.quantized, g.act_scale],
-            tiles.clone() * 8,
         );
         self.rows(
             ops.moe_fp8_grouped_down_mma,

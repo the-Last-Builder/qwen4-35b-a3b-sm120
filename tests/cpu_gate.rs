@@ -157,9 +157,9 @@ fn graph_roles_profiles_and_layer_counts() {
         let grouped = matches!(program.name.as_str(), "decode_grouped" | "prefill_grouped");
         let calls = match program.name.as_str() {
             "prefill" => 5625,
-            "prefill_grouped" => 5985,
+            "prefill_grouped" => 6025,
             "decode" => 1221,
-            "decode_grouped" => 1621,
+            "decode_grouped" => 1661,
             name => panic!("unexpected program {name}"),
         };
         assert_eq!(program.calls.len(), calls);
@@ -249,11 +249,11 @@ fn graph_roles_profiles_and_layer_counts() {
             if grouped { 0 } else { 120 }
         );
         assert_eq!(
-            count("moe_fp8_quant_act_e4m3"),
+            count("moe_fp8_grouped_gate_up_mma"),
             if grouped { 80 } else { 0 }
         );
         for op in [
-            "moe_fp8_grouped_gate_up_swiglu_mma",
+            "moe_fp8_quant_act_e4m3",
             "moe_pad_experts_16",
             "moe_group_histogram",
             "moe_group_prefix",
@@ -264,6 +264,7 @@ fn graph_roles_profiles_and_layer_counts() {
             "moe_group_tiles",
             "moe_group_clear",
             "moe_pack_e4m3",
+            "moe_group_swiglu",
             "moe_fp8_grouped_down_mma",
         ] {
             assert_eq!(count(op), if grouped { 40 } else { 0 }, "{op}");
@@ -461,7 +462,7 @@ fn audit_verikernel_certificates() {
             }
         }
     }
-    assert_eq!(kernels.len(), 99);
+    assert_eq!(kernels.len(), 100);
     assert_eq!(graph.modules.len(), kernels.len());
     if strict {
         let deployed: serde_json::Value =
@@ -533,9 +534,9 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
     let view = inspect(graph);
     for (name, calls) in [
         ("prefill", 5625),
-        ("prefill_grouped", 5985),
+        ("prefill_grouped", 6025),
         ("decode", 1221),
-        ("decode_grouped", 1621),
+        ("decode_grouped", 1661),
     ] {
         assert_eq!(
             view.programs
@@ -1649,13 +1650,13 @@ fn grouped_experts_pad_routing_but_gather_only_real_destinations() {
         byte_offset: 0u64.into(),
     };
     let padded_rows = DimExpr::Const(40_960);
-    let quant_rows = tiles.clone() * 8;
-    assert!(graph.buf_id("moe_gate").is_none());
-    assert!(graph.buf_id("moe_up").is_none());
-    assert_eq!(
-        view.buffers[graph.buf_id("moe_act").unwrap().index()].shape,
-        [tiles.clone() * 32, 512.into()]
-    );
+    assert!(graph.buf_id("moe_act").is_none());
+    for name in ["moe_gate", "moe_up"] {
+        assert_eq!(
+            view.buffers[graph.buf_id(name).unwrap().index()].shape,
+            [tiles.clone() * 32, 512.into()]
+        );
+    }
     let padded = buffer("moe_experts_pad");
     let destinations = buffer("moe_destinations");
     for name in ["moe_experts_pad", "moe_destinations"] {
@@ -1665,6 +1666,7 @@ fn grouped_experts_pad_routing_but_gather_only_real_destinations() {
     for program in ["decode_grouped", "prefill_grouped"] {
         let grouped = view.programs.iter().find(|p| p.name == program).unwrap();
         let mut layer = 0;
+        let mut projections = ["gate", "up"].into_iter();
         for call in &grouped.calls {
             let op = &view.ops[call.op.index()];
             let args = &call.args;
@@ -1695,23 +1697,27 @@ fn grouped_experts_pad_routing_but_gather_only_real_destinations() {
                     layer += 1;
                     &tokens
                 }
-                "moe_fp8_grouped_gate_up_swiglu_mma" => {
+                "moe_fp8_grouped_gate_up_mma" => {
+                    let projection = projections.next().unwrap();
+                    let path = format!(
+                        "model.language_model.layers.{layer}.mlp.experts.{projection}_proj"
+                    );
                     assert_eq!(args[0], buffer(&format!("moe_sorted_{layer}")));
                     assert_eq!(args[1], buffer("moe_tile_experts"));
                     assert_eq!(args[2], buffer("moe_sorted_scales"));
-                    for (i, projection) in [(3, "gate_proj"), (5, "up_proj")] {
-                        let path =
-                            format!("model.language_model.layers.{layer}.mlp.experts.{projection}");
-                        assert_eq!(args[i], buffer(&format!("{path}.weight")));
-                        assert_eq!(args[i + 1], buffer(&format!("{path}.weight_scale_inv")));
-                    }
-                    assert_eq!(args[7], buffer("moe_act"));
+                    assert_eq!(args[3], buffer(&format!("{path}.weight")));
+                    assert_eq!(args[4], buffer(&format!("{path}.weight_scale_inv")));
+                    assert_eq!(args[5], buffer(&format!("moe_{projection}")));
                     &tiles
                 }
-                "moe_fp8_quant_act_e4m3" if args[0] == buffer("moe_act") => {
-                    assert_eq!(args[1], buffer("moe_quantized"));
-                    assert_eq!(args[2], buffer("moe_act_scale"));
-                    &quant_rows
+                "moe_group_swiglu" => {
+                    assert_eq!(projections.next(), None);
+                    projections = ["gate", "up"].into_iter();
+                    assert_eq!(args[0], buffer("moe_gate"));
+                    assert_eq!(args[1], buffer("moe_up"));
+                    assert_eq!(args[2], buffer("moe_quantized"));
+                    assert_eq!(args[3], buffer("moe_act_scale"));
+                    &tiles
                 }
                 "moe_fp8_quant_act_e4m3" => {
                     assert_eq!(args[0], buffer("mixed"));

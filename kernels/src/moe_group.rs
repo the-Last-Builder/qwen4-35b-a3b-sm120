@@ -779,12 +779,20 @@ mod tests {
         assert_eq!(q.spec.params[1]["dtype"], "e4m3");
         assert_eq!(q.ptx.matches("st.global.b16").count(), 2);
         assert_eq!(q.ptx.matches("shfl.sync.bfly.b32").count(), 5);
-        assert_eq!(q.spec.dims["tokens"]["max"], 8 * MAX_TILES);
+        assert_eq!(q.spec.dims["tokens"]["max"], MAX_BATCH_TOKENS);
         assert_eq!(q.launch.block[0], 128);
     }
 
     #[test]
-    fn moe_group_merge_gathers_whole_vectors() {
+    fn moe_group_swiglu_rounds_before_scaling_and_merge_gathers_whole_vectors() {
+        let op = crate::moe_stages::kernels()
+            .into_iter()
+            .find(|k| k.spec.op_name == "moe_group_swiglu")
+            .unwrap();
+        assert_eq!(op.spec.math[2], pw("x", "cast_bf16", &["product"]));
+        let (swiglu, quant) = op.ptx.split_once("abs.f32").unwrap();
+        assert_eq!(swiglu.matches("cvt.rn.bf16x2.f32").count(), 4);
+        assert_eq!(quant.matches("cvt.rn.satfinite.e4m3x2.f32").count(), 2);
         let unpack = unpack();
         assert!(!unpack.ptx.contains("cvt."));
         let merge = merge();

@@ -104,37 +104,6 @@
       ]
     },
     {
-      "input": "x_scale",
-      "op": "reshape",
-      "out": "sx",
-      "shape": [
-        "tiles",
-        "32",
-        "1",
-        "4"
-      ]
-    },
-    {
-      "const_f64": 256.0,
-      "func": "cmp_lt",
-      "inputs": [
-        "tile_expert_ids"
-      ],
-      "op": "pointwise",
-      "out": "active"
-    },
-    {
-      "input": "active",
-      "op": "reshape",
-      "out": "mask",
-      "shape": [
-        "tiles",
-        "1",
-        "1",
-        "1"
-      ]
-    },
-    {
       "input": "w",
       "op": "reshape",
       "out": "experts",
@@ -201,6 +170,17 @@
       "op": "gather",
       "out": "weights",
       "table": "weight_banks"
+    },
+    {
+      "input": "x_scale",
+      "op": "reshape",
+      "out": "sx",
+      "shape": [
+        "tiles",
+        "32",
+        "1",
+        "4"
+      ]
     },
     {
       "indices": "tile_expert_ids",
@@ -517,6 +497,26 @@
       ],
       "op": "pointwise",
       "out": "sum_3"
+    },
+    {
+      "const_f64": 256.0,
+      "func": "cmp_lt",
+      "inputs": [
+        "tile_expert_ids"
+      ],
+      "op": "pointwise",
+      "out": "active"
+    },
+    {
+      "input": "active",
+      "op": "reshape",
+      "out": "mask",
+      "shape": [
+        "tiles",
+        "1",
+        "1",
+        "1"
+      ]
     },
     {
       "const_f64": 0.0,

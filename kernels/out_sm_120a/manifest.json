@@ -1463,9 +1463,9 @@
       "variant": "stage",
       "symbol": "vk_moe_fp8_grouped_down_mma",
       "cubin": "vk_moe_fp8_grouped_down_mma.cubin",
-      "cubin_sha256": "83d952f98553f29ceb812393f996a08b6ed367c84e09d59f560cf24e6b454ba3",
+      "cubin_sha256": "7cc4cb93b3404ad8217e3f91eeac275f392e58292b25ea0f1773b172065990d3",
       "vkcert": "vk_moe_fp8_grouped_down_mma.cubin.vkcert.json",
-      "vkcert_sha256": "776932c9c78b976470fa0fce1b0b4ad1676ee6f5389037aea6df5ccde54af5ab",
+      "vkcert_sha256": "41c23d1e2946837ae1a9a21bd87840e863328293f38896f97c0ba36f1a586eff",
       "candidate": "vk_moe_fp8_grouped_down_mma.candidate.json",
       "params": [
         "x",
@@ -1482,30 +1482,28 @@
         "1"
       ],
       "block": [
-        512,
+        128,
         1,
         1
       ],
-      "regs": 64,
+      "regs": 128,
       "spills": 0
     },
     {
-      "op_name": "moe_fp8_grouped_gate_up_swiglu_mma",
+      "op_name": "moe_fp8_grouped_gate_up_mma",
       "variant": "stage",
-      "symbol": "vk_moe_fp8_grouped_gate_up_swiglu_mma",
-      "cubin": "vk_moe_fp8_grouped_gate_up_swiglu_mma.cubin",
-      "cubin_sha256": "e3b7a8e4f8efb4a58f6e4f78ed80bfe7fd41ac9f2ce80b8e6e263fab720d9cff",
-      "vkcert": "vk_moe_fp8_grouped_gate_up_swiglu_mma.cubin.vkcert.json",
-      "vkcert_sha256": "06ae52f64806d7816dff0606acc3c66bf199144bffb8714cb8009f7fa15ed419",
-      "candidate": "vk_moe_fp8_grouped_gate_up_swiglu_mma.candidate.json",
+      "symbol": "vk_moe_fp8_grouped_gate_up_mma",
+      "cubin": "vk_moe_fp8_grouped_gate_up_mma.cubin",
+      "cubin_sha256": "4622e8a8599637fa6625f66f30e83519734cead4c6b27719dae3865a0f4a5c0f",
+      "vkcert": "vk_moe_fp8_grouped_gate_up_mma.cubin.vkcert.json",
+      "vkcert_sha256": "a9778c17e151e675949cf4758f78b435fbc5b003f1886b8159de63400dbf8041",
+      "candidate": "vk_moe_fp8_grouped_gate_up_mma.candidate.json",
       "params": [
         "x",
         "tile_expert_ids",
         "x_scale",
-        "gate_w",
-        "gate_w_scale",
-        "up_w",
-        "up_w_scale",
+        "w",
+        "w_scale",
         "y",
         "tiles"
       ],
@@ -1515,7 +1513,7 @@
         "1"
       ],
       "block": [
-        256,
+        128,
         1,
         1
       ],
@@ -1557,7 +1555,7 @@
       "cubin": "vk_moe_fp8_quant_act_e4m3.cubin",
       "cubin_sha256": "8877a9980a6f3b549f2af2f584c38a2245e03b8749bee9dd1875b89ba7c7cf22",
       "vkcert": "vk_moe_fp8_quant_act_e4m3.cubin.vkcert.json",
-      "vkcert_sha256": "412ddd0251ba86419a2f566e95fd8bbaade2f6d94498ec093153c7a2624f3e6a",
+      "vkcert_sha256": "f375e05b22fe7f8ebdbdb9f634a8c12fe635bdc28a1fbb4cf59a3aa429a1c408",
       "candidate": "vk_moe_fp8_quant_act_e4m3.candidate.json",
       "params": [
         "x",
@@ -1805,6 +1803,35 @@
         1
       ],
       "regs": 22,
+      "spills": 0
+    },
+    {
+      "op_name": "moe_group_swiglu",
+      "variant": "stage",
+      "symbol": "vk_moe_group_swiglu",
+      "cubin": "vk_moe_group_swiglu.cubin",
+      "cubin_sha256": "af3ded5addab248efd3e2e03823da6cafedb54bcc1b571bd8b75cd6726f52c52",
+      "vkcert": "vk_moe_group_swiglu.cubin.vkcert.json",
+      "vkcert_sha256": "a209feb4b27c29a1e297c6106941f9465a32fec532adb55e76ffd94d2c27413b",
+      "candidate": "vk_moe_group_swiglu.candidate.json",
+      "params": [
+        "gate",
+        "up",
+        "x_q",
+        "x_scale",
+        "tiles"
+      ],
+      "grid": [
+        "8*tiles",
+        "4",
+        "1"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 24,
       "spills": 0
     },
     {

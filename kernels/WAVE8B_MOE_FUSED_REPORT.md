@@ -1,5 +1,7 @@
 # Grouped FP8 experts: paired projections and K64 lookahead
 
+**Historical experiment (`cb5112e`).** The [deployed grouped experts](../KERNEL_ABI.md#grouped-experts) retain the [single-load pack](#pack-and-merge) but use the separate projections, fused SwiGLU/quantization and down projection from `9e29a3d`. In the subsequent CUPTI evaluation at 1,024 / 4,096 tokens, pack fell from 1.635 / 5.702 ms to 0.291 / 0.867 ms. The paired projection plus quantization cost an extra 0.843 / 1.563 ms and the K64 lookahead down projection an extra 0.821 / 4.703 ms. These are component timings, not an end-to-end measurement of the restored graph.
+
 **40 gate/up/SwiGLU calls instead of 80 projections plus 40 SwiGLU/quantizer calls.** A separate 40-call post-activation quantization remains, so the net saving is **40 launches per grouped program**. Both grouped programs use the same [paired kernel](src/moe_mma.rs), with independent gate/up weights and scales, unchanged weight bindings and no new checkpoint format. Direct dispatch is unchanged. The default planner reports **1,485,656,064 arena bytes**, down **41,423,872** from 1,527,079,936. There are 1,621 calls in `decode_grouped`, 6,015 in `prefill_grouped` and 14,512 across all four programs, including inactive guards.
 
 **CPU verification, not a GPU benchmark.** No allocated GPU was used. The supplied baseline latencies and the desired 4K/1K/decode improvements are not measurements of these binaries. In particular, no claim of a 0.40 ms pack or a projection speedup follows from instruction counts.
