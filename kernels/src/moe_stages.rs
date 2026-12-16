@@ -58,9 +58,12 @@ fn quantize(mode: Quantize) -> Kernel {
         block
     };
     let row = k.mad_lo_u32_imm(token, 16, block);
-    let col = k.mul_lo_u32_imm(lane, 4);
+    // SwiGLU reads and stores a contiguous pair per lane in each half of the
+    // same 128-column scale block, rather than striding by two pairs.
+    let col = k.mul_lo_u32_imm(lane, if fused { 2 } else { 4 });
     let start = k.mad_lo_u32_imm(row, 128, col);
-    let indices = [0, 1, 2, 3].map(|offset| k.add_u32_imm(start, offset));
+    let offsets = if fused { [0, 1, 64, 65] } else { [0, 1, 2, 3] };
+    let indices = offsets.map(|offset| k.add_u32_imm(start, offset));
     let vals = if packed {
         let mut pair = |base, i| {
             let p = k.global_addr_1d(base, i, 2);
@@ -74,11 +77,15 @@ fn quantize(mode: Quantize) -> Kernel {
             let (a, b) = pair(up, indices[0]);
             let (c, d) = pair(up, indices[2]);
             let up = [a, b, c, d];
-            std::array::from_fn(|i| {
+            let [a, b, c, d] = std::array::from_fn(|i| {
                 let g = silu(&mut k, values[i]);
-                let v = k.mul_f32(g, up[i]);
-                round_bf16(&mut k, v)
-            })
+                k.mul_f32(g, up[i])
+            });
+            let ab = k.cvt_rn_bf16x2_f32(b, a);
+            let cd = k.cvt_rn_bf16x2_f32(d, c);
+            let (a, b) = k.unpack_bf16x2_to_f32(ab);
+            let (c, d) = k.unpack_bf16x2_to_f32(cd);
+            [a, b, c, d]
         } else {
             values
         }
@@ -104,7 +111,7 @@ fn quantize(mode: Quantize) -> Kernel {
         let [a, b, c, d] = vals.map(|v| k.mul_f32(v, inv));
         let p = k.global_addr_1d(q, start, 1);
         k.st_global_f32x2_as_e4m3x2(p, b, a);
-        let p = k.add_u64_imm(p, 2);
+        let p = k.add_u64_imm(p, if fused { 64 } else { 2 });
         k.st_global_f32x2_as_e4m3x2(p, d, c);
     } else {
         for i in [0, 2] {
@@ -126,12 +133,15 @@ fn quantize(mode: Quantize) -> Kernel {
             pw("activated", "silu", &["gate"]),
             pw("product", "mul", &["activated", "up"]),
             pw("x", "cast_bf16", &["product"]),
+            reshape("pairs", "x", &[rows, "16", "2", "32", "2"]),
+            json!({"op":"transpose","out":"lanes","input":"pairs","perm":[0,1,3,2,4]}),
+            reshape("groups", "lanes", &[rows, "16", "32", "4"]),
         ]);
+    } else {
+        s.math
+            .push(reshape("groups", "x", &[rows, "16", "32", "4"]));
     }
-    s.math.extend([
-        reshape("groups", "x", &[rows, "16", "32", "4"]),
-        pw("magnitudes", "abs", &["groups"]),
-    ]);
+    s.math.push(pw("magnitudes", "abs", &["groups"]));
     for j in 0..4 {
         s.math.push(json!({"op":"slice","input":"magnitudes","out":format!("m{j}"),"axis":3,"start":j.to_string(),"end":(j+1).to_string()}));
     }

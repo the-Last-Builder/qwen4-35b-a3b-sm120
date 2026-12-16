@@ -1,6 +1,6 @@
 # Qwen4 text kernel ABI · sm_120a
 
-The package requires **100 custom entries** and cuBLASLt. Each entry uses its own module. Only a complete, validated `kernels/out_sm_120a/manifest.json` enables the CLI. The canonical manifest includes only graph-reachable symbols, including direct and grouped FP8 expert projections and four BF16 boundary variants.
+The package requires **101 custom entries** and cuBLASLt. Each entry uses its own module. Only a complete, validated `kernels/out_sm_120a/manifest.json` enables the CLI. The canonical manifest includes only graph-reachable symbols, including direct and grouped FP8 expert projections and four BF16 boundary variants.
 
 ## Artifact contract
 
@@ -239,30 +239,36 @@ For decode, fuse convolution SiLU with Q/K normalization, attention residual add
 
 ### Grouped experts
 
-For `16 <= T <= 8192`, use `chunks=ceil(T/16)`, `tiles=min(8*T, 248+ceil(T/4))` and `R=32*tiles`. For single-query batches, `plan_step` selects the captured `decode` program through 23 tokens and `decode_grouped` from 24. The former omits the grouped tables. Prefill still switches to grouped projections at 16 tokens. Both grouped prefill and decode bind immutable iota prefixes from `moe_ids[2304]` and `ceil_tiles[n]=ceil(n/32)` for `0<=n<=65536`.
+For `16 <= T <= 8192`, use `chunks=ceil(T/16)`, `groups=ceil(chunks/16)`, `tiles=min(8*T, 248+ceil(T/4))` and `R=32*tiles`. For single-query batches, `plan_step` selects the captured `decode` program through 23 tokens and `decode_grouped` from 24. The former omits the grouped tables. Prefill still switches to grouped projections at 16 tokens. Both grouped prefill and decode bind immutable iota prefixes from `moe_ids[2304]` and `ceil_tiles[n]=ceil(n/32)` for `0<=n<=65536`.
 
-Pad `[T,8]` to `[chunks,128]` with expert 256. Histogram and sort consume the padded IDs. Empty experts own zero tiles. Surplus tile IDs are 256, so both projections bypass the K loop and write zero rows. Clear `R` rows of codes and scales before scatter. One CTA per token copies all eight routes. Call `vk_moe_fp8_grouped_gate_up_mma` separately for gate and up, each with its own weights, scales and BF16 output. `vk_moe_group_swiglu` rounds the SwiGLU product to BF16 before quantizing it to E4M3: four 512-wide rows form a 2048-wide quantizer row, preserving 128-column scale boundaries. Only the first `8*T` destinations reach pack, decode unpack or the [grouped prefill merge](kernels/MOE_TURBO_REPORT.md). Each destination must be distinct and below `R`. Bind `padded_rows=73728` on pack and allocate the same fixed number of rows for the BF16 down view. No computation reads the inactive suffix.
+Pad `[T,8]` to `[chunks,128]` with expert 256. Histogram and sort consume the padded IDs. Scan sixteen chunks at a time, with virtual zeros for missing chunks. `local` has room for `16*groups` rows of 256 expert bins; sort reads just the first `chunks` rows as `prefix`. The second scan writes `bases` for 32 groups and `counts` for all 256 experts. For each real slot, add its earlier matches in the chunk, the local prefix, the base for `chunk/16`, and the expert's starting row. Only the first `8*T` destinations reach pack, decode unpack or grouped prefill merge. They must be distinct and below `R`.
+
+Initialize the first `R` rows of packed codes and scales once per grouped program, before the first pack. Retain the same buffers across layers. Later layers use `pad_rows[e,j] = 32*offsets[e] + counts[e] + j` if `counts[e] + j < 32*sizes[e]`, else zero. The nonzero destinations must be distinct and below `R`; row zero is always a real route. Clear just those nonzero rows before pack. One CTA per token copies all eight routes. Both scatters bind `padded_rows=R`; the physical packed buffers and BF16 down view have capacity 73728 rows. Empty experts own zero tiles. Surplus tiles have expert ID 256 and may retain stale packed data; neither projection reads it. Both bypass the K loop and write zero outputs.
+
+Call `vk_moe_fp8_grouped_gate_up_mma` separately for gate and up, each with its own weights, scales and BF16 output. `vk_moe_group_swiglu` rounds the SwiGLU product to BF16 before quantizing it to E4M3: four 512-wide rows form a 2048-wide quantizer row, preserving 128-column scale boundaries.
 
 * **`vk_moe_fp8_quant_act_e4m3` · `vk_moe_fp8_quant_act_e4m3.cubin` · grid `[tokens,4,1]` · 128 threads**
   `x:bf16[tokens,16,128], out x_q:e4m3[tokens,16,128], out x_scale:f32[tokens,16,1], tokens:u32`
 * **`vk_moe_pad_experts_16` · `vk_moe_pad_experts_16.cubin` · grid `[chunks,1,1]` · 128 threads**
   `experts:u32[tokens,8], out experts_pad:u32[chunks,128], tokens:u32, chunks:u32`
-* **`vk_moe_group_histogram` · `vk_moe_group_histogram.cubin` · grid `[chunks,256,1]` · 128 threads**
+* **`vk_moe_group_histogram` · `vk_moe_group_histogram.cubin` · grid `[chunks,16,1]` · 128 threads**
   `experts:u32[chunks,128], expert_ids:u32[256], out hist:f32[chunks,256], chunks:u32`
-* **`vk_moe_group_prefix` · `vk_moe_group_prefix.cubin` · grid `[chunks,1,1]` · 256 threads**
-  `hist:f32[chunks,256], chunk_ids:u32[chunks], out prefix:f32[chunks,256], chunks:u32`
-* **`vk_moe_group_counts` · `vk_moe_group_counts.cubin` · grid `[1,1,1]` · 256 threads**
-  `hist:f32[chunks,256], out counts:u32[256], chunks:u32`
+* **`vk_moe_group_prefix` · `vk_moe_group_prefix.cubin` · grid `[groups,8,1]` · 32 threads**
+  `hist:f32[chunks,256], out local:f32[groups,4096], out sums:f32[groups,256], chunks:u32, groups:u32`
+* **`vk_moe_group_counts` · `vk_moe_group_counts.cubin` · grid `[8,1,1]` · 32 threads**
+  `sums:f32[groups,256], out bases:f32[8192], out counts:u32[256], groups:u32`
 * **`vk_moe_group_sizes` · `vk_moe_group_sizes.cubin` · grid `[1,1,1]` · 256 threads**
   `counts:u32[256], ceil_tiles:f32[65537], out sizes:f32[256]`
 * **`vk_moe_group_offsets` · `vk_moe_group_offsets.cubin` · grid `[256,1,1]` · 256 threads**
-  `sizes:f32[256], expert_ids:u32[256], out offsets:f32[256], out ends:f32[256]`
-* **`vk_moe_group_sort` · `vk_moe_group_sort.cubin` · grid `[chunks,128,1]` · 128 threads**
-  `experts:u32[chunks,128], prefix:f32[chunks,256], offsets:f32[256], slot_ids:u32[128], out destinations:u32[chunks,128], chunks:u32`
+  `sizes:f32[256], expert_ids:u32[256], counts:u32[256], row_ids:u32[32], out pad_rows:u32[256,32], out offsets:f32[256], out ends:f32[256]`
+* **`vk_moe_group_sort` · `vk_moe_group_sort.cubin` · grid `[chunks,8,1]` · 128 threads**
+  `experts:u32[chunks,128], prefix:f32[chunks,256], bases:f32[32,256], offsets:f32[256], slot_ids:u32[128], out destinations:u32[chunks,128], chunks:u32`
 * **`vk_moe_group_tiles` · `vk_moe_group_tiles.cubin` · grid `[tiles,1,1]` · 256 threads**
   `ends:f32[256], tile_ids:u32[tiles], out tile_expert_ids:u32[tiles], tiles:u32`
-* **`vk_moe_group_clear` · `vk_moe_group_clear.cubin` · grid `[tiles,32,1]` · 256 threads**
+* **`vk_moe_group_init` · `vk_moe_group_init.cubin` · grid `[tiles,32,1]` · 256 threads**
   `tile_ids:u32[tiles,1,1], row_ids:u32[1,32,1], column_ids:u32[1,1,2048], out sorted:e4m3[tiles,32,2048], out scales:f32[32*tiles,16], tiles:u32`
+* **`vk_moe_group_clear` · `vk_moe_group_clear.cubin` · grid `[256,32,1]` · 256 threads**
+  `pad_rows:u32[256,32], column_ids:u32[1,1,2048], io sorted:e4m3[padded_rows,2048], io scales:f32[padded_rows,16], padded_rows:u32`
 * **`vk_moe_pack_e4m3` · `vk_moe_pack_e4m3.cubin` · grid `[tokens,1,1]` · 256 threads**
   `x:e4m3[tokens,1,2048], scale:f32[tokens,1,16], destinations:u32[tokens,8], io sorted:e4m3[padded_rows,2048], io scales:f32[padded_rows,16], tokens:u32, padded_rows:u32`
 * **`vk_moe_fp8_grouped_gate_up_mma` · `vk_moe_fp8_grouped_gate_up_mma.cubin` · grid `[4,tiles,1]` · 128 threads**
@@ -274,4 +280,4 @@ Pad `[T,8]` to `[chunks,128]` with expert 256. Histogram and sort consume the pa
 * **`vk_moe_unpack_bf16` · `vk_moe_unpack_bf16.cubin` · grid `[tokens,8,1]` · 256 threads**
   `sorted:bf16[73728,2048], destinations:u32[tokens,8], out routed:bf16[tokens,8,2048], tokens:u32`
 * **`vk_moe_group_merge` · `vk_moe_group_merge.cubin` · grid `[tokens,1,1]` · 256 threads**
-  `sorted:bf16[73728,2048], destinations:u32[tokens,8], weights:bf16[tokens,8,1], shared:bf16[tokens,2048], shared_gate:bf16[tokens,1], out y:bf16[tokens,2048], tokens:u32`
+  `sorted:bf16[73728,2048], destinations:u32[tokens,8], weights:bf16[tokens,8], shared:bf16[tokens,2048], shared_gate:bf16[tokens,1], out y:bf16[tokens,2048], tokens:u32`

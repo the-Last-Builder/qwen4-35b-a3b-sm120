@@ -1,8 +1,8 @@
 {
   "op_name": "moe_group_counts",
   "dims": {
-    "chunks": {
-      "max": 512,
+    "groups": {
+      "max": 32,
       "min": 1
     }
   },
@@ -11,15 +11,24 @@
       "access": "in",
       "dtype": "f32",
       "kind": "buffer",
-      "name": "hist",
+      "name": "sums",
       "shape": [
-        "chunks",
+        "groups",
         "256"
       ],
       "value_range": {
-        "max": 128.0,
+        "max": 2048.0,
         "min": 0.0
       }
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "bases",
+      "shape": [
+        "8192"
+      ]
     },
     {
       "access": "out",
@@ -31,10 +40,10 @@
       ]
     },
     {
-      "binds_dim": "chunks",
+      "binds_dim": "groups",
       "dtype": "u32",
       "kind": "scalar",
-      "name": "chunks",
+      "name": "groups",
       "positive": true
     }
   ],
@@ -46,10 +55,683 @@
   "math": [
     {
       "axis": 0,
-      "input": "hist",
-      "kind": "sum",
-      "op": "reduce",
-      "out": "counts"
+      "end": "1",
+      "input": "sums",
+      "op": "slice",
+      "out": "head",
+      "start": "0"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "head"
+      ],
+      "op": "pointwise",
+      "out": "zero"
+    },
+    {
+      "axis": 0,
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "op": "concat",
+      "out": "tail"
+    },
+    {
+      "axis": 0,
+      "inputs": [
+        "sums",
+        "tail"
+      ],
+      "op": "concat",
+      "out": "padded"
+    },
+    {
+      "axis": 0,
+      "end": "1",
+      "input": "padded",
+      "op": "slice",
+      "out": "first",
+      "start": "0"
+    },
+    {
+      "const_f64": 0.0,
+      "func": "scale",
+      "inputs": [
+        "first"
+      ],
+      "op": "pointwise",
+      "out": "s0"
+    },
+    {
+      "axis": 0,
+      "end": "1",
+      "input": "padded",
+      "op": "slice",
+      "out": "h0",
+      "start": "0"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s0",
+        "h0"
+      ],
+      "op": "pointwise",
+      "out": "s1"
+    },
+    {
+      "axis": 0,
+      "end": "2",
+      "input": "padded",
+      "op": "slice",
+      "out": "h1",
+      "start": "1"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s1",
+        "h1"
+      ],
+      "op": "pointwise",
+      "out": "s2"
+    },
+    {
+      "axis": 0,
+      "end": "3",
+      "input": "padded",
+      "op": "slice",
+      "out": "h2",
+      "start": "2"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s2",
+        "h2"
+      ],
+      "op": "pointwise",
+      "out": "s3"
+    },
+    {
+      "axis": 0,
+      "end": "4",
+      "input": "padded",
+      "op": "slice",
+      "out": "h3",
+      "start": "3"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s3",
+        "h3"
+      ],
+      "op": "pointwise",
+      "out": "s4"
+    },
+    {
+      "axis": 0,
+      "end": "5",
+      "input": "padded",
+      "op": "slice",
+      "out": "h4",
+      "start": "4"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s4",
+        "h4"
+      ],
+      "op": "pointwise",
+      "out": "s5"
+    },
+    {
+      "axis": 0,
+      "end": "6",
+      "input": "padded",
+      "op": "slice",
+      "out": "h5",
+      "start": "5"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s5",
+        "h5"
+      ],
+      "op": "pointwise",
+      "out": "s6"
+    },
+    {
+      "axis": 0,
+      "end": "7",
+      "input": "padded",
+      "op": "slice",
+      "out": "h6",
+      "start": "6"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s6",
+        "h6"
+      ],
+      "op": "pointwise",
+      "out": "s7"
+    },
+    {
+      "axis": 0,
+      "end": "8",
+      "input": "padded",
+      "op": "slice",
+      "out": "h7",
+      "start": "7"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s7",
+        "h7"
+      ],
+      "op": "pointwise",
+      "out": "s8"
+    },
+    {
+      "axis": 0,
+      "end": "9",
+      "input": "padded",
+      "op": "slice",
+      "out": "h8",
+      "start": "8"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s8",
+        "h8"
+      ],
+      "op": "pointwise",
+      "out": "s9"
+    },
+    {
+      "axis": 0,
+      "end": "10",
+      "input": "padded",
+      "op": "slice",
+      "out": "h9",
+      "start": "9"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s9",
+        "h9"
+      ],
+      "op": "pointwise",
+      "out": "s10"
+    },
+    {
+      "axis": 0,
+      "end": "11",
+      "input": "padded",
+      "op": "slice",
+      "out": "h10",
+      "start": "10"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s10",
+        "h10"
+      ],
+      "op": "pointwise",
+      "out": "s11"
+    },
+    {
+      "axis": 0,
+      "end": "12",
+      "input": "padded",
+      "op": "slice",
+      "out": "h11",
+      "start": "11"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s11",
+        "h11"
+      ],
+      "op": "pointwise",
+      "out": "s12"
+    },
+    {
+      "axis": 0,
+      "end": "13",
+      "input": "padded",
+      "op": "slice",
+      "out": "h12",
+      "start": "12"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s12",
+        "h12"
+      ],
+      "op": "pointwise",
+      "out": "s13"
+    },
+    {
+      "axis": 0,
+      "end": "14",
+      "input": "padded",
+      "op": "slice",
+      "out": "h13",
+      "start": "13"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s13",
+        "h13"
+      ],
+      "op": "pointwise",
+      "out": "s14"
+    },
+    {
+      "axis": 0,
+      "end": "15",
+      "input": "padded",
+      "op": "slice",
+      "out": "h14",
+      "start": "14"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s14",
+        "h14"
+      ],
+      "op": "pointwise",
+      "out": "s15"
+    },
+    {
+      "axis": 0,
+      "end": "16",
+      "input": "padded",
+      "op": "slice",
+      "out": "h15",
+      "start": "15"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s15",
+        "h15"
+      ],
+      "op": "pointwise",
+      "out": "s16"
+    },
+    {
+      "axis": 0,
+      "end": "17",
+      "input": "padded",
+      "op": "slice",
+      "out": "h16",
+      "start": "16"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s16",
+        "h16"
+      ],
+      "op": "pointwise",
+      "out": "s17"
+    },
+    {
+      "axis": 0,
+      "end": "18",
+      "input": "padded",
+      "op": "slice",
+      "out": "h17",
+      "start": "17"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s17",
+        "h17"
+      ],
+      "op": "pointwise",
+      "out": "s18"
+    },
+    {
+      "axis": 0,
+      "end": "19",
+      "input": "padded",
+      "op": "slice",
+      "out": "h18",
+      "start": "18"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s18",
+        "h18"
+      ],
+      "op": "pointwise",
+      "out": "s19"
+    },
+    {
+      "axis": 0,
+      "end": "20",
+      "input": "padded",
+      "op": "slice",
+      "out": "h19",
+      "start": "19"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s19",
+        "h19"
+      ],
+      "op": "pointwise",
+      "out": "s20"
+    },
+    {
+      "axis": 0,
+      "end": "21",
+      "input": "padded",
+      "op": "slice",
+      "out": "h20",
+      "start": "20"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s20",
+        "h20"
+      ],
+      "op": "pointwise",
+      "out": "s21"
+    },
+    {
+      "axis": 0,
+      "end": "22",
+      "input": "padded",
+      "op": "slice",
+      "out": "h21",
+      "start": "21"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s21",
+        "h21"
+      ],
+      "op": "pointwise",
+      "out": "s22"
+    },
+    {
+      "axis": 0,
+      "end": "23",
+      "input": "padded",
+      "op": "slice",
+      "out": "h22",
+      "start": "22"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s22",
+        "h22"
+      ],
+      "op": "pointwise",
+      "out": "s23"
+    },
+    {
+      "axis": 0,
+      "end": "24",
+      "input": "padded",
+      "op": "slice",
+      "out": "h23",
+      "start": "23"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s23",
+        "h23"
+      ],
+      "op": "pointwise",
+      "out": "s24"
+    },
+    {
+      "axis": 0,
+      "end": "25",
+      "input": "padded",
+      "op": "slice",
+      "out": "h24",
+      "start": "24"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s24",
+        "h24"
+      ],
+      "op": "pointwise",
+      "out": "s25"
+    },
+    {
+      "axis": 0,
+      "end": "26",
+      "input": "padded",
+      "op": "slice",
+      "out": "h25",
+      "start": "25"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s25",
+        "h25"
+      ],
+      "op": "pointwise",
+      "out": "s26"
+    },
+    {
+      "axis": 0,
+      "end": "27",
+      "input": "padded",
+      "op": "slice",
+      "out": "h26",
+      "start": "26"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s26",
+        "h26"
+      ],
+      "op": "pointwise",
+      "out": "s27"
+    },
+    {
+      "axis": 0,
+      "end": "28",
+      "input": "padded",
+      "op": "slice",
+      "out": "h27",
+      "start": "27"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s27",
+        "h27"
+      ],
+      "op": "pointwise",
+      "out": "s28"
+    },
+    {
+      "axis": 0,
+      "end": "29",
+      "input": "padded",
+      "op": "slice",
+      "out": "h28",
+      "start": "28"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s28",
+        "h28"
+      ],
+      "op": "pointwise",
+      "out": "s29"
+    },
+    {
+      "axis": 0,
+      "end": "30",
+      "input": "padded",
+      "op": "slice",
+      "out": "h29",
+      "start": "29"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s29",
+        "h29"
+      ],
+      "op": "pointwise",
+      "out": "s30"
+    },
+    {
+      "axis": 0,
+      "end": "31",
+      "input": "padded",
+      "op": "slice",
+      "out": "h30",
+      "start": "30"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s30",
+        "h30"
+      ],
+      "op": "pointwise",
+      "out": "s31"
+    },
+    {
+      "axis": 0,
+      "end": "32",
+      "input": "padded",
+      "op": "slice",
+      "out": "h31",
+      "start": "31"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "s31",
+        "h31"
+      ],
+      "op": "pointwise",
+      "out": "s32"
+    },
+    {
+      "axis": 0,
+      "inputs": [
+        "s0",
+        "s1",
+        "s2",
+        "s3",
+        "s4",
+        "s5",
+        "s6",
+        "s7",
+        "s8",
+        "s9",
+        "s10",
+        "s11",
+        "s12",
+        "s13",
+        "s14",
+        "s15",
+        "s16",
+        "s17",
+        "s18",
+        "s19",
+        "s20",
+        "s21",
+        "s22",
+        "s23",
+        "s24",
+        "s25",
+        "s26",
+        "s27",
+        "s28",
+        "s29",
+        "s30",
+        "s31"
+      ],
+      "op": "concat",
+      "out": "parts"
+    },
+    {
+      "input": "parts",
+      "op": "reshape",
+      "out": "bases",
+      "shape": [
+        "8192"
+      ]
+    },
+    {
+      "input": "s32",
+      "op": "reshape",
+      "out": "counts",
+      "shape": [
+        "256"
+      ]
     }
   ]
 }

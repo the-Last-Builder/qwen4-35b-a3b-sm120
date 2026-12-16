@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_moe_group_swiglu",
-      "sha256": "af3ded5addab248efd3e2e03823da6cafedb54bcc1b571bd8b75cd6726f52c52",
+      "sha256": "ca8a29b19564fd3c63e88d3965acccd7654654d7a9337b11d292040336574327",
       "source": "vk_moe_group_swiglu.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"

@@ -29,6 +29,42 @@
       }
     },
     {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "counts",
+      "shape": [
+        "256"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "row_ids",
+      "shape": [
+        "32"
+      ],
+      "value_range": {
+        "max": 31.0,
+        "min": 0.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "u32",
+      "kind": "buffer",
+      "name": "pad_rows",
+      "shape": [
+        "256",
+        "32"
+      ]
+    },
+    {
       "access": "out",
       "dtype": "f32",
       "kind": "buffer",
@@ -104,6 +140,87 @@
       ],
       "op": "pointwise",
       "out": "ends"
+    },
+    {
+      "const_f64": 32.0,
+      "func": "scale",
+      "inputs": [
+        "offsets"
+      ],
+      "op": "pointwise",
+      "out": "base"
+    },
+    {
+      "const_f64": 32.0,
+      "func": "scale",
+      "inputs": [
+        "sizes"
+      ],
+      "op": "pointwise",
+      "out": "bound"
+    },
+    {
+      "input": "base",
+      "op": "reshape",
+      "out": "bases",
+      "shape": [
+        "256",
+        "1"
+      ]
+    },
+    {
+      "input": "counts",
+      "op": "reshape",
+      "out": "starts",
+      "shape": [
+        "256",
+        "1"
+      ]
+    },
+    {
+      "input": "bound",
+      "op": "reshape",
+      "out": "bounds",
+      "shape": [
+        "256",
+        "1"
+      ]
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "starts",
+        "row_ids"
+      ],
+      "op": "pointwise",
+      "out": "indices"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "bases",
+        "indices"
+      ],
+      "op": "pointwise",
+      "out": "candidates"
+    },
+    {
+      "func": "cmp_lt",
+      "inputs": [
+        "indices",
+        "bounds"
+      ],
+      "op": "pointwise",
+      "out": "valid"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "candidates",
+        "valid"
+      ],
+      "op": "pointwise",
+      "out": "pad_rows"
     }
   ]
 }

@@ -143,7 +143,11 @@ fn graph_roles_profiles_and_layer_counts() {
                     "seq_slots" => var("seqs").clamp(2, 94) + 2,
                     "max_rows" => 8192u64.into(),
                     "row_cap" => 10_240u64.into(),
-                    "padded_rows" => 73_728u64.into(),
+                    "padded_rows" => {
+                        (var("tokens").clamp(0, 32) * 8
+                            + var("tokens").clamp(32, 8192 - 32).ceil_div(4))
+                            * 32
+                    }
                     _ => continue,
                 };
                 assert_eq!(*arg, CallArg::Dim(expected), "{}.{}", op.name, param.name);
@@ -262,13 +266,14 @@ fn graph_roles_profiles_and_layer_counts() {
             "moe_group_offsets",
             "moe_group_sort",
             "moe_group_tiles",
-            "moe_group_clear",
             "moe_pack_e4m3",
             "moe_group_swiglu",
             "moe_fp8_grouped_down_mma",
         ] {
             assert_eq!(count(op), if grouped { 40 } else { 0 }, "{op}");
         }
+        assert_eq!(count("moe_group_init"), usize::from(grouped));
+        assert_eq!(count("moe_group_clear"), if grouped { 39 } else { 0 });
         for op in ["fused_hc_add_norm", "fused_moe_merge_hc_add"] {
             assert_eq!(count(op), if prefill { 0 } else { 40 }, "{op}");
         }
@@ -549,7 +554,7 @@ fn audit_verikernel_certificates() {
             }
         }
     }
-    assert_eq!(kernels.len(), 100);
+    assert_eq!(kernels.len(), 101);
     assert_eq!(graph.modules.len(), kernels.len());
     if strict {
         let deployed: serde_json::Value =
@@ -642,7 +647,7 @@ fn full_batch_workspace_and_state_fit_the_serving_budget() {
         ("mixed", 8192),
         ("wy_w_0", 224),
         ("moe_down_0", 73_728),
-        ("moe_sorted_0", 73_728),
+        ("moe_sorted", 73_728),
         ("moe_sorted_scales", 73_728),
     ] {
         assert_eq!(
@@ -1766,7 +1771,19 @@ fn grouped_experts_pad_routing_but_gather_only_real_destinations() {
         buf: graph.buf_id(name).unwrap(),
         byte_offset: 0u64.into(),
     };
-    let padded_rows = DimExpr::Const(73_728);
+    let padded_rows = tiles.clone() * 32;
+    let groups = tokens.clone().ceil_div(256);
+    for (name, shape) in [
+        ("moe_prefix", [groups.clone(), 4096.into()]),
+        ("moe_group_sums", [groups.clone(), 256.into()]),
+        ("moe_group_bases", [32.into(), 256.into()]),
+        ("moe_pad_rows", [256.into(), 32.into()]),
+    ] {
+        assert_eq!(
+            view.buffers[graph.buf_id(name).unwrap().index()].shape,
+            shape
+        );
+    }
     assert!(graph.buf_id("moe_act").is_none());
     for name in ["moe_gate", "moe_up"] {
         assert_eq!(
@@ -1794,12 +1811,54 @@ fn grouped_experts_pad_routing_but_gather_only_real_destinations() {
                     assert_eq!(args[2], CallArg::Dim(tokens.clone()));
                     &chunks
                 }
-                "moe_group_histogram" | "moe_group_sort" => {
+                "moe_group_histogram" => {
                     assert_eq!(args[0], padded);
+                    assert_eq!(args[2], buffer("moe_hist"));
                     &chunks
+                }
+                "moe_group_prefix" => {
+                    assert_eq!(args[0], buffer("moe_hist"));
+                    assert_eq!(args[1], buffer("moe_prefix"));
+                    assert_eq!(args[2], buffer("moe_group_sums"));
+                    assert_eq!(args[3], CallArg::Dim(chunks.clone()));
+                    &groups
+                }
+                "moe_group_counts" => {
+                    assert_eq!(args[0], buffer("moe_group_sums"));
+                    assert_eq!(args[1], buffer("moe_group_bases"));
+                    assert_eq!(args[2], buffer("moe_counts"));
+                    &groups
+                }
+                "moe_group_offsets" => {
+                    assert_eq!(args[2], buffer("moe_counts"));
+                    assert_eq!(args[3], buffer("moe_ids"));
+                    assert_eq!(args[4], buffer("moe_pad_rows"));
+                    continue;
+                }
+                "moe_group_sort" => {
+                    assert_eq!(args[0], padded);
+                    assert_eq!(args[1], buffer("moe_prefix"));
+                    assert_eq!(args[2], buffer("moe_group_bases"));
+                    assert_eq!(args[5], destinations);
+                    &chunks
+                }
+                "moe_group_init" => {
+                    assert_eq!(layer, 0);
+                    assert_eq!(args[3], buffer("moe_sorted"));
+                    assert_eq!(args[4], buffer("moe_sorted_scales"));
+                    &tiles
+                }
+                "moe_group_clear" => {
+                    assert!(layer > 0);
+                    assert_eq!(args[0], buffer("moe_pad_rows"));
+                    assert_eq!(args[2], buffer("moe_sorted"));
+                    assert_eq!(args[3], buffer("moe_sorted_scales"));
+                    &padded_rows
                 }
                 "moe_pack_e4m3" => {
                     assert_eq!(args[2], destinations);
+                    assert_eq!(args[3], buffer("moe_sorted"));
+                    assert_eq!(args[4], buffer("moe_sorted_scales"));
                     assert_eq!(args[5], CallArg::Dim(tokens.clone()));
                     &padded_rows
                 }
@@ -1819,7 +1878,7 @@ fn grouped_experts_pad_routing_but_gather_only_real_destinations() {
                     let path = format!(
                         "model.language_model.layers.{layer}.mlp.experts.{projection}_proj"
                     );
-                    assert_eq!(args[0], buffer(&format!("moe_sorted_{layer}")));
+                    assert_eq!(args[0], buffer("moe_sorted"));
                     assert_eq!(args[1], buffer("moe_tile_experts"));
                     assert_eq!(args[2], buffer("moe_sorted_scales"));
                     assert_eq!(args[3], buffer(&format!("{path}.weight")));
@@ -1846,7 +1905,7 @@ fn grouped_experts_pad_routing_but_gather_only_real_destinations() {
                     assert_eq!(args[2], buffer("moe_act_scale"));
                     &tiles
                 }
-                "moe_group_clear" | "moe_group_tiles" => &tiles,
+                "moe_group_tiles" => &tiles,
                 _ => continue,
             };
             assert_eq!(args.last(), Some(&CallArg::Dim(dim.clone())));

@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_moe_group_histogram",
-      "sha256": "535e303c1f8fffdf895ecc0d8da2e12ad8c28daa5985e4c345958a39f2974152",
+      "sha256": "f620edfe883d0f6c26239964f2eb8bcb0274930dcb6be21e7a921517406eda98",
       "source": "vk_moe_group_histogram.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -26,7 +26,7 @@
               "Param": 3
             },
             {
-              "Const": 256
+              "Const": 16
             },
             {
               "Const": 1

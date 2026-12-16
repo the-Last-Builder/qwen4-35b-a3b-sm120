@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_moe_group_offsets",
-      "sha256": "bae18ed3ce967c1a0a036618510d98240f7ad89b7c1ba89ce54e913e9d20e1ed",
+      "sha256": "c94cdaf641c7d76c38f7f7a19a218bd77ef27919ad83267e34c64e87eac6d290",
       "source": "vk_moe_group_offsets.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -77,6 +77,36 @@
               "Slice": {
                 "resource": {
                   "Param": 3
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 4
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 5
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
+              "Slice": {
+                "resource": {
+                  "Param": 6
                 },
                 "byte_offset": {
                   "Const": 0
