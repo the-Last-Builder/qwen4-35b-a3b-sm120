@@ -186,9 +186,9 @@
       "variant": "prefill",
       "symbol": "vk_gdn_wy_pack_chunk_fast",
       "cubin": "vk_gdn_wy_pack_chunk_fast.cubin",
-      "cubin_sha256": "9b847ae88a4e3e105ffac52e45eca3098dc97e796a85cff9e0d5fb48492e028c",
+      "cubin_sha256": "eb223283c40ad0a8c789a0a20986a63b2622912a173ec76aa29398172373203b",
       "vkcert": "vk_gdn_wy_pack_chunk_fast.cubin.vkcert.json",
-      "vkcert_sha256": "1e3b036cbcada2b0ccee4946a72fb66e04a1efa9b4e01443518adf065245af32",
+      "vkcert_sha256": "88b4cfb85197553062f117c5d6939632f51306a3247fd35b3980a7ce2d29281e",
       "candidate": "vk_gdn_wy_pack_chunk_fast.candidate.json",
       "params": [
         "qk",
@@ -215,7 +215,7 @@
         1,
         1
       ],
-      "regs": 64,
+      "regs": 40,
       "spills": 0
     },
     {

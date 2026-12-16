@@ -393,81 +393,153 @@ pub(super) fn pack(fast: bool) -> Kernel {
     let tid = k.tid_x();
     let scale = 1. / 128_f64.sqrt();
     if fast {
-        // Each half CTA owns one of the two value heads sharing Q and K.
-        // Lane j reads one feature for eight tokens and writes each transposed
-        // panel in a single 16-byte store, without a shared-memory exchange.
-        let side = k.shr_u32_imm(tid, 7);
-        let j = k.and_b32_imm(tid, 127);
+        // Transposed panels: each CTA owns 16 features of all 64 tokens
+        // for two value heads. Adjacent warps produce even/odd tokens.
+        // Derive the producer coordinates from the flat scalar index so
+        // the shared-memory proof can substitute the writing thread.
+        let scalar = k.mul_lo_u32_imm(tid, 8);
+        let warp = k.shr_u32_imm(scalar, 8);
+        let lane = k.and_b32_imm(scalar, 255);
+        let lane = k.shr_u32_imm(lane, 3);
+        let group = k.and_b32_imm(lane, 7);
+        let pair = k.shr_u32_imm(warp, 1);
+        let parity = k.and_b32_imm(warp, 1);
+        let t = k.mad_lo_u32_imm(group, 2, parity);
+        let t = k.mad_lo_u32_imm(pair, 16, t);
+        let side = k.shr_u32_imm(lane, 4);
+        let vector = k.shr_u32_imm(lane, 3);
+        let vector = k.and_b32_imm(vector, 1);
+        let vector = k.mad_lo_u32_imm(tile, 2, vector);
+        let j = k.mul_lo_u32_imm(vector, 8);
         let head = k.mad_lo_u32_imm(h, 2, side);
         let bh = k.mad_lo_u32_imm(c, 32, head);
         let qh = k.mad_lo_u32_imm(c, 16, h);
-        let qcol = k.mad_lo_u32_imm(h, 128, j);
-        let vcol = k.mad_lo_u32_imm(head, 128, j);
+        let it = k.mad_lo_u32_imm(c, 64, t);
+        let row = id_at(&mut k, rows, it);
+        let valid = k.setp_lt_u32(row, tokens);
         let zero = k.const_f32(0.);
+        let qcol = k.mad_lo_u32_imm(h, 128, j);
+        let qp = k.global_addr_2d(qk, row, 16384, qcol, 4);
+        let kp = k.add_u64_imm(qp, 8192);
+        let ks = [0, 16].map(|off| k.ld_global_v4_f32(kp, off));
+        let keys: [_; 8] = std::array::from_fn(|i| k.selp_f32(ks[i / 4][i % 4], zero, valid));
+        // The coverage proof needs the reader warp and lane bits separately.
+        let warp = k.shr_u32_imm(tid, 5);
+        let lane = k.and_b32_imm(tid, 31);
+        let group = k.and_b32_imm(lane, 7);
+        let side = k.shr_u32_imm(lane, 4);
+        let vector = k.shr_u32_imm(lane, 3);
+        let vector = k.and_b32_imm(vector, 1);
+        let vector = k.mad_lo_u32_imm(tile, 2, vector);
+        let out_j = k.mul_lo_u32_imm(vector, 8);
+        let out_head = k.mad_lo_u32_imm(qh, 2, side);
+
+        // Compact Q/K instead partitions the tokens: four warps pack eight
+        // full rows, with each half-warp writing one 128-feature row.
+        let compact = k.setp_lt_u32_imm(tid, 128);
+        k.if_then(compact, |k| {
+            let local = k.and_b32_imm(tid, 127);
+            let r = k.shr_u32_imm(local, 4);
+            let t = k.mad_lo_u32_imm(tile, 8, r);
+            let it = k.mad_lo_u32_imm(c, 64, t);
+            let row = id_at(k, rows, it);
+            let valid = k.setp_lt_u32(row, tokens);
+            let lane = k.and_b32_imm(tid, 15);
+            let col = k.mad_lo_u32_imm(h, 16, lane);
+            let src = k.global_addr_2d(qk, row, 16384, col, 32);
+            let panel = k.mad_lo_u32_imm(qh, 8, tile);
+            let group = k.shr_u32_imm(local, 6);
+            let vector = k.and_b32_imm(tid, 63);
+            let panel = k.mad_lo_u32_imm(panel, 2, group);
+            for (n, out) in outs[..2].iter().enumerate() {
+                let xs = [0, 16].map(|off| k.ld_global_v4_f32(src, n as i32 * 8192 + off));
+                let data = std::array::from_fn(|i| {
+                    let x = k.selp_f32(xs[i / 4][i % 4], zero, valid);
+                    if n == 0 {
+                        k.mul_f32_imm(x, scale as f32)
+                    } else {
+                        x
+                    }
+                });
+                let p = k.global_addr_2d(*out, panel, 1024, vector, 16);
+                store8(k, p, 0, data);
+            }
+        });
+
+        let vcol = k.mad_lo_u32_imm(head, 128, j);
+        let vp = k.global_addr_2d(qkv, row, 16384, vcol, 2);
+        let values = load8(&mut k, vp, 8192).map(|v| k.selp_f32(v, zero, valid));
         let end = k.const_u32(63);
         let last = k.mad_lo_u32_imm(bh, 64, end);
         let total = load_f32(&mut k, logs, last);
-        let mut panel = [[zero; 8]; 3];
-        for offset in 0..8 {
-            let r = k.const_u32(offset);
-            let t = k.mad_lo_u32_imm(tile, 8, r);
-            let it = k.mad_lo_u32_imm(c, 64, t);
-            let row = id_at(&mut k, rows, it);
-            let valid = k.setp_lt_u32(row, tokens);
-            let qp = k.global_addr_2d(qk, row, 16384, qcol, 4);
-            let kp = k.add_u64_imm(qp, 8192);
-            let vp = k.global_addr_2d(qkv, row, 16384, vcol, 2);
-            let vp = k.add_u64_imm(vp, 8192);
-            let i = k.mad_lo_u32_imm(bh, 64, t);
-            let g = load_f32(&mut k, logs, i);
-            let b = load_f32(&mut k, beta, i);
-            let d = gdn::exp(&mut k, g);
-            let diff = k.sub_f32(total, g);
-            let diff = k.min_f32(diff, zero);
-            let suffix = gdn::exp(&mut k, diff);
-            let bd = k.mul_f32(b, d);
-            let y = k.ld_global_f32(kp);
-            let z = k.ld_global_bf16_as_f32(vp);
-            let key = k.selp_f32(y, zero, valid);
-            let v = k.selp_f32(z, zero, valid);
-            panel[0][offset as usize] = k.mul_f32(bd, key);
-            panel[1][offset as usize] = k.mul_f32(b, v);
-            panel[2][offset as usize] = k.mul_f32(suffix, key);
+        let i = k.mad_lo_u32_imm(bh, 64, t);
+        let g = load_f32(&mut k, logs, i);
+        let b = load_f32(&mut k, beta, i);
+        let d = gdn::exp(&mut k, g);
+        let diff = k.sub_f32(total, g);
+        let diff = k.min_f32(diff, zero);
+        let suffix = gdn::exp(&mut k, diff);
+        let bd = k.mul_f32(b, d);
+
+        // Swap the warp and feature axes. Separate planes keep each shared
+        // access at 32 consecutive words and each reader's source static.
+        let panels = [
+            ("w", outs[2], bd, keys),
+            ("u", outs[3], b, values),
+            ("kt", scales[0], suffix, keys),
+        ]
+        .map(|(name, out, coeff, src)| {
+            let planes = std::array::from_fn::<_, 8, _>(|n| {
+                let sm = k.declare_shared(format!("{name}_{n}"), SmemAlign::B16, "f32", 4, 256);
+                let base = k.smem_base(&sm);
+                let dst = k.mad_lo_u32_imm(tid, 4, base);
+                let product = k.mul_f32(coeff, src[n]);
+                k.st_shared_f32(dst, product);
+                base
+            });
+            (planes, out)
+        });
+        k.bar_sync();
+
+        // A warp reads one feature from each producer warp. Each group of
+        // eight lanes stores 16 adjacent BF16 tokens in one 32-byte sector.
+        let col = k.add_u32(out_j, warp);
+        let col = k.mad_lo_u32_imm(out_head, 128, col);
+        for n in 0..8 {
+            let active = k.setp_eq_u32_imm(warp, n);
+            k.if_then(active, |k| {
+                for (planes, out) in panels {
+                    let p = k.global_addr_2d(out, col, 128, group, 4);
+                    for part in 0..4 {
+                        let [lo, hi] = [0, 1].map(|i| {
+                            let writer = k.add_u32_imm(lane, (2 * part + i) * 32);
+                            let p = k.mad_lo_u32_imm(writer, 4, planes[n as usize]);
+                            k.ld_shared_f32(p)
+                        });
+                        let value = k.cvt_rn_bf16x2_f32(hi, lo);
+                        let ptr = k.add_u64_imm(p, part as u64 * 32);
+                        k.st_global_b32(ptr, value);
+                    }
+                }
+            });
         }
-        // Each half writes four disjoint Q/K rows for the shared head.
-        let group = k.mad_lo_u32_imm(tile, 2, side);
-        for offset in 0..4 {
-            let r = k.const_u32(offset);
-            let t = k.mad_lo_u32_imm(group, 4, r);
-            let it = k.mad_lo_u32_imm(c, 64, t);
-            let row = id_at(&mut k, rows, it);
-            let valid = k.setp_lt_u32(row, tokens);
-            let qp = k.global_addr_2d(qk, row, 16384, qcol, 4);
-            let x = k.ld_global_f32(qp);
-            let q = k.selp_f32(x, zero, valid);
-            let q = k.mul_f32_imm(q, scale as f32);
-            let kp = k.add_u64_imm(qp, 8192);
-            let y = k.ld_global_f32(kp);
-            let key = k.selp_f32(y, zero, valid);
-            let i = k.mad_lo_u32_imm(qh, 64, t);
-            let dst = k.mad_lo_u32_imm(i, 128, j);
-            store(&mut k, outs[0], dst, q);
-            store(&mut k, outs[1], dst, key);
-        }
-        let col = k.mad_lo_u32_imm(bh, 128, j);
-        for (out, data) in [outs[2], outs[3], scales[0]].into_iter().zip(panel) {
-            let p = k.global_addr_2d(out, col, 128, tile, 16);
-            store8(&mut k, p, 0, data);
-        }
-        let leader = k.setp_lt_u32_imm(tid, 2);
+
+        // One thread in each of eight CTAs writes four adjacent FP32 decays.
+        let leader = k.setp_eq_u32_imm(tid, 0);
         let tail = k.setp_eq_u32_imm(tile, 7);
         let write = k.and_pred(leader, tail);
+        let first = k.setp_lt_u32_imm(h, 8);
+        let write = k.and_pred(write, first);
         k.if_then(write, |k| {
-            let h = k.mad_lo_u32_imm(qh, 2, tid);
-            let i = k.mad_lo_u32_imm(h, 64, end);
-            let g = load_f32(k, logs, i);
-            let value = gdn::exp(k, g);
-            store_f32(k, decay, h, value);
+            let group = k.mad_lo_u32_imm(c, 8, h);
+            let p = k.global_addr_1d(logs, group, 1024);
+            let values = std::array::from_fn(|i| {
+                let src = k.add_u64_imm(p, 252 + i as u64 * 256);
+                let g = k.ld_global_f32(src);
+                gdn::exp(k, g)
+            });
+            let dst = k.global_addr_1d(decay, group, 16);
+            k.st_global_v4_f32(dst, 0, values);
         });
     } else {
         let it = k.mad_lo_u32_imm(c, 64, tile);
@@ -1595,11 +1667,28 @@ mod tests {
         assert_eq!(fast.spec.params[1]["shape"][0], "4097");
         assert_eq!(fast.launch.grid, ["chunks", "16", "8"]);
         assert_eq!(fast.launch.block, [256, 1, 1]);
-        for p in &fast.spec.params[5..10] {
+        for (i, p) in fast.spec.params[5..10].iter().enumerate() {
             assert_eq!(p["dtype"], "bf16");
+            let shape = if i < 2 {
+                ["chunks", "16", "16", "512"]
+            } else {
+                ["chunks", "32", "128", "64"]
+            };
+            assert_eq!(p["shape"], serde_json::json!(shape));
         }
-        assert_eq!(fast.ptx.matches("st.global.v4.b32").count(), 3);
-        assert!(!fast.ptx.contains(".shared"));
+        for (op, count) in [
+            ("ld.global.v4.f32", 6),
+            ("ld.global.v4.b32", 1),
+            ("ld.global.b16", 0),
+            ("st.global.v4.b32", 2),
+            ("st.global.v4.f32", 1),
+            ("st.global.b32", 8 * 3 * 4),
+            ("st.global.b16", 0),
+            ("cvt.rn.bf16x2.f32", 8 + 8 * 3 * 4),
+            ("bar.sync", 1),
+        ] {
+            assert_eq!(fast.ptx.matches(op).count(), count, "{op}");
+        }
         for valid in [1, 13, 63, 64] {
             let mut shared = vec![f32::NAN; C * D];
             let mut transposed = vec![f32::NAN; 2 * C * D];
@@ -1611,18 +1700,37 @@ mod tests {
                 }
             };
             for tile in 0..8 {
+                let mut planes = [[f32::NAN; 256]; 8];
                 for tid in 0..256 {
-                    let head = tid / D;
-                    let j = tid % D;
-                    for i in 0..8 {
-                        let dst = (head * D + j) * C + tile * 8 + i;
-                        assert!(transposed[dst].is_nan());
-                        transposed[dst] = value(head, tile * 8 + i, j);
+                    if tid < 128 {
+                        let t = tile * 8 + tid / 16;
+                        for j in 0..8 {
+                            let feature = (tid % 16) * 8 + j;
+                            let dst = (tile * 2 + tid / 64) * 512 + tid % 64 * 8 + j;
+                            assert!(shared[dst].is_nan());
+                            shared[dst] = value(0, t, feature);
+                        }
                     }
-                    for i in 0..4 {
-                        let t = (tile * 2 + head) * 4 + i;
-                        assert!(shared[t * D + j].is_nan());
-                        shared[t * D + j] = value(0, t, j);
+                    let warp = tid / 32;
+                    let lane = tid % 32;
+                    let token = warp / 2 * 16 + lane % 8 * 2 + warp % 2;
+                    let col = tile * 16 + lane / 8 % 2 * 8;
+                    for (j, plane) in planes.iter_mut().enumerate() {
+                        plane[tid] = value(lane / 16, token, col + j);
+                    }
+                }
+                for (warp, plane) in planes.iter().enumerate() {
+                    for lane in 0..32 {
+                        let col = tile * 16 + lane / 8 % 2 * 8 + warp;
+                        for part in 0..4 {
+                            let t = part * 16 + lane % 8 * 2;
+                            let dst = (lane / 16 * D + col) * C + t;
+                            assert_eq!(dst % 16, lane % 8 * 2);
+                            for i in 0..2 {
+                                assert!(transposed[dst + i].is_nan());
+                                transposed[dst + i] = plane[(2 * part + i) * 32 + lane];
+                            }
+                        }
                     }
                 }
             }
