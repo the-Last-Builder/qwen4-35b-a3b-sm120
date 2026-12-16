@@ -2,7 +2,7 @@
   "op_name": "moe_group_histogram",
   "dims": {
     "chunks": {
-      "max": 256,
+      "max": 512,
       "min": 1
     }
   },

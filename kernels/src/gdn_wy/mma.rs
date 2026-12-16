@@ -289,7 +289,7 @@ pub(super) fn project() -> Kernel {
     let mat = s.bf16(&mut k, "matrix_bf16", &STATE, "in");
     let v = s.bf16(&mut k, "v_new", &RESULT, "out");
     let prior = s.bf16(&mut k, "prior", &RESULT, "out");
-    s.dim(&mut k, "seqs", 1, COMPACT_SLOTS);
+    s.dim(&mut k, "seqs", 1, MAX_BATCH_SEQS);
     let block = k.ctaid_x();
     let n = k.ctaid_y();
     let bh = k.shr_u32_imm(block, 2);
@@ -389,7 +389,7 @@ pub(super) fn update() -> Kernel {
     );
     let mirror = s.bf16(&mut k, "matrix_bf16", &STATE, "out");
     let o = s.bf16(&mut k, "o_chunk", &XS, "out");
-    s.dim(&mut k, "seqs", 1, COMPACT_SLOTS);
+    s.dim(&mut k, "seqs", 1, MAX_BATCH_SEQS);
     let block = k.ctaid_x();
     let n = k.ctaid_y();
     let bh = k.shr_u32_imm(block, 2);

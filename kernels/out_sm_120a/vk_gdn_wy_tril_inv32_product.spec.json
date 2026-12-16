@@ -2,7 +2,7 @@
   "op_name": "gdn_wy_tril_inv32_product",
   "dims": {
     "chunks": {
-      "max": 96,
+      "max": 224,
       "min": 1
     }
   },

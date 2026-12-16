@@ -6,6 +6,6 @@
   "multicast_verified": false,
   "ptx_sha256": "1008775dd6d672ee764a94a461a271617af6ad21103f4a7bd25a2168f16f44d0",
   "solver": "dual",
-  "spec_sha256": "0abb19b96c7169e598db7f6785e012f7c425a2d40aef0067464bdab43811408a",
+  "spec_sha256": "e0484dade05918a9340786519279966ff295b356aec24b541412bcd03df58ded",
   "target_sm": "sm_120a"
 }

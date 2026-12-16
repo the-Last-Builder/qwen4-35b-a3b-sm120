@@ -9,7 +9,8 @@ pub const VOCAB: u32 = 248320;
 pub const MAX_TOKENS: u32 = 32768;
 // Only fixed indexed views require the serving batch cap. Independent dynamic
 // launches (including grouped activation quantization) can have more rows.
-pub const MAX_BATCH_TOKENS: u32 = 4096;
+pub const MAX_BATCH_TOKENS: u32 = 8192;
+pub const MAX_BATCH_SEQS: u32 = 96;
 pub const SLOT_STRIDE_BYTES: u32 = 64_552_960;
 pub const EPSILON: f32 = 1e-6;
 

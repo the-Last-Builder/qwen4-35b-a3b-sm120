@@ -2,7 +2,7 @@
 use crate::{
     Qwen4Config,
     config::{
-        CONTEXT, HIDDEN, MAX_BATCH_SEQS, MAX_BATCH_TOKENS, MAX_KV_PAGES, MAX_SEQ_SLOTS,
+        CONTEXT, EXPERTS, MAX_BATCH_SEQS, MAX_BATCH_TOKENS, MAX_KV_PAGES, MAX_SEQ_SLOTS,
         RuntimeOptions, VOCAB,
     },
     ple::SlotHistory,
@@ -12,7 +12,7 @@ use makos::model::{
     BatchRole, InputRole, OutputRole, ServingBindings, StepBatch, StepDispatch, StepInputs,
 };
 use makos::step::{BufId, DType, DimExpr, StepBuilder, VarId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 pub const PREFILL: &str = "prefill";
@@ -26,7 +26,6 @@ pub const QSA_SPLIT_GROUPS: u64 = 513u64.div_ceil(QSA_SPLITS);
 const TOKENS: &str = "tokens";
 const SEQS: &str = "seqs";
 const KV_POOL_PAGES_M1: &str = "kv_pool_pages_m1";
-const PER_SEQ_SLOTS: &str = "per_seq_slots";
 const PER_SEQ_SLOTS_M1: &str = "per_seq_slots_m1";
 const GDN_DIRECT_DESTS: &str = "gdn_direct_dests";
 const GROUPS: &str = "groups";
@@ -34,8 +33,8 @@ const MAX_GROUPS: &str = "max_groups";
 const GROUP_STRIDE: &str = "group_stride";
 const MOE_IDS: &str = "moe_ids";
 const CEIL_TILES: &str = "ceil_tiles";
-// The longest iota is the column index for clearing a 2048-wide FP8 tile.
-const MOE_ID_COUNT: u64 = HIDDEN;
+// Tile IDs outnumber the 2048 column IDs used by the clear kernel.
+pub const MAX_MOE_TILES: u64 = 4 * MAX_BATCH_TOKENS.div_ceil(16) + EXPERTS;
 const TILE_COUNTS: u64 = MAX_BATCH_TOKENS * 8 + 1;
 const COMPLETED: &str = "completed_groups";
 const PAGES: &str = "page_table";
@@ -56,7 +55,8 @@ const CHUNKS: &str = "gdn_chunks";
 const DEPTHS: &str = "gdn_num_chunks";
 pub const CHUNK: usize = 64;
 const INVERSE_INDICES: usize = 32 * (1 + 2 + 4 + 8 + 16);
-pub const DEPTH_SLOTS: usize = MAX_BATCH_SEQS + 1;
+// The one-past-end row of the largest certified K/V plane can never be written.
+const NULL_KV_ROW: u32 = (MAX_KV_PAGES - 1) * 660 + 64;
 
 pub struct WyInputs {
     pub chunks: VarId,
@@ -133,7 +133,7 @@ pub struct Batch {
     pub tokens: VarId,
     pub seqs: VarId,
     pub kv_pool_pages_m1: VarId,
-    pub per_seq_slots: VarId,
+    pub qsa_rows: DimExpr,
     pub per_seq_slots_m1: VarId,
     pub groups: VarId,
     pub max_groups: VarId,
@@ -184,9 +184,9 @@ impl Batch {
         let limit = options.max_batch_tokens as u64;
         let tokens = b.var(TOKENS, limit);
         let seqs = b.var(SEQS, options.max_batch_seqs as u64);
-        // The builder offers minima of zero or one. Configuration and the
-        // native OpSpecs require at least two slots, including slot zero.
-        let per_seq_slots = b.var(PER_SEQ_SLOTS, u64::from(MAX_SEQ_SLOTS));
+        // These tables use packed sequence indices, not physical slot IDs.
+        // The certified minimum is two rows. Reuse the existing graph bucket.
+        let qsa_rows = DimExpr::var(seqs).clamp(2, MAX_BATCH_SEQS as u64 - 2) + 2;
         let groups = b.var(GROUPS, limit);
         let completed_groups = b.var_from_zero(COMPLETED, limit);
         let capacity = score_capacity(options.max_model_len);
@@ -200,7 +200,7 @@ impl Batch {
             tokens,
             seqs,
             kv_pool_pages_m1: b.var_from_zero(KV_POOL_PAGES_M1, u64::from(MAX_KV_PAGES - 1)),
-            per_seq_slots,
+            qsa_rows: qsa_rows.clone(),
             per_seq_slots_m1: b.var(PER_SEQ_SLOTS_M1, u64::from(MAX_SEQ_SLOTS - 1)),
             groups,
             max_groups,
@@ -231,9 +231,9 @@ impl Batch {
             last: b.input("index_last", U32, [seqs]),
             completed: b.input("completed", U32, [groups]),
             ik_rows: b.input("ik_rows", U32, [groups]),
-            i_rows: b.input("i_rows", U32, [per_seq_slots, max_groups]),
+            i_rows: b.input("i_rows", U32, [qsa_rows.clone(), max_groups.into()]),
             ranks: b.input("ranks", U32, [max_groups]),
-            group_rows: b.input("group_rows", U32, [per_seq_slots, stride]),
+            group_rows: b.input("group_rows", U32, [qsa_rows, stride.into()]),
             counts: b.input("counts", U32, [tokens]),
             tails: b.input("tails", U32, [tokens]),
             kv_lens: b.input("kv_lens", U32, [tokens]),
@@ -244,7 +244,7 @@ impl Batch {
             ),
             split_kv_lens: b.input("split_kv_lens", U32, [s.clone(), QSA_SPLITS.into()]),
             split_active: b.input("split_active", U32, [s.clone(), QSA_SPLITS.into()]),
-            moe_ids: b.input(MOE_IDS, U32, [MOE_ID_COUNT]),
+            moe_ids: b.input(MOE_IDS, U32, [MAX_MOE_TILES]),
             ceil_tiles: b.input(CEIL_TILES, F32, [TILE_COUNTS]),
             logits: b.output(LOGITS, F32, [s, VOCAB.into()]),
             sampled: b.output(SAMPLED, U32, [seqs]),
@@ -324,7 +324,7 @@ struct Segment<'a> {
     len: u32,
     slot: u32,
     pages: &'a [u32],
-    pad_offset: u32,
+    duplicate_pad: bool,
 }
 
 fn segments<'a>(batch: &'a StepBatch, options: RuntimeOptions) -> Option<Vec<Segment<'a>>> {
@@ -348,9 +348,16 @@ fn segments<'a>(batch: &'a StepBatch, options: RuntimeOptions) -> Option<Vec<Seg
     let mut result = Vec::with_capacity(s);
     let mut start = 0;
     let mut active = BTreeSet::new();
-    let mut writers = BTreeSet::new();
-    let mut readers = BTreeSet::new();
-    let mut pad_pages = BTreeMap::new();
+    // A byte per physical page bounds alias checking to one pass even when
+    // tens of thousands of read-only prefix pages are shared across requests.
+    #[derive(Clone, Copy)]
+    enum PageAccess {
+        Unused,
+        Read,
+        Write,
+        Padding,
+    }
+    let mut access = vec![PageAccess::Unused; page_bound as usize];
     for (i, row) in pages.chunks_exact(stride).enumerate() {
         let end = batch.seq_lens[i];
         let len = batch.query_lens[i];
@@ -383,21 +390,23 @@ fn segments<'a>(batch: &'a StepBatch, options: RuntimeOptions) -> Option<Vec<Seg
         } else {
             end.div_ceil(32) as usize
         };
-        let mut pad_offset = 0;
+        let mut duplicate_pad = false;
         for (j, &page) in row[..used].iter().enumerate() {
-            if page >= page_bound {
-                return None;
-            }
-            if slot == 0 {
-                // A graph bucket can repeat one isolated page. KV scatter still
-                // requires unique rows; at most 31 sequences share a 32-row page.
-                let next = pad_pages.entry(page).or_insert(0);
-                pad_offset = *next;
-                *next += 1;
-            } else if j < (base / 32) as usize {
-                readers.insert(page);
-            } else if !writers.insert(page) {
-                return None;
+            let entry = access.get_mut(page as usize)?;
+            let use_as = if slot == 0 {
+                PageAccess::Padding
+            } else if j < (base / TOKENS_PER_PAGE) as usize {
+                PageAccess::Read
+            } else {
+                PageAccess::Write
+            };
+            match (*entry, use_as) {
+                (PageAccess::Unused, _) => *entry = use_as,
+                (PageAccess::Read, PageAccess::Read) => (),
+                // Every pad attends to key zero. Even when graph warmup repeats
+                // one isolated page more than 32 times, write its K/V only once.
+                (PageAccess::Padding, PageAccess::Padding) => duplicate_pad = true,
+                _ => return None,
             }
         }
         result.push(Segment {
@@ -406,16 +415,11 @@ fn segments<'a>(batch: &'a StepBatch, options: RuntimeOptions) -> Option<Vec<Seg
             len,
             slot: if len == 0 { 0 } else { slot },
             pages: row,
-            pad_offset,
+            duplicate_pad,
         });
         start += len;
     }
-    (start as usize == t
-        && readers.is_disjoint(&writers)
-        && pad_pages
-            .keys()
-            .all(|page| !readers.contains(page) && !writers.contains(page)))
-    .then_some(result)
+    (start as usize == t).then_some(result)
 }
 
 // Reserve compact slot zero. Each state row occupies two 8192-byte chunks.
@@ -481,12 +485,19 @@ fn convolution(
     out.set_u32_slice(format!("{prefix}_taps"), &taps);
 }
 
+// Claim a recycled StepInputs payload before writing little-endian words.
+// Supplying a fresh Vec via set_bytes grows the pool on every decode step.
+fn u32_payload<'a>(out: &'a mut StepInputs, name: &str, words: usize) -> &'a mut Vec<u8> {
+    out.set_u32_slice(name, &[]);
+    let bytes = out.buffers.entry(name.into()).or_default();
+    bytes.reserve(words * 4);
+    bytes
+}
+
 // A launch already points at the layer within frame zero. Only head IDs
 // cross the ABI; the two device passes derive all 128 rows from one ID.
 fn direct_destinations(out: &mut StepInputs, segments: &[Segment<'_>]) {
-    out.set_u32_slice(GDN_DIRECT_DESTS, &[]);
-    let bytes = out.buffers.entry(GDN_DIRECT_DESTS.into()).or_default();
-    bytes.reserve(segments.len() * 32 * 4);
+    let bytes = u32_payload(out, GDN_DIRECT_DESTS, segments.len() * 32);
     for seg in segments {
         if seg.slot == 0 {
             bytes.resize(bytes.len() + 32 * 4, 0);
@@ -636,50 +647,57 @@ fn split_attention(out: &mut StepInputs, lengths: &[u32]) {
     let seqs = lengths.len();
     const SPLITS: usize = QSA_SPLITS as usize;
     const GROUPS: usize = QSA_SPLIT_GROUPS as usize;
-    let mut indices = vec![0; seqs * SPLITS * GROUPS];
-    let mut lens = vec![0; seqs * SPLITS];
-    for (t, &len) in lengths.iter().enumerate() {
-        for rank in 0..len.div_ceil(4) {
-            let split = t * SPLITS + rank as usize % SPLITS;
-            indices[split * GROUPS + rank as usize / SPLITS] = rank;
-            lens[split] += (len - 4 * rank).min(4);
+    // A full round contributes four keys to every split. The last round
+    // adds at most one more group, so each index row is a fixed prefix.
+    let ranks: [[_; GROUPS]; SPLITS] = std::array::from_fn(|split| {
+        std::array::from_fn(|i| ((i * SPLITS + split) as u32).to_le_bytes())
+    });
+    let indices = u32_payload(out, "split_indices", seqs * SPLITS * GROUPS);
+    let mut lens = Vec::with_capacity(seqs * SPLITS);
+    let mut active = Vec::with_capacity(seqs * SPLITS);
+    for &len in lengths {
+        let rounds = len / (4 * SPLITS as u32);
+        let tail = len % (4 * SPLITS as u32);
+        for (split, row) in ranks.iter().enumerate() {
+            let n = 4 * rounds + tail.saturating_sub(split as u32 * 4).min(4);
+            let end = indices.len() + GROUPS * 4;
+            indices.extend_from_slice(row[..n.div_ceil(4) as usize].as_flattened());
+            indices.resize(end, 0);
+            // Empty splits read key zero and get zero mass during the merge.
+            active.push(u32::from(n != 0));
+            lens.push(n.max(1));
         }
     }
-    // Attention requires a nonempty row: a dummy split reads key zero, then
-    // receives exactly zero mass in the merge, including for a one-key row.
-    let active: Vec<_> = lens.iter().map(|&n| u32::from(n != 0)).collect();
-    for n in &mut lens {
-        *n = (*n).max(1);
-    }
-    out.set_u32_slice("split_indices", &indices);
     out.set_u32_slice("split_kv_lens", &lens);
     out.set_u32_slice("split_active", &active);
 }
 
-// Start with a recycled StepInputs payload. Supplying a fresh Vec via set_bytes
-// would grow the runner's recycled buffer pool on every decode step.
 fn group_table(
     out: &mut StepInputs,
     name: &str,
     segments: &[Segment<'_>],
-    slots: u32,
     stride: usize,
     scale: u32,
 ) {
-    out.set_u32_slice(name, &[]);
-    let rows = out.buffers.entry(name.to_owned()).or_default();
-    rows.resize(slots as usize * stride * 4, 0);
+    let words = segments.len().max(2) * stride;
+    let rows = u32_payload(out, name, words);
     for (s, seg) in segments.iter().enumerate() {
-        if seg.len == 0 {
-            continue;
+        if seg.len != 0 {
+            // A physical page supplies eight consecutive group codes. Append
+            // whole vectors directly, then zero only the unused row suffix.
+            let groups = ((seg.base + seg.len) / 4) as usize;
+            for &page in &seg.pages[..groups / 8] {
+                let base = scale * page;
+                let codes = [0, 1, 2, 3, 4, 5, 6, 7].map(|g| (base + g).to_le_bytes());
+                rows.extend_from_slice(codes.as_flattened());
+            }
+            for g in 0..(groups % 8) as u32 {
+                rows.extend_from_slice(&(scale * seg.pages[groups / 8] + g).to_le_bytes());
+            }
         }
-        // Partial groups have a separate tail code, possibly past the last column.
-        for g in 0..((seg.base + seg.len) / 4) as usize {
-            let code = scale * seg.pages[g / 8] + (g % 8) as u32;
-            let at = (s * stride + g) * 4;
-            rows[at..at + 4].copy_from_slice(&code.to_le_bytes());
-        }
+        rows.resize((s + 1) * stride * 4, 0);
     }
+    rows.resize(words * 4, 0);
 }
 
 fn attention(
@@ -699,15 +717,8 @@ fn attention(
         .next_power_of_two()
         .min(score_capacity(options.max_model_len));
     let stride = group_stride(width);
-    group_table(out, "i_rows", segments, options.per_seq_slots, width, 2640);
-    group_table(
-        out,
-        "group_rows",
-        segments,
-        options.per_seq_slots,
-        stride,
-        165,
-    );
+    group_table(out, "i_rows", segments, width, 2640);
+    group_table(out, "group_rows", segments, stride, 165);
     let tokens = positions.len();
     let seqs = segments.len();
     let mut kv_rows = Vec::with_capacity(tokens * 2);
@@ -732,8 +743,12 @@ fn attention(
         for p in seg.base..end {
             let page = seg.pages[(p / 32) as usize];
             let r = p % 32;
-            let k = 660 * page + r + seg.pad_offset;
-            kv_rows.extend([k, k + 32]);
+            let k = 660 * page + r;
+            kv_rows.extend(if seg.duplicate_pad {
+                [NULL_KV_ROW; 2]
+            } else {
+                [k, k + 32]
+            });
             let count = ((p + 1) / 4).min(512);
             let partial = (p + 1) % 4;
             counts.push(count);
@@ -786,15 +801,35 @@ fn attention(
 }
 
 fn grouped_inputs(out: &mut StepInputs) {
-    static TABLES: std::sync::OnceLock<(Vec<u32>, Vec<f32>)> = std::sync::OnceLock::new();
+    static TABLES: std::sync::OnceLock<(Vec<u32>, Vec<u8>)> = std::sync::OnceLock::new();
     let (ids, ceil_tiles) = TABLES.get_or_init(|| {
         (
-            (0..MOE_ID_COUNT as u32).collect(),
-            (0..TILE_COUNTS).map(|n| n.div_ceil(32) as f32).collect(),
+            (0..MAX_MOE_TILES as u32).collect(),
+            (0..TILE_COUNTS)
+                .flat_map(|n| (n.div_ceil(32) as f32).to_le_bytes())
+                .collect(),
         )
     });
     out.set_u32_slice(MOE_IDS, ids);
-    out.set_f32_slice(CEIL_TILES, ceil_tiles);
+    // Encode the immutable 65,537-entry FP32 table only once.
+    out.set_f32_slice(CEIL_TILES, &[]);
+    out.buffers
+        .entry(CEIL_TILES.into())
+        .or_default()
+        .extend_from_slice(ceil_tiles);
+}
+
+// Stage large packed tables in contiguous little-endian blocks, including
+// unused columns required by the configured context stride.
+fn page_table(out: &mut StepInputs, pages: &[u32]) {
+    let table = u32_payload(out, PAGES, pages.len());
+    let (blocks, tail) = pages.as_chunks::<16>();
+    for block in blocks {
+        table.extend_from_slice(block.map(u32::to_le_bytes).as_flattened());
+    }
+    for page in tail {
+        table.extend_from_slice(&page.to_le_bytes());
+    }
 }
 
 pub fn plan_step(
@@ -821,12 +856,11 @@ pub fn plan_step(
     out.set_var(TOKENS, batch.tokens.len() as u64);
     out.set_var(SEQS, segments.len() as u64);
     out.set_var(KV_POOL_PAGES_M1, u64::from(config.runtime.page_bound() - 1));
-    out.set_var(PER_SEQ_SLOTS, u64::from(config.runtime.per_seq_slots));
     out.set_var(
         PER_SEQ_SLOTS_M1,
         u64::from(config.runtime.per_seq_slots - 1),
     );
-    out.set_u32_slice(PAGES, &batch.page_tables[KV]);
+    page_table(out, &batch.page_tables[KV]);
     out.set_u32_slice(SLOTS, slots);
     out.set_u32_slice(IDS, &batch.tokens);
     out.set_u32_slice(POSITIONS, &batch.positions);
@@ -868,6 +902,7 @@ pub fn plan_step(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     #[test]
     fn plan_step_binds_auto_and_explicit_physical_capacities() {
@@ -912,10 +947,9 @@ mod tests {
                     program
                 );
                 assert_eq!(out.vars["kv_pool_pages_m1"], u64::from(last));
-                assert_eq!(out.vars["per_seq_slots"], u64::from(slots));
                 assert_eq!(out.vars["per_seq_slots_m1"], u64::from(slots - 1));
-                assert_eq!(out.buffers["i_rows"].len(), slots as usize * 512 * 4);
-                assert_eq!(out.buffers["group_rows"].len(), slots as usize * 512 * 4);
+                assert_eq!(out.buffers["i_rows"].len(), 2 * 512 * 4);
+                assert_eq!(out.buffers["group_rows"].len(), 2 * 512 * 4);
                 assert_eq!(&out.buffers["kv_rows"][..4], &(660 * last).to_le_bytes());
                 assert_eq!(
                     out.buffers.contains_key("gdn_direct_dests"),
@@ -947,6 +981,43 @@ mod tests {
     }
 
     #[test]
+    fn segments_allow_shared_readers_but_isolate_writes_and_padding() {
+        let opts = RuntimeOptions {
+            max_model_len: 64,
+            kv_pool_pages: 4,
+            ..Default::default()
+        };
+        let mut batch = StepBatch {
+            tokens: vec![42; 4],
+            positions: vec![0, 32, 32, 0],
+            token_seq_indices: vec![0, 1, 2, 3],
+            seq_lens: vec![1, 33, 33, 1],
+            query_lens: vec![1; 4],
+            slot_ids: BTreeMap::from([(SEQUENCE.into(), vec![0, 1, 2, 0])]),
+            ..Default::default()
+        };
+        let valid = [3, 0, 0, 1, 0, 2, 3, 0];
+        batch.page_tables.insert(KV.into(), valid.to_vec());
+        let rows = segments(&batch, opts).unwrap();
+        assert!(!rows[0].duplicate_pad && rows[3].duplicate_pad);
+        for (i, page) in [
+            (0, 0),
+            (0, 1),
+            (2, 2),
+            (4, 1),
+            (5, 1),
+            (6, 0),
+            (6, 2),
+            (6, 4),
+        ] {
+            let mut pages = valid;
+            pages[i] = page;
+            batch.page_tables.insert(KV.into(), pages.to_vec());
+            assert!(segments(&batch, opts).is_none(), "{pages:?}");
+        }
+    }
+
+    #[test]
     fn direct_destinations_address_disjoint_heads_without_a_reserved_prefix() {
         let slots = [255, 0, 1, 93, 0];
         let segments: Vec<_> = slots
@@ -957,7 +1028,7 @@ mod tests {
                 len: 1,
                 slot,
                 pages: &[],
-                pad_offset: 0,
+                duplicate_pad: false,
             })
             .collect();
         let mut out = StepInputs::default();

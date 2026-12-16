@@ -378,7 +378,7 @@ fn reduce_gate() -> Kernel {
     let active = s.ids(&mut k, "active", &["tokens", "16", "1", "1"], 2);
     let projected = s.bf16(&mut k, "projected", &["tokens", "9856"], "in");
     let y = s.bf16(&mut k, "y", &["tokens", "16", "256"], "out");
-    s.dim(&mut k, "tokens", 1, 32);
+    s.dim(&mut k, "tokens", 1, MAX_BATCH_SEQS);
     let count = s.dim(&mut k, "splits", 1, 16);
     let h = k.ctaid_x();
     let t = k.ctaid_y();
@@ -706,7 +706,13 @@ fn kv_scatter() -> Kernel {
     let shape = ["tokens", "1", "512"];
     let key = s.bf16(&mut k, "k", &shape, "in");
     let value = s.bf16(&mut k, "projected", &["tokens", "9856"], "in");
-    let rows = s.destinations(&mut k, "rows", &["tokens", "2"], KV_ROWS.max(), false);
+    // Row zero is a real K row. Repeated padding uses the first code beyond
+    // every physical plane, already skipped by the runtime bounds predicate.
+    let null_row = KV_ROWS.max();
+    let rows = s.ids(&mut k, "rows", &["tokens", "2"], null_row + 1);
+    if let Some(param) = s.params.last_mut() {
+        param["elem_invariant"] = json!({"kind":"unique_except", "value":null_row});
+    }
     let kv = s.bf16(&mut k, "kv", &[&KV_ROWS.shape(), "512"], "in_out");
     s.tokens(&mut k);
     let bound = KV_ROWS.bind(&mut s, &mut k);
@@ -727,11 +733,13 @@ fn kv_scatter() -> Kernel {
             k.st_global_v4_b32(dst, 0, v);
         });
     }
+    let mut write = scatter("kv", "rows", "pairs", false);
+    write["null_index"] = json!(null_row);
     s.math = vec![
         slice("value", "projected", 1, 8704, 9216),
         reshape("v", "value", &shape),
         json!({"op":"concat","out":"pairs","inputs":["k","v"],"axis":1}),
-        scatter("kv", "rows", "pairs", false),
+        write,
     ];
     s.finish(k, "paged", ["tokens", "1", "1"], 64)
 }

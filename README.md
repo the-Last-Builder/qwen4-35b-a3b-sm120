@@ -22,12 +22,12 @@ The [deployment manifest](kernels/out_sm_120a/manifest.json) includes a parallel
 
 The graph declares 46 inputs, two outputs and two state arenas. Each program stages only its own inputs and returns one FP32 logits row and one greedy token per sequence. All four programs use the same 365 BF16 projections, including the packed shared gate, up and router weights. All calls use lane zero. Counts include inactive WY guards.
 
-| Program | Dispatch | Active inputs | Calls at 2,048 / 4,096 token limits |
+| Program | Dispatch | Active inputs | Calls at 4,096 / 8,192 token limits |
 |---|---|---:|---:|
 | `decode` | All queries have length one, 1–23 tokens; captured direct GDN, split QSA and direct MoE | 29 | 1,221 / 1,221 |
-| `decode_grouped` | All queries have length one, 24–31 tokens; captured direct GDN, split QSA and grouped MoE | 31 | 1,661 / 1,661 |
-| `prefill_grouped` | Otherwise, 16–4,096 tokens; eager WY and sentinel-padded grouped FP8 MMA | 42 | 4,105 / 6,025 |
-| `prefill` | Other packed or mixed queries below 16 tokens; eager WY and direct FP8 projections | 40 | 3,705 / 5,625 |
+| `decode_grouped` | All queries have length one, 24–96 tokens; captured direct GDN, split QSA and grouped MoE | 31 | 1,661 / 1,661 |
+| `prefill_grouped` | Otherwise, 16–8,192 tokens; eager WY and sentinel-padded grouped FP8 MMA | 42 | 6,025 / 9,865 |
+| `prefill` | Other packed or mixed queries below 16 tokens; eager WY and direct FP8 projections | 40 | 5,625 / 9,465 |
 
 `plan_step` checks token IDs, positions, sequence packing, slots and writable page ownership before computing PLE rows, convolution taps, matrix transfer codes or direct 64 KiB head IDs, compressed-key group and tail indices, causal attention lengths and ranks. Invalid batches return an unbound `invalid_batch` dispatch with empty inputs. Text uses zero RoPE deltas: the CPU reduces angles in FP64, then two `vk_rope_trig_eval` launches generate per-step FP32 trig tables shared across QSA layers. PLE reuses the certified four-tap convolution with dilation-three indices instead of copying nine history rows per token.
 
@@ -70,27 +70,27 @@ The native compiler issues a sidecar only after all five domains pass. Its schem
 
 ## Capacity and serving
 
-The default `MAKOS_KV_POOL_PAGES=0` asks Makos to size paged KV from live free VRAM at GPU startup. Makos samples after allocating weights, workspace and recurrent state, leaving utilization headroom and a CUDA Graph reserve. The checkpoint headers account for **54.34 GiB** of text weights (19.07 GiB n-gram table, 35.27 GiB other tensors). Each 32-token page occupies **675,840 bytes**. Each sequence slot occupies **64,552,960 bytes**, including the reserved zero slot in the count. At 4,096 tokens, 31 sequences and 16,384 positions the CPU planner reports **1,384,473,600 bytes** (1.289 GiB) of workspace. This is not a measured GPU peak. Recheck the `verify` workspace report for other limits; the score workspace scales as `4*tokens*max_groups` bytes.
+The default `MAKOS_KV_POOL_PAGES=0` asks Makos to size paged KV from live free VRAM at GPU startup. Makos samples after allocating weights, workspace and recurrent state, leaving utilization headroom and a CUDA Graph reserve. The checkpoint headers account for **54.34 GiB** of text weights (19.07 GiB n-gram table, 35.27 GiB other tensors). Each 32-token page occupies **675,840 bytes**. Each sequence slot occupies **64,552,960 bytes**, including the reserved zero slot in the count. At 8,192 tokens and 16,384 positions the CPU planner reports **2,927,358,976 bytes** (2.726 GiB) of workspace with 64 sequences and **3,156,734,976 bytes** (2.940 GiB) with 96. See the [capacity report](kernels/WAVE9B_SCALE_BATCH_REPORT.md) for checks and planning timings. This is not a measured GPU peak. Recheck the `verify` workspace report for other limits; the score workspace scales as `4*tokens*max_groups` bytes.
 
-The [current launch contract](KERNEL_ABI.md) supersedes the pool sizes, launch shapes and row codes in earlier kernel reports. **Restart with a cold state pool**: the sequence frame is now aligned to 64 KiB for direct matrix addressing. The graph accepts up to 262,144 pages and 256 physical slots without recompiling kernels. The compact WY workspace limits active batches to 31 sequences regardless of the physical slot count. No device probe runs in package construction.
+The [current launch contract](KERNEL_ABI.md) supersedes the pool sizes, launch shapes and row codes in earlier kernel reports. **Restart with a cold state pool**: the sequence frame is now aligned to 64 KiB for direct matrix addressing. The graph accepts up to 262,144 pages and 256 physical slots without recompiling kernels. Batches default to 64 sequences and may use up to 96. At full occupancy the default 128 slots leave 63 nonreserved slots for warm checkpoints; 96 active sequences with 160 slots leave the same margin. No device probe runs in package construction.
 
-QSA rounds the score stride up to a power of two between 512 and the configured group capacity. The page gather uses a certified stride of 512, 1024, 2048, 4096 or 262144. With the default 128 slots its `group_rows` input costs 256 KiB at 2,048 positions and 2 MiB at 16,384 positions, instead of 128 MiB. A single request is limited to 1,048,576 positions and must also fit the available pool.
+QSA rounds the score stride up to a power of two between 512 and the configured group capacity. The page gather uses a certified stride of 512, 1024, 2048, 4096 or 262144. Both `group_rows` and `i_rows` have `max(2, seqs)` rows, independent of the physical slot pool. Each costs 32 KiB for one sequence or 1 MiB for 64 sequences at 16,384 positions. A single request is limited to 1,048,576 positions and must also fit the available pool.
 
 | Environment | Default | Meaning |
 |---|---|---|
 | `MAKOS_MODEL_DIR` | `/models/Qwen4-35B-A3B-FP8` | HF checkpoint; use its `tokenizer.json` or `tokenizer-compat/` automatically. |
 | `QWEN4_PLE_ON_HOST` | `false` | `true` or `1` maps the table through pinned host memory instead of keeping it on GPU. This saves VRAM at the cost of PCIe traffic. |
 | `MAKOS_MAX_MODEL_LEN` | `16384` | Serving context limit. Caps the page-table stride and score workspace, not the physical state arenas. |
-| `MAKOS_MAX_BATCH_TOKENS` | `4096` | Packed token limit, at most 4,096. |
-| `MAKOS_MAX_BATCH_SEQS` | `31` | At most 31, no more than the token limit and strictly less than the slot count. |
+| `MAKOS_MAX_BATCH_TOKENS` | `8192` | Packed token limit, at most 8,192. |
+| `MAKOS_MAX_BATCH_SEQS` | `64` | At most 96, no more than the token limit and strictly less than the slot count. |
 | `MAKOS_KV_POOL_PAGES` | `0` | Automatic live sizing; set 1–262,144 to request an explicit count of KV and compressed indexer K frames. |
-| `MAKOS_PER_SEQ_SLOTS` | `128` | 2–256 physical slots, including reserved slot zero. Set `32` for the smaller pool without changing the 31-sequence batch limit. |
+| `MAKOS_PER_SEQ_SLOTS` | `128` | 2–256 physical slots, including reserved slot zero. Set `160` for 96 active sequences plus warm checkpoints, or `32` with at most 31 active sequences. |
 | `MAKOS_DRAM_FRAMES` | Makos default | `serve` host cache capacity. Explicit `--vericache-dram-frames` takes precedence. Size `--vericache-per-seq-dram-frames` separately for the larger recurrent frames. |
 
 In the package directory inside an **allocated** single-GPU container, after the deployment gate:
 
 ```sh
-export MAKOS_MAX_MODEL_LEN=16384 MAKOS_MAX_BATCH_TOKENS=4096 MAKOS_MAX_BATCH_SEQS=31 QWEN4_PLE_ON_HOST=0
+export MAKOS_MAX_MODEL_LEN=16384 MAKOS_MAX_BATCH_TOKENS=8192 MAKOS_MAX_BATCH_SEQS=64 MAKOS_PER_SEQ_SLOTS=128 QWEN4_PLE_ON_HOST=0
 cargo run --release --bin makos -- run --profile profiles/reference_sm120a.toml --prompt 'Hello' --max-tokens 16
 cargo run --release --bin makos -- serve --profile profiles/reference_sm120a.toml --host 127.0.0.1 --port 8080 --trace-dir /tmp/qwen4-traces
 ```

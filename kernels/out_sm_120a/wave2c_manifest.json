@@ -1638,7 +1638,7 @@
       "cubin": "vk_qsa_kv_scatter.cubin",
       "cubin_sha256": "6b8a2fa6b52181a89496b37e9e3b2a6145d47fa45db49ef06a2da2c393ee0990",
       "vkcert": "vk_qsa_kv_scatter.cubin.vkcert.json",
-      "vkcert_sha256": "22a1cc23e32c0ea5d9479ef251b8c3e8eb102a583c02bd1a15b9541b01bc4393",
+      "vkcert_sha256": "5f765ee70773bd1a29d838b7dd1a9c5e38ef36ac1ad3f657aeb32aba47e1cb7b",
       "candidate": "vk_qsa_kv_scatter.candidate.json",
       "params": [
         "k",

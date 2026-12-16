@@ -2,7 +2,7 @@
   "op_name": "moe_fp8_quant_act_e4m3",
   "dims": {
     "tokens": {
-      "max": 4096,
+      "max": 8192,
       "min": 1
     }
   },

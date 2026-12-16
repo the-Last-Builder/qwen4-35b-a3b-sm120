@@ -320,18 +320,24 @@ pub(super) fn output(layout: Output) -> Kernel {
         shape
     };
     let (o, source_rows) = if compact {
+        use crate::gdn_wy::{C, CHUNKS};
+        let capacity = C * CHUNKS;
         let o = s.buffer(
             &mut k,
             "o_chunk",
             "bf16",
-            &["96", "32", "64", "128"],
+            &[&CHUNKS.to_string(), "32", "64", "128"],
             "in",
             Some((-1e14, 1e14)),
         );
-        let rows = s.ids(&mut k, "source_rows", &["tokens"], 6144);
+        let rows = s.ids(&mut k, "source_rows", &["tokens"], capacity);
         s.math.extend([
             json!({"op":"transpose","input":"o_chunk","out":"tokens_first","perm":[0,2,1,3]}),
-            reshape("table", "tokens_first", &["6144", "32", "128"]),
+            reshape(
+                "table",
+                "tokens_first",
+                &[&capacity.to_string(), "32", "128"],
+            ),
             gather("o", "table", "source_rows"),
         ]);
         (o, Some(rows))

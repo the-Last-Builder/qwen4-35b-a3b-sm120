@@ -44,7 +44,8 @@
       "access": "in",
       "dtype": "u32",
       "elem_invariant": {
-        "kind": "unique"
+        "kind": "unique_except",
+        "value": 173014444
       },
       "kind": "buffer",
       "name": "rows",
@@ -53,7 +54,7 @@
         "2"
       ],
       "value_range": {
-        "max": 173014443.0,
+        "max": 173014444.0,
         "min": 0.0
       }
     },
@@ -123,6 +124,7 @@
       "base": "kv",
       "indices": "rows",
       "mode": "write",
+      "null_index": 173014444,
       "op": "scatter",
       "out": "kv",
       "values": "pairs"

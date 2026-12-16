@@ -1,6 +1,6 @@
 //! Stable, device-only counting sort. Each 128-slot chunk covers 16 tokens.
 //! All *_ids inputs other than routing data are immutable zero-based iotas.
-//! Counts and row offsets are exact integers in FP32 (at most 40960).
+//! Counts and row offsets are exact integers in FP32 (at most 73728).
 use crate::common::*;
 use crate::moe_mma::{MAX_ROWS, MAX_TILES};
 use serde_json::json;
@@ -715,7 +715,7 @@ mod tests {
 
     #[test]
     fn moe_pad_experts_16_preserves_real_routes_and_outputs_for_every_tail() {
-        for tokens in (17..32).chain([458, 513, 1001, 1025, 2047, 4058, 4094, 4095]) {
+        for tokens in (17..32).chain([458, 513, 1001, 1025, 2047, 4058, 4094, 4095, 8191]) {
             let ids: Vec<_> = (0..tokens * 8)
                 .map(|i| (i / 8 * 31 + i % 8 * 17) % 256)
                 .collect();
@@ -747,7 +747,7 @@ mod tests {
 
     #[test]
     fn moe_group_sort_is_stable_for_empty_skewed_and_partial_tiles() {
-        for tokens in [16, 31, 32, 33, 1024, 4096] {
+        for tokens in [16, 24, 31, 32, 33, 64, 96, 1024, 4096, 8192] {
             let ids: Vec<_> = (0..tokens * 8)
                 .map(|i| (i / 8 * 31 + i % 8 * 17 + i / 127) % 256)
                 .collect();

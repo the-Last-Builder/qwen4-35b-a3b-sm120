@@ -1,11 +1,11 @@
 //! Build one reference topology with eager packed prefill and captured single-query decode.
 use crate::config::{
-    EXPERTS, HIDDEN, LAYERS, MAX_BATCH_TOKENS, PLE_LAYER, RuntimeOptions, VOCAB, WIDTH,
+    HIDDEN, LAYERS, MAX_BATCH_SEQS, MAX_BATCH_TOKENS, PLE_LAYER, RuntimeOptions, VOCAB, WIDTH,
 };
 use crate::manifest::KernelManifest;
 use crate::ops::Ops;
 use crate::plan::{
-    Batch, CHUNK, ConvInputs, DECODE, DECODE_GROUPED, DEPTH_SLOTS, PREFILL, PREFILL_GROUPED,
+    Batch, CHUNK, ConvInputs, DECODE, DECODE_GROUPED, MAX_MOE_TILES, PREFILL, PREFILL_GROUPED,
     QSA_SPLIT_GROUPS, QSA_SPLITS,
 };
 use crate::state::{self, State};
@@ -14,9 +14,10 @@ use makos::Diagnostic;
 use makos::step::{BufId, DType, DimExpr, OpId, ProgramBuilder, StepBuilder, StepGraph, VarId};
 use makos::weights::WeightBindings;
 
-const CONV_ROWS: u64 = 8192;
-const MAX_CHUNKS: u64 = MAX_BATCH_TOKENS.div_ceil(CHUNK as u64) + DEPTH_SLOTS as u64;
-const PADDED_ROWS: u64 = (4 * MAX_BATCH_TOKENS.div_ceil(16) + EXPERTS) * 32;
+// PLE history consumes nine rows per sequence, including the reserved prefix.
+const CONV_ROWS: u64 = (MAX_BATCH_TOKENS + 9 * (MAX_BATCH_SEQS as u64 + 1)).next_multiple_of(2048);
+const MAX_CHUNKS: u64 = MAX_BATCH_TOKENS.div_ceil(CHUNK as u64) + MAX_BATCH_SEQS as u64;
+const PADDED_ROWS: u64 = MAX_MOE_TILES * 32;
 
 pub fn build(
     options: RuntimeOptions,
@@ -143,8 +144,8 @@ impl WyWorkspace {
                 BF16,
                 [batch.seqs + 1, 32.into(), 128.into(), 128.into()],
             ),
-            v_new: b.workspace("wy_v_new", BF16, [DEPTH_SLOTS as u64, 32, 128, 64]),
-            prior: b.workspace("wy_prior", BF16, [DEPTH_SLOTS as u64, 32, 128, 64]),
+            v_new: b.workspace("wy_v_new", BF16, [MAX_BATCH_SEQS as u64, 32, 128, 64]),
+            prior: b.workspace("wy_prior", BF16, [MAX_BATCH_SEQS as u64, 32, 128, 64]),
         }
     }
 }
@@ -890,7 +891,7 @@ impl Step<'_> {
                 .dim(b.tokens)
                 .dim(b.max_groups)
                 .dim(b.kv_pool_pages_m1)
-                .dim(b.per_seq_slots);
+                .dim(b.qsa_rows.clone());
         });
         self.program.call(ops.qsa_topk_select, |c| {
             c.buf(w.index_scores[layer as usize])
@@ -909,7 +910,7 @@ impl Step<'_> {
                 .buf(b.tails)
                 .buf(w.selected)
                 .dim(b.tokens)
-                .dim(b.per_seq_slots)
+                .dim(b.qsa_rows.clone())
                 .dim(b.max_groups);
         });
         if self.decode {

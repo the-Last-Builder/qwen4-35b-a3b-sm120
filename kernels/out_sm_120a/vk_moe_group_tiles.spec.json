@@ -2,7 +2,7 @@
   "op_name": "moe_group_tiles",
   "dims": {
     "tiles": {
-      "max": 1280,
+      "max": 2304,
       "min": 1
     }
   },
@@ -16,7 +16,7 @@
         "256"
       ],
       "value_range": {
-        "max": 1280.0,
+        "max": 2304.0,
         "min": 0.0
       }
     },
@@ -29,7 +29,7 @@
         "tiles"
       ],
       "value_range": {
-        "max": 1279.0,
+        "max": 2303.0,
         "min": 0.0
       }
     },

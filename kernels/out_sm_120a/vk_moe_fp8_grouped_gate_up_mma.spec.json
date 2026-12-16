@@ -2,7 +2,7 @@
   "op_name": "moe_fp8_grouped_gate_up_mma",
   "dims": {
     "tiles": {
-      "max": 1280,
+      "max": 2304,
       "min": 1
     }
   },

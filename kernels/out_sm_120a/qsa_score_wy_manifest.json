@@ -8,7 +8,7 @@
       "cubin": "vk_gdn_wy_gather_out.cubin",
       "cubin_sha256": "ef0f75331be40b71848c25bb02e2599416102cc346c9025e58378b3669745e88",
       "vkcert": "vk_gdn_wy_gather_out.cubin.vkcert.json",
-      "vkcert_sha256": "8dde1a88ca686f3aeb5f9abb473a0daf4b4c91836687f7df94a1c48b03b54f98",
+      "vkcert_sha256": "4b25c1b46b9dddcecaa6034201f3f3e2b666fbfd606680b6745f808ee8e12b96",
       "candidate": "vk_gdn_wy_gather_out.candidate.json",
       "params": [
         "o_chunk",
@@ -38,7 +38,7 @@
       "cubin": "vk_gdn_wy_gram_mma.cubin",
       "cubin_sha256": "b9f965f33bb8a94e17acb3613ba6fcc112b2fcebd43f9eb430779a33081355b9",
       "vkcert": "vk_gdn_wy_gram_mma.cubin.vkcert.json",
-      "vkcert_sha256": "29c8245b2a50092ab187e9af33e3c650fbdab90be896322455d922780472ffc3",
+      "vkcert_sha256": "c32a42a901cfa39aa3ee3f6553d2109d77f630bb40169714af8a738b797e6a50",
       "candidate": "vk_gdn_wy_gram_mma.candidate.json",
       "params": [
         "q_chunk",
@@ -70,7 +70,7 @@
       "cubin": "vk_gdn_wy_inverse.cubin",
       "cubin_sha256": "ad7f5a3cd5e96f905dd342b391e2678016fe3b83680d0bbde711f45a44ed9172",
       "vkcert": "vk_gdn_wy_inverse.cubin.vkcert.json",
-      "vkcert_sha256": "8ec217cfe98aaa4898f0b875171aa0810ecea0479b285b7994d425d95ffaa47d",
+      "vkcert_sha256": "1bb64ef2b2ce59f6bf1741ec9ae28ba1abc919474b309805467fc5964015ba2d",
       "candidate": "vk_gdn_wy_inverse.candidate.json",
       "params": [
         "mid",
@@ -99,7 +99,7 @@
       "cubin": "vk_gdn_wy_inverse_product.cubin",
       "cubin_sha256": "ec02dc1236246e45bbf5f082755a226c46a80b6371d22a52830963220fec623e",
       "vkcert": "vk_gdn_wy_inverse_product.cubin.vkcert.json",
-      "vkcert_sha256": "3788b8581c0de0f523c796f1fc5b9eed57f0a51e40cce9bfc8e7bce912281862",
+      "vkcert_sha256": "e1f9aa6da516675d7aaeb48263944d75344e95dd7eafc77212a90d7e416bbf8b",
       "candidate": "vk_gdn_wy_inverse_product.candidate.json",
       "params": [
         "a_kk",
@@ -129,7 +129,7 @@
       "cubin": "vk_gdn_wy_matrix_commit.cubin",
       "cubin_sha256": "ebec6188282fcf0b6cee31008047d30186ecc994535a981e9f587396a3a3719b",
       "vkcert": "vk_gdn_wy_matrix_commit.cubin.vkcert.json",
-      "vkcert_sha256": "b43b6e0106a4664c2578a249f6a93fe3c55c704c38aba00d5aa8477fb765f669",
+      "vkcert_sha256": "75321a3c56a7230c436ccc50e75bb0ee1ebb27074e2e40629098d4271fa2be83",
       "candidate": "vk_gdn_wy_matrix_commit.candidate.json",
       "params": [
         "matrix",
@@ -158,7 +158,7 @@
       "cubin": "vk_gdn_wy_matrix_load.cubin",
       "cubin_sha256": "bef8778eabb99678a329d4d0a70038cb2e004db1d629efe32421c1de50ea0a1c",
       "vkcert": "vk_gdn_wy_matrix_load.cubin.vkcert.json",
-      "vkcert_sha256": "478fdfed38fa3967ee42497f5b936f2ffe5fef32a097ea7f55b42a79e4927cc7",
+      "vkcert_sha256": "96cc39a1fd179ddc6547e490813b64692bc9afcbfdfbbd24b6ca227c65a6cff6",
       "candidate": "vk_gdn_wy_matrix_load.candidate.json",
       "params": [
         "state",
@@ -188,7 +188,7 @@
       "cubin": "vk_gdn_wy_pack_chunk_fast.cubin",
       "cubin_sha256": "eb223283c40ad0a8c789a0a20986a63b2622912a173ec76aa29398172373203b",
       "vkcert": "vk_gdn_wy_pack_chunk_fast.cubin.vkcert.json",
-      "vkcert_sha256": "88b4cfb85197553062f117c5d6939632f51306a3247fd35b3980a7ce2d29281e",
+      "vkcert_sha256": "80a40223989195ea7848ebce24a659e1581717f64d422cd56ed165943983b9a6",
       "candidate": "vk_gdn_wy_pack_chunk_fast.candidate.json",
       "params": [
         "qk",
@@ -225,7 +225,7 @@
       "cubin": "vk_gdn_wy_project_mma.cubin",
       "cubin_sha256": "f9868eba7dafc420a2011aae40a8d73158271b5332d4c32a50838c33f3dafeb6",
       "vkcert": "vk_gdn_wy_project_mma.cubin.vkcert.json",
-      "vkcert_sha256": "7f1fd1b18c2b6afc5aed7be4329573c2dd60bbd6fe027b4654a5d83c819d3631",
+      "vkcert_sha256": "e856d843ca4061e90c91807adbb32b53cd493d2a67876c6b8fbcd0b031bff1f0",
       "candidate": "vk_gdn_wy_project_mma.candidate.json",
       "params": [
         "w",
@@ -257,7 +257,7 @@
       "cubin": "vk_gdn_wy_transform_mma.cubin",
       "cubin_sha256": "9194eb233d5d1521fe5bafb0c5da4858652f8a12531d8eb91a32174f16bb5393",
       "vkcert": "vk_gdn_wy_transform_mma.cubin.vkcert.json",
-      "vkcert_sha256": "8f2375931d35844ce4328fddaa42f7123881cda577d4bb9e585a8f7fd780f209",
+      "vkcert_sha256": "fed7a9702bf65c40c52ab7829e854009afbc81d477df8ad8fc67ef52fad74817",
       "candidate": "vk_gdn_wy_transform_mma.candidate.json",
       "params": [
         "inverse",
@@ -287,7 +287,7 @@
       "cubin": "vk_gdn_wy_update_mma.cubin",
       "cubin_sha256": "d0d3af69f8601e92e289567d4d08877e322e06a0367d5544c05ec0d10e71533e",
       "vkcert": "vk_gdn_wy_update_mma.cubin.vkcert.json",
-      "vkcert_sha256": "5e179e0f83b64e08f43106e314c78df5825ea12c1f041157ab9a581b94b7b93e",
+      "vkcert_sha256": "719ea6637bad8e4632fea0e03d05c227b631cbd9cc48813648e4d507b0513b30",
       "candidate": "vk_gdn_wy_update_mma.candidate.json",
       "params": [
         "v_new",

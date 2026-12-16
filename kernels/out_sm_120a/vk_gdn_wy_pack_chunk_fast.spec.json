@@ -2,7 +2,7 @@
   "op_name": "gdn_wy_pack_chunk_fast",
   "dims": {
     "chunks": {
-      "max": 96,
+      "max": 224,
       "min": 1
     }
   },
@@ -13,7 +13,7 @@
       "kind": "buffer",
       "name": "qk",
       "shape": [
-        "4097",
+        "8193",
         "32",
         "128"
       ],
@@ -28,7 +28,7 @@
       "kind": "buffer",
       "name": "qkv",
       "shape": [
-        "4097",
+        "8193",
         "64",
         "128"
       ],
@@ -47,7 +47,7 @@
         "64"
       ],
       "value_range": {
-        "max": 4096.0,
+        "max": 8192.0,
         "min": 0.0
       }
     },
@@ -160,7 +160,7 @@
         "1"
       ],
       "value_range": {
-        "max": 4096.0,
+        "max": 8192.0,
         "min": 0.0
       }
     },

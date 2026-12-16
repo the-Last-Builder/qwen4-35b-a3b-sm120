@@ -245,3 +245,17 @@ fn mma_prefill_recovers_each_dominant_key_across_tile_boundaries() {
         assert_eq!(y, cache[id(winner)][1], "winner={winner}");
     }
 }
+
+#[test]
+fn kv_scatter_only_allows_repeated_padding_beyond_the_last_real_row() {
+    let spec = super::kv_scatter().spec;
+    let null_row = 660 * 262_143 + 64;
+    let rows = spec.params.iter().find(|p| p["name"] == "rows").unwrap();
+    assert_eq!(rows["value_range"]["max"], f64::from(null_row));
+    assert_eq!(
+        rows["elem_invariant"],
+        serde_json::json!({"kind":"unique_except", "value":null_row})
+    );
+    let scatter = spec.math.iter().find(|op| op["op"] == "scatter").unwrap();
+    assert_eq!(scatter["null_index"], null_row);
+}
