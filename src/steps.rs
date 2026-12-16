@@ -5,8 +5,8 @@ use crate::config::{
 use crate::manifest::KernelManifest;
 use crate::ops::Ops;
 use crate::plan::{
-    Batch, CHUNK, ConvInputs, DECODE, DEPTH_ROWS, DEPTH_SLOTS, PREFILL, PREFILL_GROUPED,
-    QSA_SPLIT_GROUPS, QSA_SPLITS,
+    Batch, CHUNK, ConvInputs, DECODE, DEPTH_SLOTS, PREFILL, PREFILL_GROUPED, QSA_SPLIT_GROUPS,
+    QSA_SPLITS,
 };
 use crate::state::{self, State};
 use crate::weights::{self, Attention, Connection, Gdn, Linear, Mixer, Moe, Ple, Qsa, Weights};
@@ -69,11 +69,11 @@ impl ConvWorkspace {
 struct WyViews {
     q: BufId,
     k: BufId,
-    kk: BufId,
-    qk: BufId,
+    k_scaled_t: BufId,
     a_qk: BufId,
     w: BufId,
     u: BufId,
+    o_chunk: BufId,
 }
 
 struct WyWorkspace {
@@ -88,53 +88,59 @@ struct WyWorkspace {
     left: BufId,
     right: BufId,
     mid: BufId,
-    q_decay: BufId,
-    k_decay: BufId,
-    o_chunk: BufId,
+    matrix_bf16: BufId,
+    v_new: BufId,
+    prior: BufId,
 }
 
 impl WyWorkspace {
     fn declare(b: &mut StepBuilder, batch: &Batch) -> Self {
-        let mut chunk = |name: &str, elements: u64| {
+        use DType::{BF16, F32};
+        let mut chunk = |name: &str, dtype, elements: u64| {
             b.workspace(
                 name,
-                DType::F32,
+                dtype,
                 [DimExpr::var(batch.wy.chunks), (32 * elements).into()],
             )
         };
         Self {
-            prefix: chunk("wy_prefix", 64),
-            beta: chunk("wy_beta", 64),
-            w_raw: chunk("wy_w_raw", 64 * 128),
-            u_raw: chunk("wy_u_raw", 64 * 128),
-            a_kk: chunk("wy_a_kk", 64 * 64),
-            inverses: [2, 4, 8, 16, 32, 64]
-                .map(|width| chunk(&format!("wy_inv{width}"), 64 * width)),
-            left: chunk("wy_left", 32 * 32),
-            right: chunk("wy_right", 32 * 32),
-            mid: chunk("wy_mid", 32 * 32),
+            beta: chunk("wy_beta", F32, 64),
+            w_raw: chunk("wy_w_raw", BF16, 64 * 128),
+            u_raw: chunk("wy_u_raw", BF16, 64 * 128),
+            a_kk: chunk("wy_a_kk", F32, 64 * 64),
+            inverses: [2, 4, 8, 16, 32, 64].map(|width| {
+                chunk(
+                    &format!("wy_inv{width}"),
+                    if width == 64 { BF16 } else { F32 },
+                    64 * width,
+                )
+            }),
+            left: chunk("wy_left", F32, 32 * 32),
+            right: chunk("wy_right", F32, 32 * 32),
+            mid: chunk("wy_mid", F32, 32 * 32),
             views: std::array::from_fn(|i| {
-                let mut view = |name: &str, cols: u64| {
-                    b.workspace(
-                        format!("wy_{name}_{i}"),
-                        DType::F32,
-                        [MAX_CHUNKS, 32, 64, cols],
-                    )
+                let mut view = |name: &str, dtype, cols: u64| {
+                    b.workspace(format!("wy_{name}_{i}"), dtype, [MAX_CHUNKS, 32, 64, cols])
                 };
                 WyViews {
-                    q: view("q", 128),
-                    k: view("k", 128),
-                    kk: view("kk", 64),
-                    qk: view("qk", 64),
-                    a_qk: view("a_qk", 64),
-                    w: view("w", 128),
-                    u: view("u", 128),
+                    q: view("q", BF16, 128),
+                    k: view("k", BF16, 128),
+                    k_scaled_t: view("k_scaled_t", BF16, 128),
+                    a_qk: view("a_qk", BF16, 64),
+                    w: view("w", BF16, 128),
+                    u: view("u", F32, 128),
+                    o_chunk: view("o_chunk", F32, 128),
                 }
             }),
-            decay: b.workspace("wy_decay", DType::F32, [MAX_CHUNKS, 32]),
-            q_decay: b.workspace("wy_q_decay", DType::F32, [MAX_CHUNKS, 32, 64]),
-            k_decay: b.workspace("wy_k_decay", DType::F32, [MAX_CHUNKS, 32, 64]),
-            o_chunk: b.workspace("wy_o_chunk", DType::F32, [DEPTH_SLOTS as u64, 32, 64, 128]),
+            prefix: b.workspace("wy_prefix", F32, [MAX_CHUNKS, 32, 64]),
+            decay: b.workspace("wy_decay", F32, [MAX_CHUNKS, 32]),
+            matrix_bf16: b.workspace(
+                "wy_matrix_bf16",
+                BF16,
+                [batch.seqs + 1, 32.into(), 128.into(), 128.into()],
+            ),
+            v_new: b.workspace("wy_v_new", BF16, [DEPTH_SLOTS as u64, 32, 128, 64]),
+            prior: b.workspace("wy_prior", F32, [DEPTH_SLOTS as u64, 32, 128, 64]),
         }
     }
 }
@@ -319,7 +325,7 @@ impl Workspace {
             matrix: b.workspace(
                 "compact_matrix",
                 DType::F32,
-                [batch.seqs + 1, 32.into(), 8.into(), 2048.into()],
+                [batch.seqs + 1, 32.into(), 128.into(), 128.into()],
             ),
             o: b.workspace(
                 "attention_accumulator",
@@ -638,6 +644,7 @@ impl Step<'_> {
                 c.state_at(self.state.sequence, matrix)
                     .buf(b.matrix_sources)
                     .buf(w.matrix)
+                    .buf(w.wy.matrix_bf16)
                     .dim((b.seqs + 1) * 32)
                     .dim(b.per_seq_slots_m1);
             });
@@ -702,17 +709,15 @@ impl Step<'_> {
                 v.k,
                 x.w_raw,
                 x.u_raw,
-                x.q_decay,
-                x.k_decay,
+                v.k_scaled_t,
                 x.decay,
                 a.sentinel,
             ],
             chunks,
         );
-        self.rows(ops.gdn_wy_gram, &[v.q, v.k, v.kk, v.qk], chunks);
         self.rows(
-            ops.gdn_wy_scale_tril,
-            &[v.kk, v.qk, x.prefix, x.beta, batch.ranks, x.a_kk, v.a_qk],
+            ops.gdn_wy_gram_mma,
+            &[v.q, v.k, x.prefix, x.beta, batch.ranks, x.a_kk, v.a_qk],
             chunks,
         );
         for (level, (inverse, product)) in [
@@ -721,7 +726,6 @@ impl Step<'_> {
             (ops.gdn_wy_tril_inv8, None),
             (ops.gdn_wy_tril_inv16, None),
             (ops.gdn_wy_tril_inv32, Some(ops.gdn_wy_tril_inv32_product)),
-            (ops.gdn_wy_tril_inv64, Some(ops.gdn_wy_tril_inv64_product)),
         ]
         .into_iter()
         .enumerate()
@@ -749,45 +753,55 @@ impl Step<'_> {
             }
         }
         self.rows(
-            ops.gdn_wy_transform,
+            ops.gdn_wy_inverse_product,
+            &[x.a_kk, x.inverses[4], x.left, x.right, x.mid],
+            chunks,
+        );
+        self.rows(
+            ops.gdn_wy_inverse,
+            &[x.mid, x.left, x.right, x.inverses[5]],
+            chunks,
+        );
+        self.rows(
+            ops.gdn_wy_transform_mma,
             &[x.inverses[5], x.w_raw, x.u_raw, v.w, v.u],
             chunks,
         );
-        for (d, &(seqs, valid)) in a.counts.iter().enumerate() {
+        // The matrix adapters reserve slot zero. Every active prefix starts
+        // at slot one; shrinking the prefix preserves completed sequences.
+        const MATRIX_BYTES: u64 = 32 * 128 * 128 * 4;
+        const VECTOR_BYTES: u64 = 32 * 64 * 128 * 2;
+        for (d, &(seqs, offset)) in a.counts.iter().enumerate() {
             let active = DimExpr::var(a.depths).clamp(d as u64, 1);
-            let slot = (4 * d * DEPTH_SLOTS) as u64;
-            let row = (4 * d * DEPTH_ROWS) as u64;
-            self.program.call(ops.gdn_wy_chunk_step, |c| {
-                c.buf(v.w)
-                    .buf(v.u)
-                    .buf(v.q)
-                    .buf(v.k)
-                    .buf(v.a_qk)
-                    .buf(x.q_decay)
-                    .buf(x.k_decay)
-                    .buf(x.decay)
-                    .buf_at(a.chunk_ids, slot)
-                    .buf_at(a.slots, slot)
-                    .buf_at(a.resets, slot)
-                    .buf(w.matrix)
-                    .buf(x.o_chunk)
+            self.program.call(ops.gdn_wy_project_mma, |c| {
+                c.buf_at(v.w, offset * VECTOR_BYTES)
+                    .buf_at(v.q, offset * VECTOR_BYTES)
+                    .buf_at(v.u, offset * (2 * VECTOR_BYTES))
+                    .buf_at(x.prefix, offset * (32 * 64 * 4))
+                    .buf_at(x.matrix_bf16, MATRIX_BYTES / 2)
+                    .buf(x.v_new)
+                    .buf(x.prior)
                     .dim(seqs)
-                    // Later depths compact active sequences, not the matrix slots.
-                    .dim(batch.seqs + 1)
                     .dim(active.clone());
             });
-            // Packed QK is dead after packing. Scatter O there before reusing o_chunk.
-            self.program.call(ops.gdn_wy_unpack_out, |c| {
-                c.buf(x.o_chunk)
-                    .buf_at(a.source_rows, row)
-                    .buf_at(a.rows, row)
-                    .buf(w.qk)
-                    .dim(valid)
+            self.program.call(ops.gdn_wy_update_mma, |c| {
+                c.buf(x.v_new)
+                    .buf(x.prior)
+                    .buf_at(v.a_qk, offset * (32 * 64 * 64 * 2))
+                    .buf_at(v.k_scaled_t, offset * VECTOR_BYTES)
+                    .buf_at(x.decay, offset * (32 * 4))
+                    .buf_at(w.matrix, MATRIX_BYTES)
+                    .buf_at(x.matrix_bf16, MATRIX_BYTES / 2)
+                    .buf_at(v.o_chunk, offset * (2 * VECTOR_BYTES))
                     .dim(seqs)
-                    .dim(MAX_BATCH_TOKENS)
                     .dim(active);
             });
         }
+        self.rows(
+            ops.gdn_wy_gather_out,
+            &[v.o_chunk, a.source_rows, w.qk],
+            batch.tokens,
+        );
     }
 
     fn qsa(&mut self, q: &Qsa, layer: u64) {

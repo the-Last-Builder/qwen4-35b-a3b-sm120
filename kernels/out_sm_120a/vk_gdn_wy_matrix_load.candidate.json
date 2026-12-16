@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_wy_matrix_load",
-      "sha256": "12fc5c812fd208d2df9a669fdf7715c171bc777ff69e0339b2c5505101a535f2",
+      "sha256": "bef8778eabb99678a329d4d0a70038cb2e004db1d629efe32421c1de50ea0a1c",
       "source": "vk_gdn_wy_matrix_load.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"
@@ -23,7 +23,7 @@
           "entry": "vk_gdn_wy_matrix_load",
           "grid": [
             {
-              "Param": 3
+              "Param": 4
             },
             {
               "Const": 8
@@ -74,9 +74,19 @@
               }
             },
             {
+              "Slice": {
+                "resource": {
+                  "Param": 3
+                },
+                "byte_offset": {
+                  "Const": 0
+                }
+              }
+            },
+            {
               "Dim": {
                 "expr": {
-                  "Param": 3
+                  "Param": 4
                 },
                 "dtype": "U32"
               }
@@ -84,7 +94,7 @@
             {
               "Dim": {
                 "expr": {
-                  "Param": 4
+                  "Param": 5
                 },
                 "dtype": "U32"
               }

@@ -7,7 +7,7 @@
   "modules": [
     {
       "name": "vk_gdn_wy_matrix_commit",
-      "sha256": "d570401a42658f13f2d3bc364f5dabb6d3a4061709662b45b3ee26ec01030a0d",
+      "sha256": "ebec6188282fcf0b6cee31008047d30186ecc994535a981e9f587396a3a3719b",
       "source": "vk_gdn_wy_matrix_commit.cubin",
       "kind": "Cubin",
       "target_sm": "sm_120a"

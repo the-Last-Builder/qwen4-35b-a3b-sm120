@@ -139,7 +139,6 @@ fn graph_roles_profiles_and_layer_counts() {
                 let expected = match param.name.as_str() {
                     "kv_pages_m1" => var("kv_pool_pages_m1"),
                     "seq_slots_m1" => var("per_seq_slots_m1"),
-                    "seq_slots" if op.name == "gdn_wy_chunk_step" => var("seqs") + 1,
                     "heads" if op.name.starts_with("gdn_wy_matrix_") => (var("seqs") + 1) * 32,
                     "seq_slots" => var("per_seq_slots"),
                     "max_rows" => 4096u64.into(),
@@ -195,21 +194,21 @@ fn graph_roles_profiles_and_layer_counts() {
             "gdn_log_gates",
             "gdn_wy_prefix",
             "gdn_wy_pack_chunk_fast",
-            "gdn_wy_gram",
-            "gdn_wy_scale_tril",
+            "gdn_wy_gram_mma",
+            "gdn_wy_gather_out",
             "gdn_wy_tril_inv2",
             "gdn_wy_tril_inv4",
             "gdn_wy_tril_inv8",
             "gdn_wy_tril_inv16",
             "gdn_wy_tril_inv32_product",
             "gdn_wy_tril_inv32",
-            "gdn_wy_tril_inv64_product",
-            "gdn_wy_tril_inv64",
-            "gdn_wy_transform",
+            "gdn_wy_inverse_product",
+            "gdn_wy_inverse",
+            "gdn_wy_transform_mma",
         ] {
             assert_eq!(count(op), if prefill { 30 } else { 0 }, "{op}");
         }
-        for op in ["gdn_wy_chunk_step", "gdn_wy_unpack_out"] {
+        for op in ["gdn_wy_project_mma", "gdn_wy_update_mma"] {
             assert_eq!(count(op), if prefill { 30 * 64 } else { 0 }, "{op}");
         }
         for op in [
@@ -658,7 +657,7 @@ fn packed_chunk_mixed_and_decode_dispatch() {
             );
         }
         let decode = expected == "decode";
-        assert_eq!(inputs.buffers.len(), if decode { 29 } else { 44 });
+        assert_eq!(inputs.buffers.len(), if decode { 29 } else { 40 });
         assert_eq!(word(&inputs, "kv_rows", 0), 42 * 660 + 31);
         assert_eq!(word(&inputs, "kv_rows", 1), 42 * 660 + 63);
         assert_eq!(word(&inputs, "tail_rows", 0), 126080 * 2);
@@ -1147,7 +1146,7 @@ fn qsa_upper_bounds_sparse_selection_and_empty_segment() {
 }
 
 #[test]
-fn wy_mixed_tail_scatter_and_absolute_reset() {
+fn wy_mixed_tail_gather_and_absolute_reset() {
     let pkg = package(Qwen4Config::default());
     let mut out = StepInputs::default();
     let mut batch = one_slot(0, &[42; 65]);
@@ -1175,37 +1174,36 @@ fn wy_mixed_tail_scatter_and_absolute_reset() {
     assert_eq!(out.vars["gdn_chunks"], 5);
     assert_eq!(out.vars["gdn_num_chunks"], 3);
     assert_eq!(word(&out, "gdn_sentinel", 0), 195);
-    let mut seen = BTreeSet::new();
-    for (d, (seqs, valid)) in [(2, 128), (2, 65), (1, 2)].into_iter().enumerate() {
+    // Only the WY working set is sorted: the 130-token continuation is the
+    // first matrix, and survives after the 65-token fresh sequence stops.
+    for (d, (seqs, offset)) in [(2, 0), (2, 2), (1, 4)].into_iter().enumerate() {
         assert_eq!(out.vars[&format!("gdn_seqs_{d}")], seqs);
-        assert_eq!(out.vars[&format!("gdn_valid_{d}")], valid as u64);
-        for i in 0..valid {
-            let src = word(&out, "gdn_source_rows", 2048 * d + i) as usize;
-            let at = 32 * d + src / 64;
-            let slot = word(&out, "gdn_chunk_slots", at);
-            assert_eq!(slot, if d < 2 && src < 64 { 1 } else { 3 });
-            assert_eq!(
-                word(&out, "gdn_reset_mask", at),
-                u32::from(d == 0 && slot == 1)
-            );
-            let chunk = word(&out, "gdn_chunk_ids", at) as usize;
-            let row = word(&out, "gdn_rows", 2048 * d + i);
-            assert_eq!(row, word(&out, "gdn_chunk_rows", 64 * chunk + src % 64));
-            assert_eq!(
-                row as usize,
-                if slot == 1 { 0 } else { 65 } + 64 * d + src % 64
-            );
-            assert!(seen.insert(row));
+        assert_eq!(out.vars[&format!("gdn_offset_{d}")], offset);
+    }
+    assert_eq!(word(&out, "matrix_sources", 256), 7 * 7880);
+    assert_eq!(word(&out, "matrix_destinations", 256), 7 * 7880);
+    assert_eq!(word(&out, "matrix_sources", 512), 0);
+    assert_ne!(word(&out, "matrix_destinations", 512), 0);
+    assert_eq!(word(&out, "matrix_destinations", 768), 0);
+    let mut seen = BTreeSet::new();
+    for (chunk, (start, len)) in [(65, 64), (0, 64), (129, 64), (64, 1), (193, 2)]
+        .into_iter()
+        .enumerate()
+    {
+        for t in 0..64 {
+            let pos = 64 * chunk + t;
+            let dst = word(&out, "gdn_chunk_rows", pos);
+            if t < len {
+                assert_eq!(dst as usize, start + t);
+                assert_eq!(word(&out, "gdn_source_rows", dst as usize), pos as u32);
+                assert!(seen.insert(dst));
+            } else {
+                assert_eq!(dst, 195);
+            }
         }
     }
     assert_eq!(seen.len(), 195);
-    for i in 129..192 {
-        assert_eq!(word(&out, "gdn_chunk_rows", i), 195);
-    }
-    for i in 258..320 {
-        assert_eq!(word(&out, "gdn_chunk_rows", i), 195);
-    }
-    for n in [1, 2, 4, 8, 16, 32] {
+    for n in [1, 2, 4, 8, 16] {
         for i in 0..32 * n {
             let b = i / (n * n);
             let expected = (2 * n * b + n + (i / n) % n) * 64 + 2 * n * b + i % n;
@@ -1234,8 +1232,9 @@ fn wy_full_batch_uses_exactly_sixty_four_depths() {
     assert_eq!(out.vars["gdn_chunks"], 64);
     assert_eq!(out.vars["gdn_num_chunks"], 64);
     assert_eq!(word(&out, "gdn_chunk_rows", 4095), 4095);
-    assert_eq!(word(&out, "gdn_rows", 63 * 2048 + 63), 4095);
-    let [step, unpack] = ["gdn_wy_chunk_step", "gdn_wy_unpack_out"].map(|name| {
+    assert_eq!(word(&out, "gdn_source_rows", 4095), 4095);
+    assert_eq!(out.vars["gdn_offset_63"], 63);
+    let [project, update] = ["gdn_wy_project_mma", "gdn_wy_update_mma"].map(|name| {
         let id = graph.op_id(name).unwrap();
         let op = &view.ops[id.index()];
         let when = op.launches[0].when.unwrap();
@@ -1244,46 +1243,54 @@ fn wy_full_batch_uses_exactly_sixty_four_depths() {
         id
     });
     let depths = graph.var_id("gdn_num_chunks").unwrap();
-    let metadata = ["gdn_chunk_ids", "gdn_chunk_slots", "gdn_reset_mask"]
-        .map(|name| graph.buf_id(name).unwrap());
+    let gather = graph.op_id("gdn_wy_gather_out").unwrap();
+    let commit = graph.op_id("gdn_wy_matrix_commit").unwrap();
     for program in &view.programs {
         let mut count = 0;
-        let pack = graph.op_id("gdn_wy_pack_chunk_fast").unwrap();
-        let mut latest_pack = None;
-        for [fused, scatter] in program.calls.array_windows() {
-            if fused.op == pack {
-                latest_pack = Some(fused);
+        for [first, second, after] in program.calls.array_windows() {
+            if first.op == gather {
+                assert_eq!(second.op, commit);
             }
-            if fused.op != step {
+            if first.op != project {
                 continue;
             }
-            let packed = latest_pack.unwrap();
-            assert_eq!(fused.args[2..4], packed.args[5..7]);
-            assert_eq!(fused.args[5..8], packed.args[9..12]);
-            assert_eq!(scatter.op, unpack);
+            assert_eq!(second.op, update);
             let depth = count % 64;
+            let offset = graph.var_id(&format!("gdn_offset_{depth}")).unwrap();
             let active = CallArg::Dim(DimExpr::var(depths).clamp(depth, 1));
-            assert_eq!(fused.args[15], active);
-            assert_eq!(scatter.args[5], fused.args[13]);
-            assert_eq!(scatter.args[6], CallArg::Dim(4096u64.into()));
-            assert_eq!(scatter.args[7], active);
-            let slots = metadata.map(|buf| CallArg::Buffer {
-                buf,
-                byte_offset: (depth * 32 * 4).into(),
-            });
-            assert_eq!(fused.args[8..11], slots);
+            assert_eq!(first.args[8], active);
+            assert_eq!(second.args[9], active);
+            assert_eq!(first.args[7], second.args[8]);
+            assert_eq!(first.args[4], second.args[6]);
+            assert_eq!(first.args[5..7], second.args[..2]);
+            let buf = |name: &str, byte_offset| CallArg::Buffer {
+                buf: graph.buf_id(name).unwrap(),
+                byte_offset,
+            };
+            let layer = count / 64;
             assert_eq!(
-                fused.args[11],
-                CallArg::Buffer {
-                    buf: graph.buf_id("compact_matrix").unwrap(),
-                    byte_offset: 0u64.into(),
-                }
+                first.args[0],
+                buf(&format!("wy_w_{layer}"), offset * 524288)
             );
-            assert_eq!(fused.args[12], scatter.args[0]);
             assert_eq!(
-                fused.args[14],
-                CallArg::Dim(graph.var_id("seqs").unwrap() + 1)
+                first.args[2],
+                buf(&format!("wy_u_{layer}"), offset * 1048576)
             );
+            assert_eq!(
+                second.args[2],
+                buf(&format!("wy_a_qk_{layer}"), offset * 262144)
+            );
+            assert_eq!(
+                second.args[3],
+                buf(&format!("wy_k_scaled_t_{layer}"), offset * 524288)
+            );
+            assert_eq!(second.args[5], buf("compact_matrix", 2097152u64.into()));
+            assert_eq!(second.args[6], buf("wy_matrix_bf16", 1048576u64.into()));
+            assert_eq!(
+                second.args[7],
+                buf(&format!("wy_o_chunk_{layer}"), offset * 1048576)
+            );
+            assert_eq!(after.op, if depth == 63 { gather } else { project });
             count += 1;
         }
         assert_eq!(count, if program.name == "decode" { 0 } else { 30 * 64 });
@@ -1515,7 +1522,7 @@ fn grouped_prefill_dispatch_and_immutable_routing_tables() {
         let batch = one_slot(0, &vec![42; tokens]);
         assert_eq!(pkg.plan_step(&batch, &mut out).program_name, program);
         if program == "prefill_grouped" {
-            assert_eq!(out.buffers.len(), 46);
+            assert_eq!(out.buffers.len(), 42);
             assert_eq!(out.buffers["moe_ids"].len(), 2048 * 4);
             assert_eq!(out.buffers["ceil_tiles"].len(), 32769 * 4);
             for i in 0..2048 {

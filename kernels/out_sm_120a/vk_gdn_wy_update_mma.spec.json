@@ -1,0 +1,298 @@
+{
+  "op_name": "gdn_wy_update_mma",
+  "dims": {
+    "seqs": {
+      "max": 32,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "v_new",
+      "shape": [
+        "4096*seqs",
+        "64"
+      ],
+      "value_range": {
+        "max": 10000000000.0,
+        "min": -10000000000.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "prior",
+      "shape": [
+        "4096*seqs",
+        "64"
+      ],
+      "value_range": {
+        "max": 1000000000000.0,
+        "min": -1000000000000.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "a_qk",
+      "shape": [
+        "2048*seqs",
+        "64"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "k_scaled_t",
+      "shape": [
+        "4096*seqs",
+        "64"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "chunk_decay",
+      "shape": [
+        "32*seqs"
+      ],
+      "value_range": {
+        "max": 1.01,
+        "min": -1.01
+      }
+    },
+    {
+      "access": "in_out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "matrix",
+      "shape": [
+        "4096*seqs",
+        "128"
+      ],
+      "value_range": {
+        "max": 65536.0,
+        "min": -65536.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "bf16",
+      "kind": "buffer",
+      "name": "matrix_bf16",
+      "shape": [
+        "4096*seqs",
+        "128"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "o_chunk",
+      "shape": [
+        "128*seqs",
+        "64",
+        "32"
+      ]
+    },
+    {
+      "binds_dim": "seqs",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "seqs",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "input": "v_new",
+      "op": "reshape",
+      "out": "v",
+      "shape": [
+        "32*seqs",
+        "128",
+        "64"
+      ]
+    },
+    {
+      "input": "k_scaled_t",
+      "op": "reshape",
+      "out": "keys",
+      "shape": [
+        "32*seqs",
+        "128",
+        "64"
+      ]
+    },
+    {
+      "input": "prior",
+      "op": "reshape",
+      "out": "past_t",
+      "shape": [
+        "32*seqs",
+        "128",
+        "64"
+      ]
+    },
+    {
+      "input": "past_t",
+      "op": "transpose",
+      "out": "past",
+      "perm": [
+        0,
+        2,
+        1
+      ]
+    },
+    {
+      "input": "a_qk",
+      "op": "reshape",
+      "out": "attention",
+      "shape": [
+        "32*seqs",
+        "64",
+        "64"
+      ]
+    },
+    {
+      "input": "matrix",
+      "op": "reshape",
+      "out": "state",
+      "shape": [
+        "32*seqs",
+        "128",
+        "128"
+      ]
+    },
+    {
+      "input": "chunk_decay",
+      "op": "reshape",
+      "out": "d",
+      "shape": [
+        "32*seqs",
+        "1",
+        "1"
+      ]
+    },
+    {
+      "lhs": "attention",
+      "op": "contract",
+      "out": "delta",
+      "rhs": "v",
+      "transpose_rhs": true
+    },
+    {
+      "lhs": "v",
+      "op": "contract",
+      "out": "update",
+      "rhs": "keys",
+      "transpose_rhs": true
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "past",
+        "delta"
+      ],
+      "op": "pointwise",
+      "out": "sum"
+    },
+    {
+      "func": "mul",
+      "inputs": [
+        "d",
+        "state"
+      ],
+      "op": "pointwise",
+      "out": "old"
+    },
+    {
+      "func": "add",
+      "inputs": [
+        "old",
+        "update"
+      ],
+      "op": "pointwise",
+      "out": "next"
+    },
+    {
+      "func": "cast_bf16",
+      "inputs": [
+        "next"
+      ],
+      "op": "pointwise",
+      "out": "rounded"
+    },
+    {
+      "input": "sum",
+      "op": "reshape",
+      "out": "strips",
+      "shape": [
+        "32*seqs",
+        "64",
+        "4",
+        "32"
+      ]
+    },
+    {
+      "input": "strips",
+      "op": "transpose",
+      "out": "packed",
+      "perm": [
+        0,
+        2,
+        1,
+        3
+      ]
+    },
+    {
+      "input": "packed",
+      "op": "reshape",
+      "out": "o_chunk",
+      "shape": [
+        "128*seqs",
+        "64",
+        "32"
+      ]
+    },
+    {
+      "input": "rounded",
+      "op": "reshape",
+      "out": "matrix_bf16",
+      "shape": [
+        "4096*seqs",
+        "128"
+      ]
+    },
+    {
+      "input": "next",
+      "op": "reshape",
+      "out": "matrix",
+      "shape": [
+        "4096*seqs",
+        "128"
+      ]
+    }
+  ]
+}

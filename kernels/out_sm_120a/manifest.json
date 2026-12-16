@@ -654,58 +654,109 @@
       "spills": 0
     },
     {
-      "op_name": "gdn_wy_chunk_step",
-      "variant": "fused",
-      "symbol": "vk_gdn_wy_chunk_step",
-      "cubin": "vk_gdn_wy_chunk_step.cubin",
-      "cubin_sha256": "a9c4562e4cb48faed0ab1ac596d60598b3a512a0754fae2800a2561ddae739f9",
-      "vkcert": "vk_gdn_wy_chunk_step.cubin.vkcert.json",
-      "vkcert_sha256": "1e50b430984c98556a996a26b199b33738a67d5c75842dcd3b7fc10fbb60eb92",
-      "candidate": "vk_gdn_wy_chunk_step.candidate.json",
+      "op_name": "gdn_wy_gather_out",
+      "variant": "prefill",
+      "symbol": "vk_gdn_wy_gather_out",
+      "cubin": "vk_gdn_wy_gather_out.cubin",
+      "cubin_sha256": "407d18da271dc0b80343aa1ab4452f9c2e49b9e0f5ddd7ef6e628d8edca32436",
+      "vkcert": "vk_gdn_wy_gather_out.cubin.vkcert.json",
+      "vkcert_sha256": "a016cde7f0e104f32f14748f5f97323132a4600a9cb0f3b59cfef8945d24f6db",
+      "candidate": "vk_gdn_wy_gather_out.candidate.json",
       "params": [
-        "w",
-        "u",
-        "q_chunk",
-        "k_chunk",
-        "a_qk",
-        "q_decay",
-        "k_decay",
-        "chunk_decay",
-        "chunk_ids",
-        "slot_ids",
-        "reset_mask",
-        "matrix",
         "o_chunk",
-        "seqs",
-        "seq_slots"
+        "source_rows",
+        "o",
+        "tokens"
       ],
       "grid": [
-        "seqs",
+        "tokens",
         "32",
-        "8"
+        "1"
+      ],
+      "block": [
+        32,
+        1,
+        1
+      ],
+      "regs": 15,
+      "spills": 0
+    },
+    {
+      "op_name": "gdn_wy_gram_mma",
+      "variant": "prefill",
+      "symbol": "vk_gdn_wy_gram_mma",
+      "cubin": "vk_gdn_wy_gram_mma.cubin",
+      "cubin_sha256": "69f33782a5829eab4a1404314501e6d971d461c48adafac959556d3d9dbe9ba2",
+      "vkcert": "vk_gdn_wy_gram_mma.cubin.vkcert.json",
+      "vkcert_sha256": "9e26cce793d86430dd1559430e4e806666a4ef5def759e599b52ac943c05f450",
+      "candidate": "vk_gdn_wy_gram_mma.candidate.json",
+      "params": [
+        "q_chunk",
+        "k_chunk",
+        "prefix",
+        "beta_chunk",
+        "ranks",
+        "a_kk",
+        "a_qk",
+        "chunks"
+      ],
+      "grid": [
+        "64*chunks",
+        "2",
+        "1"
+      ],
+      "block": [
+        128,
+        1,
+        1
+      ],
+      "regs": 56,
+      "spills": 0
+    },
+    {
+      "op_name": "gdn_wy_inverse",
+      "variant": "prefill",
+      "symbol": "vk_gdn_wy_inverse",
+      "cubin": "vk_gdn_wy_inverse.cubin",
+      "cubin_sha256": "ad7f5a3cd5e96f905dd342b391e2678016fe3b83680d0bbde711f45a44ed9172",
+      "vkcert": "vk_gdn_wy_inverse.cubin.vkcert.json",
+      "vkcert_sha256": "8ec217cfe98aaa4898f0b875171aa0810ecea0479b285b7994d425d95ffaa47d",
+      "candidate": "vk_gdn_wy_inverse.candidate.json",
+      "params": [
+        "mid",
+        "left_rows",
+        "right_rows",
+        "inverse",
+        "chunks"
+      ],
+      "grid": [
+        "32*chunks",
+        "4",
+        "2"
       ],
       "block": [
         256,
         1,
         1
       ],
-      "regs": 39,
+      "regs": 40,
       "spills": 0
     },
     {
-      "op_name": "gdn_wy_gram",
+      "op_name": "gdn_wy_inverse_product",
       "variant": "prefill",
-      "symbol": "vk_gdn_wy_gram",
-      "cubin": "vk_gdn_wy_gram.cubin",
-      "cubin_sha256": "1556bed324327dd8c7594cb1e0d4571087f3307a8dd7b24ed7c6b44e30f9a2c0",
-      "vkcert": "vk_gdn_wy_gram.cubin.vkcert.json",
-      "vkcert_sha256": "f082681e8ae3a01b68060cb482c5a482d2ff0f8d6cc39d33db05c62e4dada6fc",
-      "candidate": "vk_gdn_wy_gram.candidate.json",
+      "symbol": "vk_gdn_wy_inverse_product",
+      "cubin": "vk_gdn_wy_inverse_product.cubin",
+      "cubin_sha256": "ec02dc1236246e45bbf5f082755a226c46a80b6371d22a52830963220fec623e",
+      "vkcert": "vk_gdn_wy_inverse_product.cubin.vkcert.json",
+      "vkcert_sha256": "3788b8581c0de0f523c796f1fc5b9eed57f0a51e40cce9bfc8e7bce912281862",
+      "candidate": "vk_gdn_wy_inverse_product.candidate.json",
       "params": [
-        "q_chunk",
-        "k_chunk",
-        "kk",
-        "qk",
+        "a_kk",
+        "diag",
+        "left_rows",
+        "right_rows",
+        "mid",
         "chunks"
       ],
       "grid": [
@@ -718,7 +769,7 @@
         1,
         1
       ],
-      "regs": 128,
+      "regs": 40,
       "spills": 0
     },
     {
@@ -726,9 +777,9 @@
       "variant": "strided",
       "symbol": "vk_gdn_wy_matrix_commit",
       "cubin": "vk_gdn_wy_matrix_commit.cubin",
-      "cubin_sha256": "d570401a42658f13f2d3bc364f5dabb6d3a4061709662b45b3ee26ec01030a0d",
+      "cubin_sha256": "ebec6188282fcf0b6cee31008047d30186ecc994535a981e9f587396a3a3719b",
       "vkcert": "vk_gdn_wy_matrix_commit.cubin.vkcert.json",
-      "vkcert_sha256": "612762b5f3409853fdd011e26c04643950cbc1132f368ac897d1091c7239e94a",
+      "vkcert_sha256": "b43b6e0106a4664c2578a249f6a93fe3c55c704c38aba00d5aa8477fb765f669",
       "candidate": "vk_gdn_wy_matrix_commit.candidate.json",
       "params": [
         "matrix",
@@ -755,14 +806,15 @@
       "variant": "strided",
       "symbol": "vk_gdn_wy_matrix_load",
       "cubin": "vk_gdn_wy_matrix_load.cubin",
-      "cubin_sha256": "12fc5c812fd208d2df9a669fdf7715c171bc777ff69e0339b2c5505101a535f2",
+      "cubin_sha256": "bef8778eabb99678a329d4d0a70038cb2e004db1d629efe32421c1de50ea0a1c",
       "vkcert": "vk_gdn_wy_matrix_load.cubin.vkcert.json",
-      "vkcert_sha256": "24ab33ef672dd45d2efa6486bbea89ede7585a3fff6dd51b9045b02cb2dc7494",
+      "vkcert_sha256": "478fdfed38fa3967ee42497f5b936f2ffe5fef32a097ea7f55b42a79e4927cc7",
       "candidate": "vk_gdn_wy_matrix_load.candidate.json",
       "params": [
         "state",
         "sources",
         "matrix",
+        "matrix_bf16",
         "heads",
         "seq_slots_m1"
       ],
@@ -776,7 +828,7 @@
         1,
         1
       ],
-      "regs": 15,
+      "regs": 16,
       "spills": 0
     },
     {
@@ -784,9 +836,9 @@
       "variant": "prefill",
       "symbol": "vk_gdn_wy_pack_chunk_fast",
       "cubin": "vk_gdn_wy_pack_chunk_fast.cubin",
-      "cubin_sha256": "399b7d0a45e5ec1a74cec7c1c7db3e7b9b7c238471c95229303b329fee70fe73",
+      "cubin_sha256": "e3c5ff17e989c099f4066d2662ad09b1c592acc909a924ecb69812cf648edcc6",
       "vkcert": "vk_gdn_wy_pack_chunk_fast.cubin.vkcert.json",
-      "vkcert_sha256": "f526dd02325fed24a1849a380fe11d0b4b999484ef24283f1bf33bfbadc9035e",
+      "vkcert_sha256": "1a7b7b639b6b55bfd69cc77b7b22249e604dd28c619e1998a08b20aff33a8e68",
       "candidate": "vk_gdn_wy_pack_chunk_fast.candidate.json",
       "params": [
         "qk",
@@ -798,8 +850,7 @@
         "k_chunk",
         "w_raw",
         "u_raw",
-        "q_decay",
-        "k_decay",
+        "k_scaled_t",
         "chunk_decay",
         "sentinel",
         "chunks"
@@ -807,14 +858,14 @@
       "grid": [
         "chunks",
         "32",
-        "8"
+        "4"
       ],
       "block": [
         256,
         1,
         1
       ],
-      "regs": 36,
+      "regs": 40,
       "spills": 0
     },
     {
@@ -851,46 +902,46 @@
       "spills": 0
     },
     {
-      "op_name": "gdn_wy_scale_tril",
-      "variant": "prefill",
-      "symbol": "vk_gdn_wy_scale_tril",
-      "cubin": "vk_gdn_wy_scale_tril.cubin",
-      "cubin_sha256": "e94caaaf141dc5023483897b1a5eb40357fcdfb2dfce9994ef52e9b78fb7531b",
-      "vkcert": "vk_gdn_wy_scale_tril.cubin.vkcert.json",
-      "vkcert_sha256": "233e40b8009a69e954ed11fcca474497fbcd75bc285f1f6d19951b99453a008e",
-      "candidate": "vk_gdn_wy_scale_tril.candidate.json",
+      "op_name": "gdn_wy_project_mma",
+      "variant": "fused",
+      "symbol": "vk_gdn_wy_project_mma",
+      "cubin": "vk_gdn_wy_project_mma.cubin",
+      "cubin_sha256": "841c18f77d41c37bfaa584eb8dab416118b43b08875f87205336f72bc29acf3c",
+      "vkcert": "vk_gdn_wy_project_mma.cubin.vkcert.json",
+      "vkcert_sha256": "3bed326ac7b16ca9381b9ddbbfbe576437be59b27ea1cd27572932144b617e51",
+      "candidate": "vk_gdn_wy_project_mma.candidate.json",
       "params": [
-        "kk",
-        "qk",
+        "w",
+        "q_chunk",
+        "u",
         "prefix",
-        "beta_chunk",
-        "ranks",
-        "a_kk",
-        "a_qk",
-        "chunks"
+        "matrix_bf16",
+        "v_new",
+        "prior",
+        "seqs"
       ],
       "grid": [
-        "32*chunks",
-        "64",
+        "128*seqs",
+        "2",
         "1"
       ],
       "block": [
-        64,
+        128,
         1,
         1
       ],
-      "regs": 21,
+      "regs": 42,
       "spills": 0
     },
     {
-      "op_name": "gdn_wy_transform",
+      "op_name": "gdn_wy_transform_mma",
       "variant": "prefill",
-      "symbol": "vk_gdn_wy_transform",
-      "cubin": "vk_gdn_wy_transform.cubin",
-      "cubin_sha256": "18ecb704d59d1c273eb0b3e27e81951013a968515c2dbd7f0edf144b8bf1b0b8",
-      "vkcert": "vk_gdn_wy_transform.cubin.vkcert.json",
-      "vkcert_sha256": "8f8e079f5f41a5a808c9e4ec1004caba32345fe7aca55550f483830195b9bcd8",
-      "candidate": "vk_gdn_wy_transform.candidate.json",
+      "symbol": "vk_gdn_wy_transform_mma",
+      "cubin": "vk_gdn_wy_transform_mma.cubin",
+      "cubin_sha256": "61c0bd65376a99c9551d527bd65bdeb24aacf78dd68d0d6682465291838060e8",
+      "vkcert": "vk_gdn_wy_transform_mma.cubin.vkcert.json",
+      "vkcert_sha256": "d67d82287cf3847a1edeab8349af6d4072a552e75fdab11ea997e507237d110c",
+      "candidate": "vk_gdn_wy_transform_mma.candidate.json",
       "params": [
         "inverse",
         "w_raw",
@@ -900,16 +951,16 @@
         "chunks"
       ],
       "grid": [
-        "32*chunks",
-        "2",
+        "64*chunks",
+        "4",
         "1"
       ],
       "block": [
-        256,
+        128,
         1,
         1
       ],
-      "regs": 80,
+      "regs": 42,
       "spills": 0
     },
     {
@@ -1059,66 +1110,6 @@
       "spills": 0
     },
     {
-      "op_name": "gdn_wy_tril_inv64",
-      "variant": "prefill",
-      "symbol": "vk_gdn_wy_tril_inv64",
-      "cubin": "vk_gdn_wy_tril_inv64.cubin",
-      "cubin_sha256": "f8de5f018fc77facdae3ac1d93d578f03cd04ccb7ec1f52374281eea631b8adb",
-      "vkcert": "vk_gdn_wy_tril_inv64.cubin.vkcert.json",
-      "vkcert_sha256": "3705c37c5c817548e1c9fcc28addfcd68acb528a06a482b9ec5cd7915ccecf56",
-      "candidate": "vk_gdn_wy_tril_inv64.candidate.json",
-      "params": [
-        "mid",
-        "left_rows",
-        "right_rows",
-        "inverse",
-        "chunks"
-      ],
-      "grid": [
-        "32*chunks",
-        "32",
-        "1"
-      ],
-      "block": [
-        32,
-        1,
-        1
-      ],
-      "regs": 22,
-      "spills": 0
-    },
-    {
-      "op_name": "gdn_wy_tril_inv64_product",
-      "variant": "prefill",
-      "symbol": "vk_gdn_wy_tril_inv64_product",
-      "cubin": "vk_gdn_wy_tril_inv64_product.cubin",
-      "cubin_sha256": "e1240b5aaddedf96b9c74ffe0d61e2e0c11d2649525aca62883046649ead0066",
-      "vkcert": "vk_gdn_wy_tril_inv64_product.cubin.vkcert.json",
-      "vkcert_sha256": "4fb1752bbb9299775263a18fba4f6175cba4b106022ec421bbf5e110bd1b40c1",
-      "candidate": "vk_gdn_wy_tril_inv64_product.candidate.json",
-      "params": [
-        "a_kk",
-        "indices",
-        "diag",
-        "left_rows",
-        "right_rows",
-        "mid",
-        "chunks"
-      ],
-      "grid": [
-        "32*chunks",
-        "32",
-        "1"
-      ],
-      "block": [
-        32,
-        1,
-        1
-      ],
-      "regs": 28,
-      "spills": 0
-    },
-    {
       "op_name": "gdn_wy_tril_inv8",
       "variant": "prefill",
       "symbol": "vk_gdn_wy_tril_inv8",
@@ -1148,26 +1139,28 @@
       "spills": 0
     },
     {
-      "op_name": "gdn_wy_unpack_out",
-      "variant": "prefill",
-      "symbol": "vk_gdn_wy_unpack_out",
-      "cubin": "vk_gdn_wy_unpack_out.cubin",
-      "cubin_sha256": "d840c5e9f0a3f930f1e04a70f29b32db2c73539f73f74a946dba9477f63c2cbb",
-      "vkcert": "vk_gdn_wy_unpack_out.cubin.vkcert.json",
-      "vkcert_sha256": "9f86b378074500ad897c97ebb04d311c16ee9fa187ed9cf98e59f85c03b9baa6",
-      "candidate": "vk_gdn_wy_unpack_out.candidate.json",
+      "op_name": "gdn_wy_update_mma",
+      "variant": "fused",
+      "symbol": "vk_gdn_wy_update_mma",
+      "cubin": "vk_gdn_wy_update_mma.cubin",
+      "cubin_sha256": "0e82c833e05dbbddb1d70a5c200d0fcda2f2819820ccf85473318b4fb0445a7d",
+      "vkcert": "vk_gdn_wy_update_mma.cubin.vkcert.json",
+      "vkcert_sha256": "713223617437db9e2cec518b752beac5098a9199ddde58f6c043c2b2e90aba82",
+      "candidate": "vk_gdn_wy_update_mma.candidate.json",
       "params": [
+        "v_new",
+        "prior",
+        "a_qk",
+        "k_scaled_t",
+        "chunk_decay",
+        "matrix",
+        "matrix_bf16",
         "o_chunk",
-        "source_rows",
-        "rows",
-        "o",
-        "valid",
-        "seqs",
-        "max_rows"
+        "seqs"
       ],
       "grid": [
-        "valid",
-        "32",
+        "128*seqs",
+        "2",
         "1"
       ],
       "block": [
@@ -1175,7 +1168,7 @@
         1,
         1
       ],
-      "regs": 12,
+      "regs": 56,
       "spills": 0
     },
     {

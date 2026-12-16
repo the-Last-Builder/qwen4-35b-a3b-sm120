@@ -52,8 +52,8 @@ const ZERO_ROW: u32 = MAX_BATCH_TOKENS as u32;
 const CHUNKS: &str = "gdn_chunks";
 const DEPTHS: &str = "gdn_num_chunks";
 pub const CHUNK: usize = 64;
+const INVERSE_INDICES: usize = 32 * (1 + 2 + 4 + 8 + 16);
 pub const DEPTH_SLOTS: usize = MAX_BATCH_SEQS + 1;
-pub const DEPTH_ROWS: usize = DEPTH_SLOTS * CHUNK;
 
 pub struct WyInputs {
     pub chunks: VarId,
@@ -63,22 +63,16 @@ pub struct WyInputs {
     pub sentinel: BufId,
     pub tril: BufId,
     pub indices: BufId,
-    pub chunk_ids: BufId,
-    pub slots: BufId,
-    pub resets: BufId,
     pub source_rows: BufId,
-    pub rows: BufId,
 }
 
 impl WyInputs {
-    fn declare(b: &mut StepBuilder, options: RuntimeOptions) -> Self {
+    fn declare(b: &mut StepBuilder, options: RuntimeOptions, tokens: VarId) -> Self {
         use DType::{F32, U32};
         let limit = options.max_batch_tokens.div_ceil(CHUNK) as u64;
         let seqs = options.max_batch_seqs as u64;
         // Each additional segment can contribute at most one partially filled chunk.
         let chunks = b.var(CHUNKS, limit + seqs - 1);
-        let slots = [limit, DEPTH_SLOTS as u64];
-        let rows = [limit, DEPTH_ROWS as u64];
         Self {
             chunks,
             depths: b.var(DEPTHS, limit),
@@ -86,7 +80,7 @@ impl WyInputs {
                 .map(|d| {
                     (
                         b.var(format!("gdn_seqs_{d}"), seqs),
-                        b.var(format!("gdn_valid_{d}"), seqs * CHUNK as u64),
+                        b.var_from_zero(format!("gdn_offset_{d}"), limit + seqs - 2),
                     )
                 })
                 .collect(),
@@ -97,12 +91,8 @@ impl WyInputs {
             ),
             sentinel: b.input("gdn_sentinel", U32, [1u64]),
             tril: b.input("gdn_tril", F32, [64u64, 64]),
-            indices: b.input("gdn_indices", U32, [2016u64]),
-            chunk_ids: b.input("gdn_chunk_ids", U32, slots),
-            slots: b.input("gdn_chunk_slots", U32, slots),
-            resets: b.input("gdn_reset_mask", U32, slots),
-            source_rows: b.input("gdn_source_rows", U32, rows),
-            rows: b.input("gdn_rows", U32, rows),
+            indices: b.input("gdn_indices", U32, [INVERSE_INDICES as u64]),
+            source_rows: b.input("gdn_source_rows", U32, [tokens]),
         }
     }
 }
@@ -219,7 +209,7 @@ impl Batch {
             indices: b.input(INDICES, U32, [tokens]),
             lengths: b.input(LENGTHS, U32, [seqs]),
             queries: b.input(QUERIES, U32, [seqs]),
-            wy: WyInputs::declare(b, options),
+            wy: WyInputs::declare(b, options, tokens),
             tail_indices: b.input("tail_indices", U32, [seqs]),
             ple_rows: b.input("in_ple_rows", U32, [t.clone(), 16.into()]),
             ple: ConvInputs::declare(b, "ple", tokens, seqs, 9),
@@ -285,11 +275,7 @@ pub fn bindings() -> ServingBindings {
         "gdn_sentinel",
         "gdn_tril",
         "gdn_indices",
-        "gdn_chunk_ids",
-        "gdn_chunk_slots",
-        "gdn_reset_mask",
         "gdn_source_rows",
-        "gdn_rows",
         "tail_indices",
         "in_ple_rows",
         "active",
@@ -521,43 +507,32 @@ fn recurrent(out: &mut StepInputs, segments: &[Segment<'_>], t: u32, decode: boo
     if decode {
         direct_destinations(out, segments);
     } else {
-        let mut destinations = vec![0; (segments.len() + 1) * 256];
-        let mut sources = vec![0; destinations.len()];
-        let mut indices = Vec::with_capacity(segments.len());
-        for (i, seg) in segments.iter().enumerate() {
-            if seg.slot != 0 {
-                let start = (i + 1) * 256;
-                let row = &mut destinations[start..start + 256];
-                for (c, dst) in row.iter_mut().enumerate() {
-                    *dst = seg.slot * CHUNK_STRIDE + c as u32;
+        let indices: Vec<_> = segments
+            .iter()
+            .map(|seg| {
+                if seg.len == 0 {
+                    ZERO_ROW
+                } else {
+                    seg.start + seg.len - 1
                 }
-                if seg.base != 0 {
-                    sources[start..start + 256].copy_from_slice(row);
-                }
-            }
-            indices.push(if seg.len == 0 {
-                ZERO_ROW
-            } else {
-                seg.start + seg.len - 1
-            });
-        }
+            })
+            .collect();
         out.set_u32_slice("tail_indices", &indices);
-        out.set_u32_slice("matrix_sources", &sources);
-        out.set_u32_slice("matrix_destinations", &destinations);
     }
     convolution(out, segments, t, "ple", 3, false);
     convolution(out, segments, t, "gdn", 1, decode);
 }
 
-// Concatenate the immutable lower-left block indices for half-widths 1 through 32.
+// Concatenate the immutable lower-left block indices for half-widths 1 through 16.
+// The final merge reads the contiguous 32 by 32 block directly.
 fn wy_tables() -> &'static (Vec<f32>, Vec<u32>) {
     static TABLES: std::sync::OnceLock<(Vec<f32>, Vec<u32>)> = std::sync::OnceLock::new();
     TABLES.get_or_init(|| {
         let tril = (0..CHUNK * CHUNK)
             .map(|i| f32::from(i / CHUNK >= i % CHUNK))
             .collect();
-        let mut indices = Vec::with_capacity(2016);
-        for n in [1, 2, 4, 8, 16, 32] {
+        let mut indices = Vec::with_capacity(INVERSE_INDICES);
+        for n in [1, 2, 4, 8, 16] {
             for base in (0..CHUNK).step_by(2 * n) {
                 for i in 0..n {
                     for j in 0..n {
@@ -572,43 +547,52 @@ fn wy_tables() -> &'static (Vec<f32>, Vec<u32>) {
 
 fn wy_inputs(out: &mut StepInputs, segments: &[Segment<'_>], tokens: u32, max_tokens: usize) {
     let limit = max_tokens.div_ceil(CHUNK);
-    let depths = segments
-        .iter()
-        .map(|s| (s.len as usize).div_ceil(CHUNK))
-        .max()
-        .unwrap_or(0);
+    // Only WY is reordered. The longest sequences keep the first compact
+    // slots, so every later launch updates a prefix, never a permutation.
+    let mut ordered: Vec<_> = segments.iter().collect();
+    ordered.sort_by_key(|seg| std::cmp::Reverse((seg.len as usize).div_ceil(CHUNK)));
+    let depths = ordered
+        .first()
+        .map_or(0, |seg| (seg.len as usize).div_ceil(CHUNK));
+    let mut destinations = vec![0; (segments.len() + 1) * 256];
+    let mut sources = vec![0; destinations.len()];
+    for (i, seg) in ordered.iter().enumerate() {
+        if seg.slot != 0 {
+            let start = (i + 1) * 256;
+            let row = &mut destinations[start..start + 256];
+            for (c, dst) in row.iter_mut().enumerate() {
+                *dst = seg.slot * CHUNK_STRIDE + c as u32;
+            }
+            if seg.base != 0 {
+                sources[start..start + 256].copy_from_slice(row);
+            }
+        }
+    }
+    out.set_u32_slice("matrix_sources", &sources);
+    out.set_u32_slice("matrix_destinations", &destinations);
     let mut chunk_rows = Vec::new();
-    let mut ids = vec![0; limit * DEPTH_SLOTS];
-    let mut slots = vec![0; ids.len()];
-    let mut resets = vec![0; ids.len()];
-    let mut source_rows = vec![0; limit * DEPTH_ROWS];
-    let mut rows = vec![0; source_rows.len()];
+    let mut source_rows = vec![0; tokens as usize];
     for d in 0..limit {
-        let (mut seqs, mut valid) = (0, 0);
+        let first = chunk_rows.len() / CHUNK;
         let offset = d * CHUNK;
-        for (s, seg) in segments.iter().enumerate() {
+        for seg in &ordered {
             let len = (seg.len as usize).saturating_sub(offset).min(CHUNK);
             if len == 0 {
-                continue;
+                break;
             }
-            let slot = d * DEPTH_SLOTS + seqs;
-            ids[slot] = (chunk_rows.len() / CHUNK) as u32;
-            slots[slot] = s as u32 + 1;
-            resets[slot] = u32::from(seg.base == 0 && d == 0);
             for t in 0..len {
-                let at = d * DEPTH_ROWS + valid;
                 let row = seg.start + (offset + t) as u32;
+                source_rows[row as usize] = chunk_rows.len() as u32;
                 chunk_rows.push(row);
-                source_rows[at] = (seqs * CHUNK + t) as u32;
-                rows[at] = row;
-                valid += 1;
             }
             chunk_rows.resize(chunk_rows.len() + CHUNK - len, tokens);
-            seqs += 1;
         }
-        // Inactive depths are guarded off; native dimensions always remain positive.
+        let seqs = chunk_rows.len() / CHUNK - first;
         out.set_var(format!("gdn_seqs_{d}"), seqs.max(1) as u64);
-        out.set_var(format!("gdn_valid_{d}"), valid.max(1) as u64);
+        out.set_var(
+            format!("gdn_offset_{d}"),
+            if seqs == 0 { 0 } else { first as u64 },
+        );
     }
     let (tril, indices) = wy_tables();
     out.set_var(DEPTHS, depths as u64);
@@ -617,11 +601,7 @@ fn wy_inputs(out: &mut StepInputs, segments: &[Segment<'_>], tokens: u32, max_to
     out.set_u32_slice("gdn_indices", indices);
     out.set_u32_slice("gdn_chunk_rows", &chunk_rows);
     out.set_u32_slice("gdn_sentinel", &[tokens]);
-    out.set_u32_slice("gdn_chunk_ids", &ids);
-    out.set_u32_slice("gdn_chunk_slots", &slots);
-    out.set_u32_slice("gdn_reset_mask", &resets);
     out.set_u32_slice("gdn_source_rows", &source_rows);
-    out.set_u32_slice("gdn_rows", &rows);
 }
 
 fn angles(positions: &[u32]) -> Vec<f32> {

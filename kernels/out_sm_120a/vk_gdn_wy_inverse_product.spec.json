@@ -1,0 +1,209 @@
+{
+  "op_name": "gdn_wy_inverse_product",
+  "dims": {
+    "chunks": {
+      "max": 96,
+      "min": 1
+    }
+  },
+  "params": [
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "a_kk",
+      "shape": [
+        "32*chunks",
+        "64",
+        "64"
+      ],
+      "value_range": {
+        "max": 1.1,
+        "min": -1.1
+      }
+    },
+    {
+      "access": "in",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "diag",
+      "shape": [
+        "32*chunks",
+        "16",
+        "32",
+        "4"
+      ],
+      "value_range": {
+        "max": 2.0,
+        "min": -2.0
+      }
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "left_rows",
+      "shape": [
+        "32*chunks",
+        "1024"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "right_rows",
+      "shape": [
+        "32*chunks",
+        "1024"
+      ]
+    },
+    {
+      "access": "out",
+      "dtype": "f32",
+      "kind": "buffer",
+      "name": "mid",
+      "shape": [
+        "32*chunks",
+        "1024"
+      ]
+    },
+    {
+      "binds_dim": "chunks",
+      "dtype": "u32",
+      "kind": "scalar",
+      "name": "chunks",
+      "positive": true
+    }
+  ],
+  "numerics": {
+    "min_acc_dtype": "f32",
+    "mode": "exact_algebraic",
+    "require_finite": true
+  },
+  "math": [
+    {
+      "axis": 1,
+      "end": "64",
+      "input": "a_kk",
+      "op": "slice",
+      "out": "bottom",
+      "start": "32"
+    },
+    {
+      "axis": 2,
+      "end": "32",
+      "input": "bottom",
+      "op": "slice",
+      "out": "lower",
+      "start": "0"
+    },
+    {
+      "input": "diag",
+      "op": "reshape",
+      "out": "prev",
+      "shape": [
+        "32*chunks",
+        "16",
+        "2",
+        "16",
+        "2",
+        "2"
+      ]
+    },
+    {
+      "input": "prev",
+      "op": "transpose",
+      "out": "sides",
+      "perm": [
+        0,
+        2,
+        4,
+        1,
+        5,
+        3
+      ]
+    },
+    {
+      "input": "sides",
+      "op": "reshape",
+      "out": "blocks",
+      "shape": [
+        "32*chunks",
+        "2",
+        "32",
+        "32"
+      ]
+    },
+    {
+      "axis": 1,
+      "end": "1",
+      "input": "blocks",
+      "op": "slice",
+      "out": "l",
+      "start": "0"
+    },
+    {
+      "axis": 1,
+      "end": "2",
+      "input": "blocks",
+      "op": "slice",
+      "out": "r",
+      "start": "1"
+    },
+    {
+      "input": "l",
+      "op": "reshape",
+      "out": "left",
+      "shape": [
+        "32*chunks",
+        "32",
+        "32"
+      ]
+    },
+    {
+      "input": "r",
+      "op": "reshape",
+      "out": "right",
+      "shape": [
+        "32*chunks",
+        "32",
+        "32"
+      ]
+    },
+    {
+      "lhs": "lower",
+      "op": "contract",
+      "out": "tmp",
+      "rhs": "left",
+      "transpose_rhs": false
+    },
+    {
+      "input": "left",
+      "op": "reshape",
+      "out": "left_rows",
+      "shape": [
+        "32*chunks",
+        "1024"
+      ]
+    },
+    {
+      "input": "right",
+      "op": "reshape",
+      "out": "right_rows",
+      "shape": [
+        "32*chunks",
+        "1024"
+      ]
+    },
+    {
+      "input": "tmp",
+      "op": "reshape",
+      "out": "mid",
+      "shape": [
+        "32*chunks",
+        "1024"
+      ]
+    }
+  ]
+}
